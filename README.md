@@ -97,7 +97,7 @@ The conformance badge names the [report accepted upstream](https://github.com/ku
 
 - Kubernetes cluster with Gateway API CRDs installed
 - Cloudflare account with a pre-created Cloudflare Tunnel
-- Cloudflare API token with tunnel permissions
+- Cloudflare API token with tunnel permissions (optional)
 
 ### Create Cloudflare Tunnel
 
@@ -120,6 +120,8 @@ Create an API token at [Cloudflare API Tokens](https://dash.cloudflare.com/profi
 | Account | Cloudflare Tunnel | Edit |
 
 Account ID is auto-detected from the API token when not explicitly provided (works if the token has access to a single account).
+
+The token is optional: the [no-API mode](https://cf.k8s.lex.la/latest/configuration/gatewayclassconfig/#no-api-mode) runs without it.
 
 ## Installation
 

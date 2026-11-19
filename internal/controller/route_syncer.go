@@ -114,6 +114,12 @@ type RouteSyncer struct {
 type claimedTunnel struct {
 	resolved      config.ResolvedConfig
 	partitionKeys []string
+
+	// inheritsClass is set when resolved.APIToken is the class credential
+	// rather than a GatewayConfig override. Such a token is resolved again at
+	// emptying time: the class credential may have been removed or rotated
+	// since, and the controller must not keep using what the operator took away.
+	inheritsClass bool
 }
 
 // cloudflareClient builds the API client via the injected factory when set,
@@ -1165,20 +1171,23 @@ func (s *RouteSyncer) SyncAllRoutes(ctx context.Context) (ctrl.Result, *SyncResu
 	// the same physical tunnel as distinct and break the merge.
 	resolvedConfig.TunnelID = canonicalTunnelID(resolvedConfig.TunnelID)
 
-	// Create Cloudflare client with resolved credentials
-	cfClient := s.cloudflareClient(resolvedConfig)
-
 	// Resolve account ID (auto-detect if not in config) and stash it on the
 	// resolved config so the shared tunnel group below skips a second lookup.
 	// The account only serves the document write, so a failure here is left
-	// to that write, which retries it and counts the failure.
-	accountID, err := s.ConfigResolver.ResolveAccountID(ctx, cfClient, resolvedConfig)
-	if err != nil {
-		level := s.logRepeats.Level("account id", cfmetrics.ClassifyCloudflareError(err), slog.LevelError)
-		logger.Log(ctx, level, "failed to resolve account ID; the tunnel document write will retry it", "error", err)
-	}
+	// to that write, which retries it and counts the failure. In no-API mode
+	// (no class credentials) there is no document write to serve, and no
+	// credential to ask with, so the lookup is skipped entirely.
+	if resolvedConfig.APIToken != "" {
+		cfClient := s.cloudflareClient(resolvedConfig)
 
-	resolvedConfig.AccountID = accountID
+		accountID, err := s.ConfigResolver.ResolveAccountID(ctx, cfClient, resolvedConfig)
+		if err != nil {
+			level := s.logRepeats.Level("account id", cfmetrics.ClassifyCloudflareError(err), slog.LevelError)
+			logger.Log(ctx, level, "failed to resolve account ID; the tunnel document write will retry it", "error", err)
+		}
+
+		resolvedConfig.AccountID = accountID
+	}
 
 	// One merge-view cache for the whole sync: every route's ListenerSet
 	// parentRefs that resolve to the same Gateway reuse a single merge instead
@@ -1243,10 +1252,20 @@ func (s *RouteSyncer) SyncAllRoutes(ctx context.Context) (ctrl.Result, *SyncResu
 	collisionDiagnostics := tunnelSharedDiagnostics(collisions, partitions)
 
 	// A dedicated Gateway sharing the class tunnel has its credential override
-	// silently dropped for the merged write (same tunnel ⇒ one credential).
+	// silently dropped for the merged write (same tunnel, so one credential).
 	// Benign, but surface it so the operator is not surprised the override
-	// has no effect.
+	// has no effect. Without a class credential nothing writes the document at
+	// all: the override only served the tunnel claim check.
 	for _, drop := range sharedTunnelCredentialDrops(groups) {
+		if resolvedConfig.APIToken == "" {
+			logger.Warn("per-Gateway Cloudflare credential override ignored for the ingress document: this Gateway "+
+				"shares the class tunnel and there is no class credential, so the document is not written; "+
+				"the override only served the tunnel claim check",
+				"tunnel", drop.tunnelID, "gateway", drop.gateway)
+
+			continue
+		}
+
 		logger.Warn("per-Gateway Cloudflare credential override ignored: this Gateway shares the class tunnel, "+
 			"so the class credential writes the merged ingress document — move it to its own tunnel to use a distinct credential",
 			"tunnel", drop.tunnelID, "gateway", drop.gateway)
@@ -1260,7 +1279,7 @@ func (s *RouteSyncer) SyncAllRoutes(ctx context.Context) (ctrl.Result, *SyncResu
 	)
 
 	outcome := s.syncTunnelGroups(ctx, logger, groups)
-	s.emptyAbandonedTunnels(ctx, logger, groups, infra, &outcome)
+	s.emptyAbandonedTunnels(ctx, logger, groups, infra, resolvedConfig.APIToken, &outcome)
 
 	// Only data-plane refusals reach route status. A failed document write
 	// does not: the edge routes a hostname by its DNS record and the proxy
@@ -1433,31 +1452,21 @@ func buildTunnelGroups(shared *config.ResolvedConfig, partitions []routePartitio
 // caller requeues, unless Cloudflare refuses it outright (auth or a 4xx such as
 // a deleted tunnel), which no retry changes. A successful emptying write counts
 // as a write on outcome.
+//
+// A tunnel remembered with the class credential is emptied with the class
+// credential as it is now (classToken): when the operator has removed it, there
+// is nothing to write with, so the tunnel is dropped without a Cloudflare call
+// and its document stays as it was.
 func (s *RouteSyncer) emptyAbandonedTunnels(
 	ctx context.Context,
 	logger *slog.Logger,
 	groups []tunnelGroup,
 	infra *infraGateways,
+	classToken string,
 	outcome *tunnelGroupsOutcome,
 ) {
 	previous := s.claimedTunnels
-	s.claimedTunnels = make(map[string]claimedTunnel, len(groups))
-	grouped := make(map[string]bool, len(groups))
-
-	for i := range groups {
-		grouped[groups[i].resolved.TunnelID] = true
-
-		keys := make([]string, 0, len(groups[i].partitions))
-		for _, partition := range groups[i].partitions {
-			keys = append(keys, partition.Key)
-		}
-
-		if slices.Contains(keys, sharedPartitionKey) {
-			continue
-		}
-
-		s.claimedTunnels[groups[i].resolved.TunnelID] = claimedTunnel{resolved: *groups[i].resolved, partitionKeys: keys}
-	}
+	grouped := s.recordClaimedTunnels(groups, classToken)
 
 	for tunnelID, tunnel := range previous {
 		// Checked against every group, the shared one included: a class
@@ -1468,6 +1477,18 @@ func (s *RouteSyncer) emptyAbandonedTunnels(
 
 		if slices.ContainsFunc(tunnel.partitionKeys, infra.keepsLastPlane) {
 			s.claimedTunnels[tunnelID] = tunnel
+
+			continue
+		}
+
+		if tunnel.inheritsClass {
+			tunnel.resolved.APIToken = classToken
+		}
+
+		if tunnel.resolved.APIToken == "" {
+			logger.Warn("no Cloudflare API credentials configured any more; leaving the ingress document "+
+				"of a tunnel no Gateway claims any more as it is",
+				"tunnel", tunnelID)
 
 			continue
 		}
@@ -1490,6 +1511,36 @@ func (s *RouteSyncer) emptyAbandonedTunnels(
 			outcome.emptyingPending = true
 		}
 	}
+}
+
+// recordClaimedTunnels replaces s.claimedTunnels with the tunnels this sync
+// grouped for per-Gateway partitions alone, and returns the IDs of every
+// grouped tunnel, the shared one included. classToken is the class credential
+// as of this sync: a tunnel whose writing token equals it inherits it.
+func (s *RouteSyncer) recordClaimedTunnels(groups []tunnelGroup, classToken string) map[string]bool {
+	s.claimedTunnels = make(map[string]claimedTunnel, len(groups))
+	grouped := make(map[string]bool, len(groups))
+
+	for i := range groups {
+		grouped[groups[i].resolved.TunnelID] = true
+
+		keys := make([]string, 0, len(groups[i].partitions))
+		for _, partition := range groups[i].partitions {
+			keys = append(keys, partition.Key)
+		}
+
+		if slices.Contains(keys, sharedPartitionKey) {
+			continue
+		}
+
+		s.claimedTunnels[groups[i].resolved.TunnelID] = claimedTunnel{
+			resolved:      *groups[i].resolved,
+			partitionKeys: keys,
+			inheritsClass: classToken != "" && groups[i].resolved.APIToken == classToken,
+		}
+	}
+
+	return grouped
 }
 
 // retryEmptying counts and logs a failed emptying write and reports whether
@@ -1960,6 +2011,19 @@ func (s *RouteSyncer) syncTunnelGroup(
 	}
 
 	desiredRules := mergeAndSortRules(httpBuild.Rules, grpcBuild.Rules)
+
+	// No-API mode: with no credential there is nothing to write the document
+	// with, and nothing that needs it — the document only feeds the dashboard,
+	// while the proxy routes every request. The rules were still built above so
+	// backend-reference failures reach route status exactly as in API mode.
+	if group.resolved.APIToken == "" {
+		logger.Debug("no Cloudflare API credentials configured; leaving the tunnel ingress document unmanaged",
+			"tunnel", group.resolved.TunnelID)
+
+		result.ruleCount = len(ingress.EnsureCatchAll(desiredRules))
+
+		return result
+	}
 
 	cfClient := s.cloudflareClient(group.resolved)
 
