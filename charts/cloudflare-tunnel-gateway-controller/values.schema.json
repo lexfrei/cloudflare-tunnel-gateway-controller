@@ -15,9 +15,14 @@
           "type": "string",
           "description": "Name of the GatewayClassConfig the GatewayClass references. With create it names the created object and defaults to the release fullname; without create, set it to reference an existing GatewayClassConfig"
         },
+        "noAPIMode": {
+          "type": "boolean",
+          "default": false,
+          "description": "Run without Cloudflare API credentials: the GatewayClassConfig is rendered without a credentials reference and cloudflareCredentialsSecretRef must stay empty"
+        },
         "cloudflareCredentialsSecretRef": {
           "type": "object",
-          "description": "Reference to Secret containing Cloudflare API credentials",
+          "description": "Reference to Secret containing Cloudflare API credentials (required unless noAPIMode is true)",
           "properties": {
             "name": {
               "type": "string",

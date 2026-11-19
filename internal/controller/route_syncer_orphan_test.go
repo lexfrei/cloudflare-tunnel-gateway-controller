@@ -342,3 +342,55 @@ func TestSyncAllRoutes_FailedEmptyingIsCounted(t *testing.T) {
 
 	assert.InDelta(t, 1, gatheredCounterTotal(t, reg, "cftunnel_sync_errors_total"), 0)
 }
+
+// totalGets is every document GET the API answered so far; a write is always
+// preceded by one.
+func (a *recordingTunnelAPI) totalGets() int {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+
+	total := 0
+	for _, n := range a.gets {
+		total += n
+	}
+
+	return total
+}
+
+// A tunnel remembered with the class token must not outlive that credential:
+// once the operator removes the class ref (and its Secret), emptying the tunnel
+// of a Gateway that later goes away makes no Cloudflare call at all.
+func TestSyncAllRoutes_RemovedClassCredentialIsNotUsedToEmptyATunnel(t *testing.T) {
+	t.Parallel()
+
+	api := newRecordingTunnelAPI(t)
+	syncer := newPartitionSyncSyncer(t, api, orphanClassTunnel)
+	syncTenantTunnel(t, syncer, api)
+
+	ctx := context.Background()
+
+	var classConfig v1alpha1.GatewayClassConfig
+	require.NoError(t, syncer.Get(ctx, client.ObjectKey{Name: "cfg"}, &classConfig))
+
+	classConfig.Spec.CloudflareCredentialsSecretRef = nil
+	require.NoError(t, syncer.Update(ctx, &classConfig))
+	require.NoError(t, syncer.Delete(ctx, &corev1.Secret{
+		ObjectMeta: metav1.ObjectMeta{Name: "creds", Namespace: "default"},
+	}))
+
+	_, _, err := syncer.SyncAllRoutes(ctx)
+	require.NoError(t, err)
+
+	callsAfterRemoval := api.totalGets()
+
+	require.NoError(t, syncer.Delete(ctx,
+		&gatewayv1.Gateway{ObjectMeta: metav1.ObjectMeta{Name: "infra-gw", Namespace: "default"}}))
+
+	_, _, err = syncer.SyncAllRoutes(ctx)
+	require.NoError(t, err)
+
+	assert.Equal(t, callsAfterRemoval, api.totalGets(),
+		"with no credential configured the controller must not call Cloudflare, whatever it remembered")
+	assert.NotEmpty(t, api.hostnamesFor(tenantTunnelUUID),
+		"nothing could empty the document, so the last one stays")
+}
