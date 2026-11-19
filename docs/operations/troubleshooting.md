@@ -46,10 +46,10 @@ kubectl get httproute --all-namespaces
 3. Missing API credentials:
 
     ```text
-    Error: execution error at (...gatewayclassconfig.yaml:10:12): gatewayClassConfig.cloudflareCredentialsSecretRef.name is required
+    Error: execution error at (...gatewayclassconfig.yaml:...): gatewayClassConfig.cloudflareCredentialsSecretRef.name is required (or set gatewayClassConfig.noAPIMode=true to run without Cloudflare API credentials)
     ```
 
-    **Solution**: Set `gatewayClassConfig.cloudflareCredentialsSecretRef.name` to the name of a Secret containing an `api-token` key
+    **Solution**: Set `gatewayClassConfig.cloudflareCredentialsSecretRef.name` to the name of a Secret containing an `api-token` key. To run without Cloudflare API credentials on purpose, set `gatewayClassConfig.noAPIMode: true` instead and leave the reference empty (see [no-API mode](../configuration/gatewayclassconfig.md#no-api-mode)); setting both fails the render.
 
 4. Missing proxy tunnel token:
 
