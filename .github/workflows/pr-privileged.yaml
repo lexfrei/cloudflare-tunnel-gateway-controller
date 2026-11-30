@@ -18,6 +18,16 @@ jobs:
     if: >-
       github.event.workflow_run.event == 'pull_request'
     steps:
+      # The scripts come from the default branch this workflow runs from, and
+      # go to their own directory: every artifact below is downloaded under
+      # untrusted/, so none of a pull-request run's files can land on them.
+      - name: Checkout scripts
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          path: trusted
+          sparse-checkout: hack
+          persist-credentials: false
+
       # pr-metadata is kept for one day, so a run re-run after that (a rerun
       # of only its failed jobs does not re-upload it) has none, and neither
       # has a run cancelled before it saved one. Without it there is no PR to
@@ -42,6 +52,7 @@ jobs:
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
         with:
           name: pr-metadata
+          path: untrusted/meta
           run-id: ${{ github.event.workflow_run.id }}
           github-token: ${{ secrets.GITHUB_TOKEN }}
 
@@ -49,32 +60,24 @@ jobs:
         id: pr
         if: steps.meta.outputs.present == 'true'
         run: |
-          PR_NUMBER=$(cat pr-number.txt)
+          PR_NUMBER=$(head --bytes=32 untrusted/meta/pr-number.txt)
           if ! [[ "$PR_NUMBER" =~ ^[0-9]+$ ]]; then
             echo "ERROR: Invalid PR number: $PR_NUMBER"
             exit 1
           fi
           echo "number=$PR_NUMBER" >> "$GITHUB_OUTPUT"
 
-      # pr-number.txt comes out of the pull_request run, which a fork's own
-      # copy of pr.yaml produces, so it can name any PR. Act on that PR only
-      # when it is the one this run built: same head commit, same head repo.
+      # pr-number.txt names any PR a fork's pr.yaml likes, and runs finish in
+      # any order; see the script.
       - name: Check the PR is the one this run built
         id: match
         if: steps.meta.outputs.present == 'true'
         env:
           GH_TOKEN: ${{ github.token }}
           PR_NUMBER: ${{ steps.pr.outputs.number }}
-          RUN_HEAD: ${{ github.event.workflow_run.head_sha }} ${{ github.event.workflow_run.head_repository.full_name }}
-        run: |
-          set -euo pipefail
-          pr_head="$(gh api "repos/${GITHUB_REPOSITORY}/pulls/${PR_NUMBER}" --jq '"\(.head.sha) \(.head.repo.full_name)"')"
-          if [[ "${pr_head}" == "${RUN_HEAD}" ]]; then
-            echo "current=true" >> "$GITHUB_OUTPUT"
-          else
-            echo "::notice::PR #${PR_NUMBER} is at '${pr_head}', this run built '${RUN_HEAD}'; skipping"
-            echo "current=false" >> "$GITHUB_OUTPUT"
-          fi
+          RUN_SHA: ${{ github.event.workflow_run.head_sha }}
+          RUN_REPO: ${{ github.event.workflow_run.head_repository.full_name }}
+        run: trusted/hack/pr-run-is-current.sh "${PR_NUMBER}" "${RUN_SHA}" "${RUN_REPO}"
 
       - name: Download SARIF artifact
         id: download-sarif
@@ -82,6 +85,7 @@ jobs:
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
         with:
           name: trivy-sarif
+          path: untrusted/sarif
           run-id: ${{ github.event.workflow_run.id }}
           github-token: ${{ secrets.GITHUB_TOKEN }}
         continue-on-error: true
@@ -90,7 +94,7 @@ jobs:
         if: steps.match.outputs.current == 'true' && steps.download-sarif.outcome == 'success'
         uses: github/codeql-action/upload-sarif@915412ff23e8b7659517e607487dbeae018f2934 # v4
         with:
-          sarif_file: trivy-fs-results.sarif
+          sarif_file: untrusted/sarif/trivy-fs-results.sarif
           category: trivy-filesystem
           ref: refs/pull/${{ steps.pr.outputs.number }}/head
           sha: ${{ github.event.workflow_run.head_sha }}
@@ -99,10 +103,25 @@ jobs:
     name: Notify PR
     runs-on: ubuntu-latest
     timeout-minutes: 10
+    # A failed or cancelled run is acted on too: a comment and a label left by
+    # an earlier run's images would otherwise stand for a head that no longer
+    # has any.
     if: >-
       github.event.workflow_run.event == 'pull_request' &&
-      github.event.workflow_run.conclusion == 'success'
+      (github.event.workflow_run.conclusion == 'success' ||
+       github.event.workflow_run.conclusion == 'failure' ||
+       github.event.workflow_run.conclusion == 'cancelled')
     steps:
+      # The scripts come from the default branch this workflow runs from, and
+      # go to their own directory: every artifact below is downloaded under
+      # untrusted/, so none of a pull-request run's files can land on them.
+      - name: Checkout scripts
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          path: trusted
+          sparse-checkout: hack
+          persist-credentials: false
+
       # pr-metadata is kept for one day, so a run re-run after that (a rerun
       # of only its failed jobs does not re-upload it) has none, and neither
       # has a run cancelled before it saved one. Without it there is no PR to
@@ -127,6 +146,7 @@ jobs:
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
         with:
           name: pr-metadata
+          path: untrusted/meta
           run-id: ${{ github.event.workflow_run.id }}
           github-token: ${{ secrets.GITHUB_TOKEN }}
 
@@ -134,49 +154,34 @@ jobs:
         id: pr
         if: steps.meta.outputs.present == 'true'
         run: |
-          PR_NUMBER=$(cat pr-number.txt)
+          PR_NUMBER=$(head --bytes=32 untrusted/meta/pr-number.txt)
           if ! [[ "$PR_NUMBER" =~ ^[0-9]+$ ]]; then
             echo "ERROR: Invalid PR number: $PR_NUMBER"
             exit 1
           fi
           echo "number=$PR_NUMBER" >> "$GITHUB_OUTPUT"
 
-      # pr-number.txt comes out of the pull_request run, which a fork's own
-      # copy of pr.yaml produces, so it can name any PR. Act on that PR only
-      # when it is the one this run built: same head commit, same head repo.
+      # pr-number.txt names any PR a fork's pr.yaml likes, and runs finish in
+      # any order; see the script.
       - name: Check the PR is the one this run built
         id: match
         if: steps.meta.outputs.present == 'true'
         env:
           GH_TOKEN: ${{ github.token }}
           PR_NUMBER: ${{ steps.pr.outputs.number }}
-          RUN_HEAD: ${{ github.event.workflow_run.head_sha }} ${{ github.event.workflow_run.head_repository.full_name }}
-        run: |
-          set -euo pipefail
-          pr_head="$(gh api "repos/${GITHUB_REPOSITORY}/pulls/${PR_NUMBER}" --jq '"\(.head.sha) \(.head.repo.full_name)"')"
-          if [[ "${pr_head}" == "${RUN_HEAD}" ]]; then
-            echo "current=true" >> "$GITHUB_OUTPUT"
-          else
-            echo "::notice::PR #${PR_NUMBER} is at '${pr_head}', this run built '${RUN_HEAD}'; skipping"
-            echo "current=false" >> "$GITHUB_OUTPUT"
-          fi
+          RUN_SHA: ${{ github.event.workflow_run.head_sha }}
+          RUN_REPO: ${{ github.event.workflow_run.head_repository.full_name }}
+        run: trusted/hack/pr-run-is-current.sh "${PR_NUMBER}" "${RUN_SHA}" "${RUN_REPO}"
 
-      # When ttl.sh refused uploads the run still succeeds, but merge-manifests
-      # uploads no image references.
+      # Publishing is best-effort, so a successful run may have published
+      # nothing, or one image without the other. A failed run is never read.
       - name: Check whether the run published
         id: published
-        if: steps.match.outputs.current == 'true'
+        if: steps.match.outputs.current == 'true' && github.event.workflow_run.conclusion == 'success'
         env:
           GH_TOKEN: ${{ github.token }}
           RUN_ID: ${{ github.event.workflow_run.id }}
-        run: |
-          set -euo pipefail
-          count="$(gh api "repos/${GITHUB_REPOSITORY}/actions/runs/${RUN_ID}/artifacts?name=image-ref-controller" --jq '.total_count')"
-          if [[ "${count}" == "0" ]]; then
-            echo "published=false" >> "$GITHUB_OUTPUT"
-          else
-            echo "published=true" >> "$GITHUB_OUTPUT"
-          fi
+        run: trusted/hack/read-publish-status.sh "${RUN_ID}"
 
       - name: Check if first build
         id: first_build
@@ -209,7 +214,7 @@ jobs:
       # A label left by an earlier published build would contradict the
       # comment below.
       - name: Remove Container Available label
-        if: steps.match.outputs.current == 'true' && steps.published.outputs.published == 'false'
+        if: steps.match.outputs.current == 'true' && steps.published.outputs.published != 'true'
         uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9
         with:
           script: |
@@ -230,7 +235,7 @@ jobs:
         with:
           pattern: image-ref-*
           merge-multiple: true
-          path: image-refs
+          path: untrusted/image-refs
           run-id: ${{ github.event.workflow_run.id }}
           github-token: ${{ secrets.GITHUB_TOKEN }}
 
@@ -244,7 +249,7 @@ jobs:
           set -euo pipefail
           read_ref() {
             local component="$1" image="$2" value
-            value="$(tr -d '[:space:]' < "image-refs/${component}.ref")"
+            value="$(head --bytes=256 "untrusted/image-refs/${component}.ref" | tr -d '[:space:]')"
             if ! [[ "${value}" =~ ^"${image}"@sha256:[0-9a-f]{64}$ ]]; then
               echo "ERROR: ${component}.ref is not a digest-pinned reference to ${image}"
               exit 1
@@ -254,15 +259,23 @@ jobs:
           read_ref controller ttl.sh/cf-tunnel-gateway-ctrl
           read_ref proxy ttl.sh/cf-tunnel-gateway-proxy
 
-      # One comment per PR, rewritten on every successful run: the digests
-      # change with each build, and a comment naming an older build's digest
-      # would send readers to the wrong image.
+      # One comment per PR, rewritten on every run for the PR's current head:
+      # the digests change with each build, and a comment naming an older
+      # build's digest would send readers to the wrong image. Every value
+      # below is either from the event, a validated number, a reference
+      # matched against its exact shape, or a sentence read-publish-status.sh
+      # chose from its own fixed set.
       - name: Comment on PR
         if: steps.match.outputs.current == 'true'
         uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9
         env:
           PR_NUMBER: ${{ steps.pr.outputs.number }}
+          CONCLUSION: ${{ github.event.workflow_run.conclusion }}
           PUBLISHED: ${{ steps.published.outputs.published }}
+          CONTROLLER_REASON: ${{ steps.published.outputs.controller_reason }}
+          PROXY_REASON: ${{ steps.published.outputs.proxy_reason }}
+          CHART_STATUS: ${{ steps.published.outputs.chart }}
+          CHART_REASON: ${{ steps.published.outputs.chart_reason }}
           CONTROLLER_REF: ${{ steps.refs.outputs.controller }}
           PROXY_REF: ${{ steps.refs.outputs.proxy }}
           HEAD_SHA: ${{ github.event.workflow_run.head_sha }}
@@ -273,13 +286,45 @@ jobs:
             const prNumber = Number(process.env.PR_NUMBER);
             const chartVersion = `0.0.0-pr.${prNumber}-1d`;
             const fence = '```';
+            const useCiImages = `\`./hack/conformance-setup.sh --use-ci-images ${prNumber}\``;
+
+            const failed = [
+              marker,
+              '## Container images not published',
+              '',
+              `[This run](${process.env.RUN_URL}) for ${process.env.HEAD_SHA} did not succeed, so its images are not offered for this head, and neither is any image from an earlier run. ${useCiImages} will not work until a run for this head succeeds.`,
+            ].join('\n');
 
             const unpublished = [
               marker,
               '## Container images not published',
               '',
-              `ttl.sh was not accepting uploads when [this run](${process.env.RUN_URL}) built ${process.env.HEAD_SHA}, so the images and the chart were built but not pushed. Re-run this PR's CI once ttl.sh accepts uploads again; until then \`./hack/conformance-setup.sh --use-ci-images ${prNumber}\` has nothing to deploy.`,
+              `[This run](${process.env.RUN_URL}) built ${process.env.HEAD_SHA} and passed, but publishing to ttl.sh is best-effort and did not complete:`,
+              '',
+              '| Artifact | Outcome |',
+              '| --- | --- |',
+              `| Controller image | ${process.env.CONTROLLER_REASON} |`,
+              `| Proxy image | ${process.env.PROXY_REASON} |`,
+              `| Helm chart | ${process.env.CHART_REASON} |`,
+              '',
+              `${useCiImages} will not work until this PR's CI is re-run and publishes both images.`,
             ].join('\n');
+
+            const chart = process.env.CHART_STATUS === 'published'
+              ? [
+                  '## Helm chart available',
+                  '',
+                  `${fence}bash`,
+                  `helm install test oci://ttl.sh/cloudflare-tunnel-gateway-controller --version ${chartVersion}`,
+                  fence,
+                  '',
+                  `The chart is published under a mutable tag too, and its values point at the \`pr-${prNumber}-1d\` image tags. ${useCiImages} deploys the chart artifact of this PR's latest successful run instead, verified against the PR head, and pulls that run's images by digest.`,
+                ]
+              : [
+                  '## Helm chart',
+                  '',
+                  `The chart was not pushed to ttl.sh (${process.env.CHART_REASON}). ${useCiImages} does not need it: it deploys the chart artifact of this PR's latest successful run, verified against the PR head, and pulls that run's images by digest.`,
+                ];
 
             const published = [
               marker,
@@ -297,18 +342,17 @@ jobs:
               `podman pull ${process.env.PROXY_REF}`,
               fence,
               '',
-              '## Helm chart available',
-              '',
-              `${fence}bash`,
-              `helm install test oci://ttl.sh/cloudflare-tunnel-gateway-controller --version ${chartVersion}`,
-              fence,
-              '',
-              `The chart is published under a mutable tag too, and its values point at the \`pr-${prNumber}-1d\` image tags. \`./hack/conformance-setup.sh --use-ci-images ${prNumber}\` deploys the chart artifact of this PR's latest successful run instead, verified against the PR head, and pulls that run's images by digest.`,
+              ...chart,
               '',
               `> **Note:** Rebuilt on every commit; this comment follows the latest successful build. The \`-1d\` in these tags sets no lifetime -- ttl.sh reads one only from a tag that is entirely a duration -- so the images expire on ttl.sh's own schedule. Re-run this PR's CI to republish.`,
             ].join('\n');
 
-            const body = process.env.PUBLISHED === 'true' ? published : unpublished;
+            let body = unpublished;
+            if (process.env.CONCLUSION !== 'success') {
+              body = failed;
+            } else if (process.env.PUBLISHED === 'true') {
+              body = published;
+            }
 
             const comments = await github.paginate(github.rest.issues.listComments, {
               owner: context.repo.owner,
@@ -320,6 +364,11 @@ jobs:
               (c) => c.user?.login === 'github-actions[bot]' && c.body?.includes(marker),
             );
 
+            // A run that did not succeed only rewrites an existing comment;
+            // it does not open one on a PR that never had any.
+            if (!existing && process.env.CONCLUSION !== 'success') {
+              return;
+            }
             if (existing) {
               await github.rest.issues.updateComment({
                 owner: context.repo.owner,

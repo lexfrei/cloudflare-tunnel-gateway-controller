@@ -972,6 +972,38 @@ for gated in "Download SARIF artifact" "Upload SARIF to GitHub Security" "Check 
   fi
 done
 
+# The privileged workflow holds a write token and runs scripts from its own
+# checkout, while every artifact it downloads was written by a pull-request
+# run. One artifact file landing on a script would run that run's code with
+# the token, so downloads go only under untrusted/, the checkout only to
+# trusted/, and every script runs from there.
+privileged="${PRIVILEGED_WORKFLOW:-${repo_root}/.github/workflows/pr-privileged.yaml}"
+stray_downloads="$(yq '.jobs[].steps[] | select((.uses // "") | test("actions/download-artifact"))
+  | select((.with.path // "") | test("^untrusted/") | not) | .name' "${privileged}")"
+download_count="$(yq '[.jobs[].steps[] | select((.uses // "") | test("actions/download-artifact"))] | length' "${privileged}")"
+if [[ "${download_count}" -ge 3 && -z "${stray_downloads}" ]]; then
+  pass "pr-privileged.yaml downloads every artifact under untrusted/ (${download_count} steps)"
+else
+  flunk "pr-privileged.yaml downloads every artifact under untrusted/ (outside it: ${stray_downloads//$'\n'/, })"
+fi
+stray_checkouts="$(yq '.jobs[].steps[] | select((.uses // "") | test("actions/checkout"))
+  | select(.with.path != "trusted") | .name' "${privileged}")"
+stray_scripts="$(yq '.jobs[].steps[] | select((.run // "") | test("hack/")) | select((.run // "") | test("(^|[^/])trusted/hack/") | not) | .name' "${privileged}")"
+if [[ -z "${stray_checkouts}" && -z "${stray_scripts}" ]]; then
+  pass "pr-privileged.yaml runs scripts only from its trusted/ checkout"
+else
+  flunk "pr-privileged.yaml runs scripts only from its trusted/ checkout (${stray_checkouts//$'\n'/, } ${stray_scripts//$'\n'/, })"
+fi
+# Values derived from a pull-request run's artifacts reach a script only as
+# environment variables, never pasted into its source. The PR number is the
+# one exception: its step refuses anything but digits.
+interpolated="$(yq '.jobs[].steps[] | select(((.run // "") + (.with.script // "")) | test("\$\{\{ *steps\.(published|refs|meta|match)\.outputs")) | .name' "${privileged}")"
+if [[ -z "${interpolated}" ]]; then
+  pass "pr-privileged.yaml pastes no artifact-derived output into a script"
+else
+  flunk "pr-privileged.yaml pastes no artifact-derived output into a script (${interpolated//$'\n'/, })"
+fi
+
 # The finder and the privileged workflow select runs by the workflow's display
 # name, which has to stay equal to pr.yaml's own `name:`.
 pr_workflow_name="$(sed -n 's/^name: //p' "${repo_root}/.github/workflows/pr.yaml")"
