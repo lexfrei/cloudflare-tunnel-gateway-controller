@@ -1032,6 +1032,8 @@ func TestGatewayClassReconciler_UpdateStatus_ControllerMismatch(t *testing.T) {
 	assert.Empty(t, updatedClass.Status.Conditions)
 }
 
+// TestGatewayClassReconciler_UpdateStatus_NotFound pins that a class deleted
+// before its status is written leaves nothing to write and nothing to retry.
 func TestGatewayClassReconciler_UpdateStatus_NotFound(t *testing.T) {
 	t.Parallel()
 
@@ -1049,7 +1051,7 @@ func TestGatewayClassReconciler_UpdateStatus_NotFound(t *testing.T) {
 	}
 
 	err := r.updateStatus(context.Background(), types.NamespacedName{Name: "non-existent"}, 0)
-	assert.Error(t, err)
+	assert.NoError(t, err)
 }
 
 func TestGatewayClassReconciler_Reconcile_IdempotentStatusUpdate(t *testing.T) {

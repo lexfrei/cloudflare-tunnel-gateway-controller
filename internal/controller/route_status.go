@@ -10,6 +10,7 @@ import (
 	"github.com/cockroachdb/errors"
 	corev1 "k8s.io/api/core/v1"
 	apiequality "k8s.io/apimachinery/pkg/api/equality"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
@@ -120,8 +121,9 @@ func updateRouteParentStatuses(
 	failedRefs []ingress.BackendRefError,
 	syncErr error,
 ) error {
+	// A route deleted since the sync read it has no status left to write.
 	if err := params.k8sClient.Get(ctx, routeKey, accessor.obj); err != nil {
-		return errors.Wrap(err, "failed to get fresh route")
+		return errors.Wrap(client.IgnoreNotFound(err), "failed to get fresh route")
 	}
 
 	now := metav1.Now()
@@ -179,11 +181,19 @@ func updateRouteParentStatuses(
 
 	routeStatus.Parents = combined
 
-	if err := params.k8sClient.Status().Update(ctx, accessor.obj); err != nil {
-		return errors.Wrap(err, "failed to update route status")
+	return updateStatusUnlessGone(ctx, params.k8sClient, accessor.obj, "route")
+}
+
+// updateStatusUnlessGone writes obj's status. obj being deleted since it was
+// read is not an error: there is no status left to write and nothing to retry.
+// Every other error, a conflict included, is returned as before.
+func updateStatusUnlessGone(ctx context.Context, cli client.Client, obj client.Object, kind string) error {
+	err := cli.Status().Update(ctx, obj)
+	if apierrors.IsNotFound(err) {
+		return nil
 	}
 
-	return nil
+	return errors.Wrap(err, "failed to update "+kind+" status")
 }
 
 // partitionPriorParents splits a route's currently-stored Parents into the
@@ -1180,7 +1190,7 @@ func releaseOwnParentStatus(
 			return string(parent.ControllerName) == controllerName
 		})
 
-		return errors.Wrap(cli.Status().Update(ctx, accessor.obj), "failed to update route status")
+		return updateStatusUnlessGone(ctx, cli, accessor.obj, "route")
 	})
 
 	return errors.Wrap(err, "failed to release route parent status")

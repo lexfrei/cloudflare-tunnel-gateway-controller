@@ -182,8 +182,9 @@ func (r *ListenerSetReconciler) reconcileStatus(
 
 	err := retry.RetryOnConflict(retry.DefaultRetry, func() error {
 		var fresh gatewayv1.ListenerSet
+		// A ListenerSet deleted since the reconcile read it has no status to write.
 		if err := r.Get(ctx, key, &fresh); err != nil {
-			return errors.Wrap(err, "failed to get fresh listenerset")
+			return errors.Wrap(client.IgnoreNotFound(err), "failed to get fresh listenerset")
 		}
 
 		// Skip if a newer reconcile already advanced this ListenerSet's status
@@ -224,11 +225,7 @@ func (r *ListenerSetReconciler) reconcileStatus(
 
 		fresh.Status.Listeners = preserveListenerEntryTransitions(priorEntries, entries)
 
-		if err := r.Status().Update(ctx, &fresh); err != nil {
-			return errors.Wrap(err, "failed to update listenerset status")
-		}
-
-		return nil
+		return updateStatusUnlessGone(ctx, r.Client, &fresh, "listenerset")
 	})
 	if err != nil {
 		return errors.Wrap(err, "failed to update listenerset status after retries")

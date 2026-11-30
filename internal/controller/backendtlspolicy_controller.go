@@ -611,7 +611,15 @@ func (r *BackendTLSPolicyReconciler) updateStatus(
 		combined = append(combined, ourEntries...)
 		fresh.Status.Ancestors = combined
 
-		return r.Status().Update(ctx, &fresh)
+		// A policy deleted since the read above has no status left to write.
+		err := r.Status().Update(ctx, &fresh)
+		if apierrors.IsNotFound(err) {
+			dropped = nil
+
+			return nil
+		}
+
+		return err //nolint:wrapcheck // unwrapped to participate in retry
 	})
 	if err != nil {
 		return err //nolint:wrapcheck // the caller wraps
