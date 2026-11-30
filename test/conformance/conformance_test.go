@@ -179,11 +179,15 @@ func claimedFeatures() []features.FeatureName {
 		// feature itself works end to end; see docs/gateway-api/limitations.md.
 		features.SupportHTTPRouteCORS,
 		features.SupportHTTPRouteNamedRouteRule,
+		// A backendRef's filters, URLRewrite included, are compiled per backend
+		// and applied after weighted selection, so each backend gets its own.
+		features.SupportHTTPRouteBackendURLRewrite,
 
 		// Extended GRPCRoute (Standard channel feature gates; v1 CRD fields).
 		// Runs through the injected TunnelGRPCClient, same as SupportGRPCRoute
 		// above.
 		features.SupportGRPCRouteNamedRouteRule,
+		features.SupportGRPCRouteRequestHeaderModifier,
 
 		// Extended HTTPRoute (Experimental channel feature gates; v1 CRD fields).
 		// DestinationPortMatching is gated as Experimental in upstream but the
@@ -338,6 +342,9 @@ func TestGRPCConformanceTestsRunThroughTunnelClient(t *testing.T) {
 		// instead of constructing its own grpc.DefaultClient, so TunnelGRPCClient
 		// now covers it like the other north-south GRPCRoute tests.
 		"GRPCRouteWeight",
+		// The suite compares only status, method, namespace and backend, so
+		// the x-original-host metadata TunnelGRPCClient adds cannot fail it.
+		"GRPCRouteRequestHeaderModifier",
 	)
 	skippedWithReason := sets.New(
 		// Same per-Gateway address isolation gap as HTTPRouteMultipleGateways,
@@ -353,8 +360,7 @@ func TestGRPCConformanceTestsRunThroughTunnelClient(t *testing.T) {
 		}
 
 		// A test carrying a feature no run mode claims never runs (Mesh,
-		// BackendTLSPolicy, GRPCRouteRequestHeaderModifier, ...), so it
-		// needs no bucket.
+		// BackendTLSPolicy, ...), so it needs no bucket.
 		if !runsInSomeMode(ct) {
 			continue
 		}
