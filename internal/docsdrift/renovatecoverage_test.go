@@ -3,7 +3,6 @@ package docsdrift_test
 import (
 	"encoding/json"
 	"fmt"
-	"io/fs"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -249,18 +248,7 @@ func filesInScope(t *testing.T, root string, patterns []*regexp.Regexp) []string
 	t.Helper()
 
 	var matched []string
-	err := filepath.WalkDir(root, func(path string, entry fs.DirEntry, walkErr error) error {
-		if walkErr != nil {
-			return walkErr
-		}
-		if entry.IsDir() {
-			if skipWalkDir(entry.Name()) {
-				return fs.SkipDir
-			}
-
-			return nil
-		}
-
+	err := walkRegularFiles(root, func(_, name string) bool { return skipWalkDir(name) }, func(path string) error {
 		rel, relErr := filepath.Rel(root, path)
 		if relErr != nil {
 			return fmt.Errorf("relativising %s: %w", path, relErr)

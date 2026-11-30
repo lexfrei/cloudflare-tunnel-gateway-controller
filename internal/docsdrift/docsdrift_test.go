@@ -276,20 +276,10 @@ func TestRetiredV2VocabularyAbsent(t *testing.T) {
 func scanTree(t *testing.T, repoRoot, root string) {
 	t.Helper()
 
-	err := filepath.Walk(root, func(path string, info os.FileInfo, err error) error {
-		if err != nil {
-			return err
+	err := walkRegularFiles(root, nil, func(path string) error {
+		if trackedExtensions[filepath.Ext(path)] {
+			scanFile(t, repoRoot, path)
 		}
-
-		if info.IsDir() {
-			return nil
-		}
-
-		if !trackedExtensions[filepath.Ext(path)] {
-			return nil
-		}
-
-		scanFile(t, repoRoot, path)
 
 		return nil
 	})
