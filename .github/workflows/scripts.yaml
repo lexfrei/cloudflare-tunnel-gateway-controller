@@ -18,6 +18,8 @@ on:
       - hack/pull-ci-image.sh
       - hack/conformance-images.sh
       - hack/verify-manifest-children.sh
+      - hack/push-manifest-list.sh
+      - hack/push-manifest-list_test.sh
       - hack/find-ci-run.sh
       - hack/probe-ttlsh.sh
       - hack/release-changelog.sh
@@ -48,6 +50,8 @@ on:
       - hack/pull-ci-image.sh
       - hack/conformance-images.sh
       - hack/verify-manifest-children.sh
+      - hack/push-manifest-list.sh
+      - hack/push-manifest-list_test.sh
       - hack/find-ci-run.sh
       - hack/probe-ttlsh.sh
       - hack/release-changelog.sh
@@ -140,6 +144,17 @@ jobs:
       # on a Linux runner.
       - name: Run conformance-setup guard tests
         run: bash hack/conformance-setup_test.sh
+
+  push-manifest-list:
+    name: Manifest-list push test
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+
+      # Pins the retry loop pr.yaml's merge job runs against ttl.sh.
+      - name: Run manifest-list push tests
+        run: bash hack/push-manifest-list_test.sh
 
   release-changelog:
     name: Release-changelog test
