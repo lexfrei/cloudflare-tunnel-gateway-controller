@@ -289,8 +289,8 @@ jobs:
     name: Build and Push (${{ matrix.component }}/${{ matrix.arch }})
     needs: [security, lint, lint-workflows, test, registry-probe]
     runs-on: ${{ matrix.runner }}
-    # Covers the build and both push attempts, each of which has its own
-    # timeout below.
+    # Covers the build, both push attempts and the timing step between them,
+    # each of which has its own timeout below.
     timeout-minutes: 60
     strategy:
       fail-fast: false
@@ -365,6 +365,38 @@ jobs:
           build-args: |
             VERSION=pr-${{ github.event.pull_request.number }}
             REVISION=${{ github.event.pull_request.head.sha }}
+
+      # A hung push logs nothing after "pushing layers", which leaves open
+      # whether ttl.sh stalled starting the upload or receiving the blob.
+      # Time both calls on a throwaway repository, on the failure path only.
+      - name: Time ttl.sh upload calls after a failed push
+        if: needs.registry-probe.outputs.publish == 'true' && steps.push.outcome == 'failure'
+        continue-on-error: true
+        timeout-minutes: 3
+        run: |
+          set -uo pipefail
+          base="https://ttl.sh"
+          repo="cf-tunnel-gateway-probe"
+          fmt='http=%{http_code} connect=%{time_connect}s first-byte=%{time_starttransfer}s total=%{time_total}s'
+
+          echo "$(date -u +%T) POST /v2/${repo}/blobs/uploads/"
+          curl --silent --max-time 60 --request POST --dump-header /tmp/upload-headers \
+            --output /dev/null --write-out "${fmt}\n" "${base}/v2/${repo}/blobs/uploads/"
+          location="$(tr -d '\r' < /tmp/upload-headers | awk 'tolower($1) == "location:" {print $2}')"
+          if [[ -z "${location}" ]]; then
+            echo "$(date -u +%T) no upload location returned; starting the upload is what fails"
+            exit 0
+          fi
+          [[ "${location}" == /* ]] && location="${base}${location}"
+          [[ "${location}" == *\?* ]] && sep='&' || sep='?'
+
+          blob="upload probe ${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}-${{ matrix.component }}-${{ matrix.arch }}"
+          digest="sha256:$(printf '%s' "${blob}" | sha256sum | cut -d' ' -f1)"
+          echo "$(date -u +%T) PUT ${#blob}-byte blob"
+          curl --silent --max-time 60 --request PUT --output /dev/null \
+            --header 'Content-Type: application/octet-stream' --data-binary "${blob}" \
+            --write-out "${fmt}\n" "${location}${sep}digest=${digest}"
+          echo "$(date -u +%T) done"
 
       - name: Push to ttl.sh by digest (retry)
         id: push-retry

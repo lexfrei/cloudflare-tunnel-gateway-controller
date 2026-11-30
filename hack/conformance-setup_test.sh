@@ -528,7 +528,7 @@ fi
 # starts after the probe passed is bounded only by the step's own timeout.
 pr_workflow="${repo_root}/.github/workflows/pr.yaml"
 ttlsh_writes=".jobs | to_entries[] | .value as \$job | \$job.steps[]
-  | select(((.with.outputs // \"\") | test(\"push=true\")) or ((.run // \"\") | test(\"helm push|imagetools create|push-manifest-list\\\\.sh\")))"
+  | select(((.with.outputs // \"\") | test(\"push=true\")) or ((.run // \"\") | test(\"helm push|imagetools create|push-manifest-list\\\\.sh|blobs/uploads\")))"
 write_count="$(yq "[${ttlsh_writes}] | length" "${pr_workflow}")"
 unbounded="$(yq "${ttlsh_writes} | select(.[\"timeout-minutes\"] == null) | .name" "${pr_workflow}")"
 ungated="$(yq "${ttlsh_writes} | select(((.if // \"\") + (\$job.if // \"\")) | test(\"needs.registry-probe.outputs.publish == 'true'\") | not) | .name" "${pr_workflow}")"
