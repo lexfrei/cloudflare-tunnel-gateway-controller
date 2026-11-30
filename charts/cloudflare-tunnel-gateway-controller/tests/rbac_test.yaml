@@ -205,6 +205,16 @@ tests:
             resources: ["configmaps"]
             verbs: ["get", "list", "watch"]
 
+  - it: should grant only read access to ClusterTrustBundles, in a rule of their own
+    asserts:
+      - template: clusterrole.yaml
+        contains:
+          path: rules
+          content:
+            apiGroups: ["certificates.k8s.io"]
+            resources: ["clustertrustbundles"]
+            verbs: ["get", "list", "watch"]
+
   # The controller manages per-Gateway proxy Deployments directly, so it DOES
   # hold Deployment write (asserted positively elsewhere). It must NOT manage
   # ReplicaSets or Pods — those belong to the Deployment controller and kubelet
