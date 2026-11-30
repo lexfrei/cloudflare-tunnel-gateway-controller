@@ -45,6 +45,10 @@ func assignSpecAddresses(gateway *gatewayv1.Gateway, tunnelHostname string) spec
 	return assignment
 }
 
+func (a specAddressAssignment) noneServed() bool {
+	return a.requested > 0 && len(a.unserved) == a.requested
+}
+
 // programmedReason is AddressNotUsable when a requested hostname cannot be
 // used, and AddressNotAssigned, GEP-5093's reason, when only routability is.
 func (a specAddressAssignment) programmedReason() string {

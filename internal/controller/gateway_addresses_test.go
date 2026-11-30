@@ -91,6 +91,14 @@ func TestGatewayStatus_SpecAddresses(t *testing.T) {
 			wantProgrammed: metav1.ConditionTrue, programReason: gatewayv1.GatewayReasonProgrammed,
 		},
 		{
+			name: "one entry served and one not",
+			addresses: []gatewayv1.GatewaySpecAddress{
+				{Type: hostname}, {Type: hostname, Value: "gateway.example.com"},
+			},
+			wantAccepted: metav1.ConditionTrue, acceptedReason: gatewayv1.GatewayReasonAccepted,
+			wantProgrammed: metav1.ConditionTrue, programReason: gatewayv1.GatewayReasonProgrammed,
+		},
+		{
 			name:         "an IP address",
 			addresses:    []gatewayv1.GatewaySpecAddress{{Type: new(gatewayv1.IPAddressType), Value: "192.0.2.1"}},
 			wantAccepted: metav1.ConditionFalse, acceptedReason: gatewayv1.GatewayReasonUnsupportedAddress,

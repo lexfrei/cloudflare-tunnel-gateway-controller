@@ -866,7 +866,11 @@ func (r *GatewayReconciler) applyTopLevelGatewayConditions(
 		programmed = r.perGatewayProgrammedCondition(ctx, gateway, now)
 	}
 
-	if assignment := assignSpecAddresses(gateway, tunnelHostname); len(assignment.unserved) > 0 {
+	// Only a Gateway none of whose entries is served goes unprogrammed: GEP-5093
+	// (gateway-api v1.7.0, "Full and Partially Accepted Address Entry
+	// Semantics") asks for a partly served one to be programmed with the
+	// addresses it has, and AddressesAssigned reports the rest.
+	if assignment := assignSpecAddresses(gateway, tunnelHostname); assignment.noneServed() {
 		programmed.Status = metav1.ConditionFalse
 		programmed.Reason = assignment.programmedReason()
 		programmed.Message = assignment.unservedMessage(tunnelHostname)
