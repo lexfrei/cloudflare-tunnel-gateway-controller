@@ -17,7 +17,13 @@ const startupSyncRetryInterval = apiErrorRequeueDelay
 // errRequeueRequested marks a degraded-success sync outcome: a nil error
 // carrying a requeue interval. The startup retry loop treats it as a failed
 // attempt (see startupAttempt).
-var errRequeueRequested = errors.New("sync requested a requeue")
+var (
+	errRequeueRequested = errors.New("sync requested a requeue")
+	// errStartupSyncSuperseded reports an attempt whose only reason to retry is
+	// a push superseded by a concurrent one: the retry confirms the
+	// re-delivery.
+	errStartupSyncSuperseded = errors.New("startup sync push superseded by a concurrent push")
+)
 
 // startupSyncAttempt adapts a reconciler's full sync into the closure
 // runStartupSync retries.
@@ -39,10 +45,14 @@ func startupAttempt(
 	run func(context.Context, *syncUpdateParams) (ctrl.Result, error),
 ) func(context.Context) error {
 	return func(ctx context.Context) error {
-		var syncErr, pushErr error
+		var (
+			syncErr, pushErr error
+			superseded       bool
+		)
 
 		params.onSyncError = func(err error) { syncErr = err }
 		params.onPushError = func(err error) { pushErr = err }
+		params.onSupersededRequeue = func() { superseded = true }
 
 		result, err := run(ctx, params)
 		if err != nil {
@@ -63,6 +73,10 @@ func startupAttempt(
 		// at startupSyncRetryInterval until the write succeeds. Nothing waits
 		// on it by then, since markComplete fired after the first attempt.
 		if result.RequeueAfter > 0 {
+			if superseded && pushErr == nil {
+				return errors.Wrapf(errStartupSyncSuperseded, "requeue interval %s", result.RequeueAfter)
+			}
+
 			return errors.Wrapf(errRequeueRequested, "requeue interval %s", result.RequeueAfter)
 		}
 
@@ -105,8 +119,13 @@ func runStartupSync(
 		return
 	}
 
-	logger.Error("startup sync failed; retrying until it succeeds",
-		"error", err, "retryInterval", interval.String())
+	if errors.Is(err, errStartupSyncSuperseded) {
+		logger.Info("startup sync superseded by a regular reconcile; confirming on the retry",
+			"error", err, "retryInterval", interval.String())
+	} else {
+		logger.Error("startup sync failed; retrying until it succeeds",
+			"error", err, "retryInterval", interval.String())
+	}
 
 	ticker := time.NewTicker(interval)
 	defer ticker.Stop()
@@ -121,7 +140,7 @@ func runStartupSync(
 					return
 				}
 
-				logger.Warn("startup sync retry failed", "error", retryErr)
+				logRetryFailure(logger, retryErr)
 
 				continue
 			}
@@ -131,4 +150,14 @@ func runStartupSync(
 			return
 		}
 	}
+}
+
+func logRetryFailure(logger *slog.Logger, err error) {
+	if errors.Is(err, errStartupSyncSuperseded) {
+		logger.Info("startup sync retry superseded by a regular reconcile; confirming on the next retry", "error", err)
+
+		return
+	}
+
+	logger.Warn("startup sync retry failed", "error", err)
 }

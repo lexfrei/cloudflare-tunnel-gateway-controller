@@ -361,6 +361,9 @@ type syncUpdateParams struct {
 	// replay, so ending the startup retry on a sync-succeeded/push-failed
 	// attempt would re-open the #581 deadlock through the push side.
 	onPushError func(error)
+	// onSupersededRequeue, when set, is called when a sync's only reason to
+	// requeue is a push superseded by a concurrent one.
+	onSupersededRequeue func()
 }
 
 // syncAndUpdateStatusCommon performs a full route sync, pushes proxy config,
@@ -421,7 +424,30 @@ func syncAndUpdateStatusCommon(ctx context.Context, params *syncUpdateParams) (c
 		params.onSyncError(syncErr)
 	}
 
+	if params.onSupersededRequeue != nil && requeueOnlyForLostRace(result, pushed, diagnostics, syncErr, statusUpdateErr) {
+		params.onSupersededRequeue()
+	}
+
 	return syncOutcome(result, pushed, diagnostics, syncErr, statusUpdateErr)
+}
+
+// requeueOnlyForLostRace reports whether the sync would not requeue at all
+// without its lost push race.
+func requeueOnlyForLostRace(
+	result ctrl.Result,
+	pushed pushOutcome,
+	diagnostics []proxy.RouteDiagnostic,
+	syncErr, statusUpdateErr error,
+) bool {
+	if !pushed.lostRace {
+		return false
+	}
+
+	pushed.lostRace = false
+
+	without, err := syncOutcome(result, pushed, diagnostics, syncErr, statusUpdateErr)
+
+	return err == nil && without.RequeueAfter == 0
 }
 
 // pushOutcome is what a sync's proxy push leaves for the reconcile result.
@@ -490,6 +516,13 @@ func syncOutcome(
 // status (#487). Below it, a one-off blip (a pod rolling, a brief partition)
 // stays log-only and does not flip a route condition.
 const pushFailureSurfaceThreshold = 3
+
+// lostRaceEscalationThreshold is the number of superseded pushes in a row
+// after which a partition's push is reported and counted as failed. Within one
+// process a superseded push means the replica holds a newer route snapshot;
+// a run of them points at a second controller process whose clock-seeded
+// versions outrank this one's while carrying an older route set.
+const lostRaceEscalationThreshold = 3
 
 // maxConcurrentPartitionPushes bounds how many partition pushes run at once
 // (#489). Each push already fans out per-endpoint internally, so this caps the
@@ -665,9 +698,13 @@ func pushPartitionConfigs(
 		diagnostics = append(diagnostics, withPartition(results[i].diags, partition.Key)...)
 
 		if results[i].err != nil {
-			pushErrs = append(pushErrs, errors.Wrapf(results[i].err, "pushing partition %s", partition.Key))
-			diagnostics = append(diagnostics, partitionPushFailure(ctx, logger, params,
-				&syncResult.Partitions[i], partition.Key, results[i].err, &outcome)...)
+			failureDiags, counted := partitionPushFailure(ctx, logger, params,
+				&syncResult.Partitions[i], partition.Key, results[i].err, &outcome)
+			diagnostics = append(diagnostics, failureDiags...)
+
+			if counted {
+				pushErrs = append(pushErrs, errors.Wrapf(results[i].err, "pushing partition %s", partition.Key))
+			}
 		}
 	}
 
@@ -682,7 +719,8 @@ func pushPartitionConfigs(
 
 // partitionPushFailure logs one partition's failed push, records it in
 // outcome, and returns the diagnostics it surfaces on the routes of original,
-// the partition before the same-tunnel union.
+// the partition before the same-tunnel union, and whether the push counts as
+// failed.
 func partitionPushFailure(
 	ctx context.Context,
 	logger *slog.Logger,
@@ -691,9 +729,55 @@ func partitionPushFailure(
 	key string,
 	err error,
 	outcome *pushOutcome,
-) []proxy.RouteDiagnostic {
-	params.routeSyncer.Metrics.RecordSyncError(ctx, "proxy_push")
+) ([]proxy.RouteDiagnostic, bool) {
+	counted := true
 
+	var superseded *supersededRunError
+	if errors.As(err, &superseded) {
+		counted = logSupersededPush(logger, key, superseded, outcome)
+	} else {
+		logPushFailure(ctx, logger, params, key, err, outcome)
+	}
+
+	if counted {
+		params.routeSyncer.Metrics.RecordSyncError(ctx, "proxy_push")
+	}
+
+	// Surface a SUSTAINED push failure on the partition's own routes once it
+	// crosses the no-flap threshold (#487). A config left unpushed, or a push
+	// superseded below lostRaceEscalationThreshold, leaves the streak as it
+	// was, so it neither raises nor clears the condition.
+	if params.proxySyncer.pushFailureStreak(key) >= pushFailureSurfaceThreshold {
+		return proxyPushFailureDiagnostics(original, err), counted
+	}
+
+	return nil, counted
+}
+
+// logSupersededPush logs a superseded push, records it in outcome, and reports
+// whether it counts as a failed push.
+func logSupersededPush(logger *slog.Logger, key string, superseded *supersededRunError, outcome *pushOutcome) bool {
+	outcome.lostRace = true
+
+	if superseded.streak < lostRaceEscalationThreshold {
+		logger.Info("proxy config push superseded by a newer concurrent push; redelivery scheduled",
+			"partition", key, "consecutive", superseded.streak)
+
+		return false
+	}
+
+	logger.Error("proxy config push superseded repeatedly; another controller process may be pushing "+
+		"to the same proxies, which can leave them serving an older route set",
+		"partition", key, "consecutive", superseded.streak, "error", superseded)
+
+	return true
+}
+
+// logPushFailure logs a partition push that failed for a reason other than a
+// superseded push, and records a lost race among its endpoints in outcome.
+func logPushFailure(
+	ctx context.Context, logger *slog.Logger, params *syncUpdateParams, key string, err error, outcome *pushOutcome,
+) {
 	if errors.Is(err, errBackendRefsUndecided) {
 		outcome.undecided = true
 
@@ -705,15 +789,6 @@ func partitionPushFailure(
 
 		outcome.lostRace = outcome.lostRace || errors.Is(err, proxy.ErrLostConfigPushRace)
 	}
-
-	// Surface a SUSTAINED push failure on the partition's own routes once it
-	// crosses the no-flap threshold (#487). A config left unpushed leaves the
-	// streak as it was, so it neither raises nor clears the condition.
-	if params.proxySyncer.pushFailureStreak(key) >= pushFailureSurfaceThreshold {
-		return proxyPushFailureDiagnostics(original, err)
-	}
-
-	return nil
 }
 
 // lostRacePushRequeueDelay is how soon a sync is re-run after a partition push
