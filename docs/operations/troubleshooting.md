@@ -192,11 +192,11 @@ kubectl logs --namespace cloudflare-tunnel-system \
 
 **Cause**: in tunnel mode the proxy registers with the Cloudflare edge only after the controller has pushed it a config, because the edge sends traffic to every registered connector and one without a routing table would answer every request with a 404. When no push arrives within two minutes the proxy exits rather than wait forever, and kubelet restarts it. Something is stopping the controller's push: the controller is not running or has not been elected leader, or its pushes to this pod fail. For a Service that sets `publishNotReadyAddresses: true`, as the chart's does, a pod that cluster DNS does not return yet is usually not a cause on its own: the controller compares the addresses its replay reached with the proxy EndpointSlice and retries every ten seconds until DNS returns the pod. The check covers every EndpointSlice of the Service in the same address family, so a Service split over several slices is checked as a whole. A `--proxy-endpoints` Service without that setting is a cause: DNS never returns a pod that is not Ready yet, and a joining proxy is not Ready until it has its first config, so no push ever reaches it.
 
-**Diagnosis**: check the controller's logs for `failed to push config to endpoint` and `failed to resync config to endpoint` lines naming this pod's IP; the error text says whether the push was refused (auth token, config-API TLS) or never connected (for example, a NetworkPolicy blocks it). A repeated `proxy config replay missed pods DNS did not return yet` line naming this pod's IP means cluster DNS still does not return the pod. A `no successfully pushed config to resync` warning names a data plane that no replica has accepted a config from, which a replay skips. It shows when the controller replays to every plane because a proxy EndpointSlice was deleted or could not be attributed to one plane, or for a plane whose Service's EndpointSlices list no pod to configure. A repeated `no proxy pod of the partition has taken its config yet` warning means no pod of that data plane has taken its first config yet; the `failed to push config to endpoint` lines next to it say why. A Service without `publishNotReadyAddresses: true` produces neither a push error nor a `missed pods` line for the pod: the sign is a `Ready=false` address for it in the proxy EndpointSlice and no controller log line naming its IP at all.
+**Diagnosis**: check the controller's logs for `failed to push config to endpoint` and `failed to resync config to endpoint` lines naming this pod's IP; the error text says whether the push was refused (auth token, config-API TLS) or never connected (for example, a NetworkPolicy blocks it). A repeated `proxy config replay missed pods DNS did not return yet` line naming this pod's IP means cluster DNS still does not return the pod. A `no successfully pushed config to resync` warning names a data plane that no replica has accepted a config from, which a replay skips. It shows when the controller replays to every plane because a proxy EndpointSlice was deleted or could not be attributed to one plane, or for a plane whose Service's EndpointSlices list no pod to configure. A repeated `no proxy pod of the partition has taken its config yet` warning means no pod of that data plane has taken its first config yet; the `failed to push config to endpoint` lines next to it say why. A `proxy config push superseded by a newer concurrent push` info line is not a failure: the pod normally already holds a newer config, and the controller re-runs the sync within seconds to confirm it. The third superseded push in a row for one data plane is logged as an error instead, naming another controller process pushing to the same proxies as the likely cause. A Service without `publishNotReadyAddresses: true` produces neither a push error nor a `missed pods` line for the pod: the sign is a `Ready=false` address for it in the proxy EndpointSlice and no controller log line naming its IP at all.
 
 ```bash
 kubectl logs --namespace cloudflare-tunnel-system \
-  deployment/cloudflare-tunnel-gateway-controller | grep --extended-regexp 'failed to (push|resync) config|replay missed pods'
+  deployment/cloudflare-tunnel-gateway-controller | grep --extended-regexp 'failed to (push|resync) config|replay missed pods|config push superseded'
 ```
 
 **Solution**: fix what the controller's push error names. When no push or resync line carries the pod's IP and `--proxy-endpoints` names a Service the chart did not render, give that Service `publishNotReadyAddresses: true`, so DNS returns pods that are not Ready yet; see [Proxy Endpoints](../configuration/controller.md#proxy-endpoints). Once a push lands, the waiting pod dials the edge and turns Ready without a restart.
@@ -415,7 +415,7 @@ resources:
 
 **Problem**: Changes to Gateway/HTTPRoute take long to apply
 
-**Diagnosis**:
+**Diagnosis**: the per-reconcile progress lines are logged at `debug`, so set `controller.logLevel: debug` first (see [Debug Logging](#debug-logging)), then:
 
 ```bash
 kubectl logs --namespace cloudflare-tunnel-system \
@@ -446,6 +446,16 @@ helm upgrade cloudflare-tunnel-gateway-controller \
 
 kubectl logs --follow --namespace cloudflare-tunnel-system \
   deployment/cloudflare-tunnel-gateway-controller
+```
+
+At `info` the controller logs what changed and what failed. Lines that only say a pass ran are logged at `debug`: `reconciling gateway`, `reconciling httproute`, `reconciling grpcroute`, `reconciling listenerset`, `reconciling GatewayClass`, `reconciling BackendTLSPolicy`, `validating GatewayClassConfig`, `syncing routes to cloudflare`, `syncing proxy config` and `resolved endpoints`.
+
+The proxy logs JSON at `info`, and its level cannot be changed. Lines from the embedded cloudflared connector use the same format and carry `"component":"cloudflared"`, so the connector's own errors can be filtered like any other line:
+
+```bash
+kubectl logs --namespace cloudflare-tunnel-system \
+  deployment/cloudflare-tunnel-gateway-controller-proxy \
+  | jq --compact-output 'select(.component == "cloudflared" and .level == "ERROR")'
 ```
 
 ## Collecting Diagnostic Information
