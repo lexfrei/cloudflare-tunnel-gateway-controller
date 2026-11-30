@@ -82,6 +82,10 @@ type HTTPRouteReconciler struct {
 	// (issue #332). Shared with the other reconcilers. May be nil.
 	ViewStore *mergeViewStore
 
+	// ClusterTrustBundlesServed adds the ClusterTrustBundle watch that
+	// re-pushes backend CA pools; set only when the API server serves it.
+	ClusterTrustBundlesServed bool
+
 	// startupComplete indicates whether the initial startup sync has been
 	// ATTEMPTED (not necessarily succeeded -- failed attempts keep retrying
 	// in the background). Reconciles are parked until the first attempt so
@@ -189,6 +193,7 @@ func (r *HTTPRouteReconciler) SetupWithManager(mgr ctrl.Manager) error {
 		findRoutesForEndpointSlice:   r.findRoutesForEndpointSlice,
 		findRoutesForExternalBackend: r.findRoutesForExternalBackend,
 		watchBackendTLS:              true,
+		watchClusterTrustBundles:     r.ClusterTrustBundlesServed,
 		watchNamespaceLabels:         r.RouteSyncer.HostnameOwnership != nil,
 		getAllRelevantRoutes:         r.getAllRelevantRoutes,
 		getRoutesHoldingOwnStatus:    r.routesHoldingOwnStatus,

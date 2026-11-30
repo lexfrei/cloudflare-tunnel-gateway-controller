@@ -74,7 +74,7 @@ func TestBackendTLSResolver_PoisonedConfigSaysWhy(t *testing.T) {
 				WithObjects(tt.objects(t)...).
 				Build()
 
-			got, err := newBackendTLSResolver(fakeClient)(context.Background(), "ns", "svc", 443, true)
+			got, err := newBackendTLSResolver(fakeClient, false)(context.Background(), "ns", "svc", 443, true)
 			require.NoError(t, err)
 			require.NotNil(t, got)
 			assert.Empty(t, got.CABundlePEM)
@@ -97,7 +97,7 @@ func TestBackendTLSResolver_ValidPolicyIsEnforceable(t *testing.T) {
 			caConfigMap("ns", "cm", generateSelfSignedCAPEM(t))).
 		Build()
 
-	got, err := newBackendTLSResolver(fakeClient)(context.Background(), "ns", "svc", 443, true)
+	got, err := newBackendTLSResolver(fakeClient, false)(context.Background(), "ns", "svc", 443, true)
 	require.NoError(t, err)
 	require.NotNil(t, got)
 	assert.NotEmpty(t, got.CABundlePEM)

@@ -227,7 +227,7 @@ func NewProxySyncer(
 		backendValidator:     newBackendRefValidator(refGrantValidator, "HTTPRoute"),
 		grpcBackendValidator: newBackendRefValidator(refGrantValidator, "GRPCRoute"),
 		protocolResolver:     recordingProtocolResolver(newBackendProtocolResolver(k8sClient)),
-		tlsResolver:          recordingTLSResolver(newBackendTLSResolver(k8sClient)),
+		tlsResolver:          recordingTLSResolver(newBackendTLSResolver(k8sClient, settings.clusterTrustBundles)),
 		gatewayCertLoader:    newGatewayClientCertLoader(k8sClient, controllerName),
 		controllerName:       controllerName,
 		configAuthority:      settings.configAuthority,
@@ -239,8 +239,9 @@ func NewProxySyncer(
 
 // proxySyncerSettings holds the options parsed at NewProxySyncer time.
 type proxySyncerSettings struct {
-	tracing         bool
-	configAuthority *configtls.Authority
+	tracing             bool
+	clusterTrustBundles bool
+	configAuthority     *configtls.Authority
 }
 
 // ProxySyncerOption configures a ProxySyncer at construction.
@@ -251,6 +252,15 @@ type ProxySyncerOption func(*proxySyncerSettings)
 func WithSyncerTracing() ProxySyncerOption {
 	return func(s *proxySyncerSettings) {
 		s.tracing = true
+	}
+}
+
+// WithClusterTrustBundles lets BackendTLSPolicy CA references to a
+// ClusterTrustBundle resolve. Set only when the API server serves
+// certificates.k8s.io/v1; otherwise such a reference stays unresolved.
+func WithClusterTrustBundles() ProxySyncerOption {
+	return func(s *proxySyncerSettings) {
+		s.clusterTrustBundles = true
 	}
 }
 
@@ -501,12 +511,12 @@ func recordingProtocolResolver(lookup backendProtocolLookup) proxy.BackendProtoc
 //     targets the service: returns nil → the proxy dials the backend in
 //     plaintext. TargetRefs name core Services only, so a ServiceImport never
 //     picks up the policy of a same-named Service.
-//   - The policies, a policy's CA ConfigMap, or the Service port name a
+//   - The policies, a policy's CA ConfigMap or ClusterTrustBundle, or the Service port name a
 //     SectionName needs cannot be read for a reason other than not
 //     existing: returns an error wrapping errBackendTLSUnresolved, and the
 //     partition's push is held back until the read succeeds.
 //   - A policy targets the service BUT cannot be enforced (missing
-//     ConfigMap, unsupported Group/Kind, empty ca.crt, malformed PEM,
+//     ConfigMap or ClusterTrustBundle, an API that is not served, unsupported Group/Kind, empty ca.crt, malformed PEM,
 //     wellKnownCACertificates alone, an unsupported SAN type): returns a
 //     *poisoned* config — an empty CA pool with the policy's Hostname, plus
 //     an Unenforceable cause. The converter then gives the backendRef the
@@ -521,7 +531,7 @@ func recordingProtocolResolver(lookup backendProtocolLookup) proxy.BackendProtoc
 //
 // Precedence per Gateway API: oldest creationTimestamp wins; on tie,
 // alphabetical {namespace}/{name}.
-func newBackendTLSResolver(c client.Client) backendTLSLookup {
+func newBackendTLSResolver(c client.Client, clusterTrustBundlesServed bool) backendTLSLookup {
 	return func(ctx context.Context, namespace, serviceName string, port int32, isService bool) (*proxy.BackendTLSConfig, error) {
 		if !isService {
 			return nil, nil
@@ -553,7 +563,7 @@ func newBackendTLSResolver(c client.Client) backendTLSLookup {
 			return poisonedBackendTLS(policy, serviceName, "it relies on wellKnownCACertificates, which this controller does not support"), nil
 		}
 
-		caBundle, ok, err := resolveCABundlePEM(ctx, c, policy)
+		caBundle, ok, err := resolveCABundlePEM(ctx, c, clusterTrustBundlesServed, policy)
 		if err != nil {
 			return nil, err
 		}
@@ -777,18 +787,21 @@ func isPolicyOlder(candidate, incumbent *gatewayv1.BackendTLSPolicy) bool {
 }
 
 // resolveCABundlePEM returns the concatenated PEM-encoded CA certificates of
-// the policy's valid CACertificateRefs, or ok=false when none is valid. Only
-// same-namespace ConfigMap refs with a "ca.crt" key holding at least one
-// parseable PEM CERTIFICATE block are valid (Core in Gateway API v1). An
+// the policy's valid CACertificateRefs, or ok=false when none is valid. Valid
+// refs are same-namespace ConfigMaps with a "ca.crt" key (Core) and, while the
+// API is served, ClusterTrustBundles (Extended), whose bundle holds at least
+// one parseable PEM CERTIFICATE block. An
 // invalid ref is left out of the trust pool, which only narrows it; with no
 // valid ref at all the proxy short-circuits the backend so traffic fails
-// closed rather than downgrading to plaintext. A ConfigMap read error other
-// than NotFound is returned wrapping errBackendTLSUnresolved instead.
-func resolveCABundlePEM(ctx context.Context, c client.Client, policy *gatewayv1.BackendTLSPolicy) (string, bool, error) {
+// closed rather than downgrading to plaintext. A read error other than
+// NotFound is returned wrapping errBackendTLSUnresolved instead.
+func resolveCABundlePEM(
+	ctx context.Context, c client.Client, clusterTrustBundlesServed bool, policy *gatewayv1.BackendTLSPolicy,
+) (string, bool, error) {
 	var bundle strings.Builder
 
 	for _, ref := range policy.Spec.Validation.CACertificateRefs {
-		caPEM, err := readCARef(ctx, c, policy.Namespace, ref)
+		caPEM, err := readCARef(ctx, c, clusterTrustBundlesServed, policy.Namespace, ref)
 		if err != nil {
 			return "", false, err
 		}
@@ -808,9 +821,15 @@ func resolveCABundlePEM(ctx context.Context, c client.Client, policy *gatewayv1.
 }
 
 // readCARef returns the CA bundle of one CACertificateRef, "" when the ref is
-// invalid, or an error wrapping errBackendTLSUnresolved when its ConfigMap
+// invalid, or an error wrapping errBackendTLSUnresolved when its object
 // cannot be read.
-func readCARef(ctx context.Context, c client.Client, namespace string, ref gatewayv1.LocalObjectReference) (string, error) {
+func readCARef(
+	ctx context.Context, c client.Client, clusterTrustBundlesServed bool, namespace string, ref gatewayv1.LocalObjectReference,
+) (string, error) {
+	if isClusterTrustBundleRef(ref) {
+		return readClusterTrustBundleRef(ctx, c, clusterTrustBundlesServed, string(ref.Name))
+	}
+
 	if !coregroup.Is(string(ref.Group)) || string(ref.Kind) != configMapKind {
 		return "", nil
 	}
@@ -831,6 +850,23 @@ func readCARef(ctx context.Context, c client.Client, namespace string, ref gatew
 	// garbage content under ca.crt would otherwise be passed through to
 	// the proxy and silently fail every TLS handshake at runtime.
 	caPEM := caCM.Data[configMapCAKey]
+	if !caBundleParses(caPEM) {
+		return "", nil
+	}
+
+	return caPEM, nil
+}
+
+func readClusterTrustBundleRef(ctx context.Context, c client.Client, served bool, name string) (string, error) {
+	caPEM, err := getClusterTrustBundlePEM(ctx, c, served, name)
+	if err != nil {
+		if errors.Is(err, errClusterTrustBundleNotServed) || apierrors.IsNotFound(err) {
+			return "", nil
+		}
+
+		return "", fmt.Errorf("%w: reading CA %w", errBackendTLSUnresolved, err)
+	}
+
 	if !caBundleParses(caPEM) {
 		return "", nil
 	}

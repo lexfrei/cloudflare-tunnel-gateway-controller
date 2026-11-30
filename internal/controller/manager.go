@@ -320,6 +320,11 @@ func Run(ctx context.Context, cfg *Config) error {
 
 	logInstalledSchemaGaps(ctx, mgr.GetAPIReader(), logger)
 
+	clusterTrustBundlesServed, err := detectClusterTrustBundles(mgr, logger)
+	if err != nil {
+		return err
+	}
+
 	// Create metrics collector and register with controller-runtime
 	metricsCollector := cfmetrics.NewCollector(ctrlMetrics.Registry)
 
@@ -432,7 +437,7 @@ func Run(ctx context.Context, cfg *Config) error {
 	}
 
 	// Create proxy syncer for L7 proxy config push (mandatory in v3)
-	proxySyncer := initProxySyncer(cfg, proxyEndpoints, configTLS, mgr.GetClient(), baseLogger, logger)
+	proxySyncer := initProxySyncer(cfg, proxyEndpoints, configTLS, clusterTrustBundlesServed, mgr.GetClient(), baseLogger, logger)
 	proxySyncer.ViewStore = viewStore
 
 	if err := addSharedLeafIssuer(mgr, configTLS, baseLogger); err != nil {
@@ -448,6 +453,8 @@ func Run(ctx context.Context, cfg *Config) error {
 		ProxyEndpoints: proxyEndpoints,
 		Recorder:       mgr.GetEventRecorder("httproute-controller"),
 		ViewStore:      viewStore,
+
+		ClusterTrustBundlesServed: clusterTrustBundlesServed,
 	}
 
 	// A newly-rendered per-Gateway data plane needs an initial config push to
@@ -480,6 +487,8 @@ func Run(ctx context.Context, cfg *Config) error {
 		TunnelProtocol: cfg.TunnelProtocol,
 		Recorder:       mgr.GetEventRecorder("grpcroute-controller"),
 		ViewStore:      viewStore,
+
+		ClusterTrustBundlesServed: clusterTrustBundlesServed,
 	}
 
 	if err := grpcRouteReconciler.SetupWithManager(mgr); err != nil {
@@ -509,7 +518,7 @@ func Run(ctx context.Context, cfg *Config) error {
 		return err
 	}
 
-	if err := setupStatusReconcilers(mgr, cfg.ControllerName); err != nil {
+	if err := setupStatusReconcilers(mgr, cfg.ControllerName, clusterTrustBundlesServed); err != nil {
 		return err
 	}
 
@@ -599,6 +608,26 @@ func setupProxyEndpointReconciler(
 	return nil
 }
 
+// detectClusterTrustBundles decides once, at startup, whether BackendTLSPolicy
+// CA references to a ClusterTrustBundle can resolve. A discovery failure stops
+// the start, so the pod restarts and asks again instead of running without the
+// feature until its next restart.
+func detectClusterTrustBundles(mgr ctrl.Manager, logger logr.Logger) (bool, error) {
+	served, err := clusterTrustBundleServed(mgr.GetRESTMapper())
+	if err != nil {
+		return false, err
+	}
+
+	if served {
+		logger.Info("ClusterTrustBundle API certificates.k8s.io/v1 is served: BackendTLSPolicy may reference ClusterTrustBundles")
+	} else {
+		logger.Info("ClusterTrustBundle API certificates.k8s.io/v1 is not served: BackendTLSPolicy references " +
+			"to ClusterTrustBundles stay unresolved until the controller restarts on a cluster that serves it")
+	}
+
+	return served, nil
+}
+
 // initProxySyncer creates a ProxySyncer. Starting v3 the L7 proxy is the
 // mandatory data plane, so the sanitised proxyEndpoints list MUST be
 // non-empty; callers validate that up-front and fail the controller
@@ -609,6 +638,7 @@ func initProxySyncer(
 	cfg *Config,
 	proxyEndpoints []string,
 	configTLS *configTLSSetup,
+	clusterTrustBundlesServed bool,
 	k8sClient client.Client,
 	baseLogger *slog.Logger,
 	logger logr.Logger,
@@ -622,6 +652,10 @@ func initProxySyncer(
 
 	if configTLS != nil {
 		syncerOpts = append(syncerOpts, WithConfigAPIAuthority(configTLS.authority))
+	}
+
+	if clusterTrustBundlesServed {
+		syncerOpts = append(syncerOpts, WithClusterTrustBundles())
 	}
 
 	return NewProxySyncer(

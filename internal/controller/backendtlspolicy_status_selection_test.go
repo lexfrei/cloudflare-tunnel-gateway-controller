@@ -171,7 +171,7 @@ func TestBackendTLSResolver_NonServiceBackendGetsNoPolicy(t *testing.T) {
 		WithObjects(backendTLSPolicyFor("ns", "p", "svc", "cm", time.Time{}), caConfigMap("ns", "cm", generateSelfSignedCAPEM(t))).
 		Build()
 
-	got, err := newBackendTLSResolver(fakeClient)(context.Background(), "ns", "svc", 443, false)
+	got, err := newBackendTLSResolver(fakeClient, false)(context.Background(), "ns", "svc", 443, false)
 	require.NoError(t, err)
 	assert.Nil(t, got)
 }
@@ -358,7 +358,7 @@ func TestBackendTLSResolver_SomeInvalidCARefsUseTheValidOnes(t *testing.T) {
 		WithObjects(policy, caConfigMap("ns", "cm", caPEM)).
 		Build()
 
-	got, err := newBackendTLSResolver(fakeClient)(context.Background(), "ns", "svc", 443, true)
+	got, err := newBackendTLSResolver(fakeClient, false)(context.Background(), "ns", "svc", 443, true)
 	require.NoError(t, err)
 	require.NotNil(t, got)
 	assert.Empty(t, got.Unenforceable)
