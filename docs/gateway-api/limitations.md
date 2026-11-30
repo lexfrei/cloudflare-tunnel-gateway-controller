@@ -474,7 +474,7 @@ For very large deployments:
 
 ## Route Conflict Resolution
 
-A request first selects a hostname bucket — exact hostname over wildcard over the default (no-hostname) bucket — skipping routes that [listener isolation](#listener-isolation) excludes for the request's host, port and scheme. Within that bucket every match is ranked on its own, not as part of its rule: a rule's other matches never lift or lower the one that fired. HTTPRoute matches are ordered as the spec lists the criteria, each one deciding only when every criterion before it ties:
+A request first selects a hostname bucket — exact hostname over wildcard over the default (no-hostname) bucket — skipping routes that [listener isolation](#listener-isolation) excludes for the request's host, port and scheme. A route serves only the intersection of its hostnames with its listener's hostname, so routes that declared different hostnames can land in one bucket: a route declaring `*.example.com` on a listener for `abc.example.com` serves `abc.example.com`, as does a route declaring `abc.example.com`. Inside a bucket, routes are first ranked by the hostname they declared: a non-wildcard hostname first, then the longer hostname, and a route that declared no hostnames last. Only routes that declared equally specific hostnames go on to the match criteria. Within that bucket every match is ranked on its own, not as part of its rule: a rule's other matches never lift or lower the one that fired. HTTPRoute matches are ordered as the spec lists the criteria, each one deciding only when every criterion before it ties:
 
 1. Path match type: exact, then regex, then prefix (where regex sits is implementation-specific)
 2. Longer path value before shorter
@@ -482,9 +482,9 @@ A request first selects a hostname bucket — exact hostname over wildcard over 
 4. More header matches
 5. More query parameter matches
 
-GRPCRoute matches are ordered by the characters in the matched service, then in the matched method, then by header-match count. The match type (exact or regular expression) is not a criterion. Where an HTTPRoute and a GRPCRoute share a hostname bucket, which happens only across Gateways served by the same data plane, a GRPCRoute match naming a service or method ranks above every HTTPRoute match; the spec defines no order between the two kinds.
+GRPCRoute matches are ordered by the characters in the matched service, then in the matched method, then by header-match count. The match type (exact or regular expression) is not a criterion. Where an HTTPRoute and a GRPCRoute share a hostname bucket, which happens only across Gateways served by the same data plane, a GRPCRoute match naming a service or method ranks above every HTTPRoute match from a route that declared an equally specific hostname; the spec defines no order between the two kinds.
 
-The most specific match wins, and the controller does not merge rules from different routes. Hostname only selects the bucket; it is **not** a precedence tiebreaker among matching rules. When two equally-specific matches from different Routes still tie, the cross-Route tiebreak is applied per the Gateway API spec: the oldest Route by creationTimestamp wins, then the Route first alphabetically by `{namespace}/{name}`. The within-Route fallback is the first matching rule in list order.
+The most specific match wins, and the controller does not merge rules from different routes. Within a bucket the declared hostname outranks every match criterion: a route declaring `abc.example.com` with `PathPrefix: /` wins over an older route declaring `*.example.com` with `PathPrefix: /api` for `abc.example.com/api/users`, and a request it does not match falls through to the other route. When two equally-specific matches from different Routes still tie, the cross-Route tiebreak is applied per the Gateway API spec: the oldest Route by creationTimestamp wins, then the Route first alphabetically by `{namespace}/{name}`. The within-Route fallback is the first matching rule in list order.
 
 ### Example Conflict
 

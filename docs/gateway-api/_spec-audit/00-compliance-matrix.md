@@ -16,14 +16,14 @@ Counts are the current `rows-*.md` verdicts (`cat rows-*.md | grep -E '^\| [A-Z]
 
 | Status | Count |
 | --- | --- |
-| MET | 292 |
+| MET | 294 |
 | PARTIAL | 17 |
 | REFUTED | 1 |
 | DOWNGRADE-NA | 1 |
 | DOWNGRADE-MET | 2 |
 | DOWNGRADE-CONDITIONAL | 1 |
 | DOWNGRADE-DOCUMENTED | 4 |
-| N/A (tunnel architecture / exempt / MAY not taken) | 101 |
+| N/A (tunnel architecture / exempt / MAY not taken) | 99 |
 
 DOWNGRADE-DOCUMENTED marks a recommendation the controller does not follow on purpose, with the reason in limitations.md: OR-03 (ExternalName Services), since the v1.6.2 sync BTLS-04 (a policy may list several targetRefs), SH-78 (Pending with Accepted=False for a permanent refusal), and since the v1.7.0 refresh HR-77 (retrying a request the backend may already have processed). It is the rows' spelling of DEVIATED-DOCUMENTED in the `shouldmay-*.md` tables.
 
@@ -58,6 +58,8 @@ GW-101, GW-103 and GW-105 moved NA → MET: overlapping hostnames among HTTPS li
 
 GW-02 and GW-24 stay MET with the pending note resolved, and HR-59 and HR-62 moved PARTIAL → MET: the proxy matches each request to a listener by hostname, the port the edge keeps in `Host` and the scheme it sets in `X-Forwarded-Proto`, and a scheme-less redirect keeps the request's scheme and port. HR-01 moved MET → PARTIAL with it: the port named in `Host` selects the listener, since the edge carries the connection port nowhere else.
 
+HR-83, HR-84, GR-55 and GR-56 moved NA → MET, and HR-85 and GR-57 MET → NA: routes that narrow to the same hostname on one listener are ranked by the hostnames they declared, and `GatewayRouteHostnameIntersectionPrecedence` is claimed, so the intersection fallback the MAY permits is no longer taken.
+
 ## v1.7.0 refresh
 
 Read against the upstream v1.7.0 release notes and the v1.6.3 → v1.7.0 diff of `apis/`, `pkg/features/`, `config/crd/standard/` and `conformance/tests/`, on the code of this branch. Every uppercase keyword the diff adds to `apis/v1` godoc now sits in a row; the rewritten retry clauses replace the HR-26 and HR-28 text. Clause line numbers of rows the diff did not touch were not re-pinned.
@@ -68,7 +70,7 @@ Read against the upstream v1.7.0 release notes and the v1.6.3 → v1.7.0 diff of
 | Retry only when the backend did not process the request; SHOULD NOT retry maybe-processed failures by default; MUST document doing so | #5269, #5359 | The proxy retries every transport error, a reset after sending and a per-attempt timeout included. Kept, so the bump changes no routing behaviour, and documented. | HR-26, HR-77 DOWNGRADE-DOCUMENTED, HR-78 MET; limitations.md "Retries". |
 | `attempts` defaults to 1, minimum 0; an explicit zero MUST disable retries | #5269, #5387 | The retry policy honours 0. net/http's own replay of an idempotent request on a failed reused connection is outside the policy. | HR-79 PARTIAL. |
 | `backoff` is a base interval with an implementation-specific curve; immediate retriers MUST NOT advertise it | #5359 | Fixed wait, floored at 10ms: within the new wording, and never immediate. | HR-28, HR-80, HR-81, HR-82. |
-| Route precedence by original route hostnames (SHOULD, Extended feature GatewayRouteHostnameIntersectionPrecedence) for HTTPRoute, GRPCRoute, TLSRoute | #5212 | Not implemented and not claimed; the godoc's MAY lets an implementation that does not claim it use the intersection, which is what the controller does. Upstream expects the feature to move to Core. | HR-83..HR-85, GR-55..GR-57, OTHER-48. |
+| Route precedence by original route hostnames (SHOULD, Extended feature GatewayRouteHostnameIntersectionPrecedence) for HTTPRoute, GRPCRoute, TLSRoute | #5212 | Implemented for HTTPRoute and GRPCRoute and claimed: routes sharing a served hostname rank by the hostnames they declared, before match specificity. TLSRoute is not served. Upstream expects the feature to move to Core. | HR-83..HR-85, GR-55..GR-57, OTHER-48; `test/conformance/conformance_test.go`; limitations.md "Route Conflict Resolution". |
 | GRPCRoute godoc: cross-type hostname conflict is MAY-reject, with MUST accept exactly one when rejecting | (tag diff) | The godoc now matches the v1.6.0 site docs; the controller's rejection is the permitted option. | Inventory GR-14; `rows-GR.md` GR-14. |
 | Rule `name` uniqueness CEL in the Standard CRDs | #5009 | Enforced at admission by v1.7.0 CRDs; the opt-in admission policy covers older ones. | HR-04, GR-16 PARTIAL → MET; limitations.md "Route rule name uniqueness". |
 | Pre-routing listener filters on Gateway and ListenerSet listeners (Experimental) | #5315, #5370 | The proxy runs none. A listener that lists one is refused with `Accepted=False`, `UnsupportedValue`, and admits no route, so an ignored ExternalAuth filter cannot open the listener. It keeps its hostname for listener isolation, so a wildcard or hostname-less sibling does not serve that hostname either. | GW-116..GW-119; limitations.md "Pre-routing listener filters are refused". |
