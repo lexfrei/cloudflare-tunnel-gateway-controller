@@ -463,14 +463,24 @@ fi
 prober="${script_dir}/probe-ttlsh.sh"
 probe_stub_dir="${tmp}/probestubs"
 mkdir -p "${probe_stub_dir}"
-# PROBE_CODES lists one response per attempt: an HTTP status, or "hang" for a
-# request that never answers (curl's exit 28 after --max-time).
+# PROBE_CODES lists one response per attempt: an HTTP status, "hang" for a
+# request that never answers (curl's exit 28 after --max-time), or "slow:N"
+# for a 202 that takes N seconds, which hangs if N exceeds the --max-time the
+# probe passed. No real time passes.
 cat > "${probe_stub_dir}/curl" <<'STUB'
 #!/usr/bin/env bash
 echo "$*" >> "${CURL_LOG}"
 attempt="$(grep --count . "${CURL_LOG}")"
 read -r -a codes <<< "${PROBE_CODES}"
 code="${codes[$((attempt - 1))]:-hang}"
+if [[ "${code}" == slow:* ]]; then
+  max=0
+  while [[ $# -gt 0 ]]; do
+    [[ "$1" == "--max-time" ]] && max="$2"
+    shift
+  done
+  if (( ${code#slow:} > max )); then code=hang; else code=202; fi
+fi
 if [[ "${code}" == "hang" ]]; then
   printf '000'
   exit 28
@@ -515,6 +525,22 @@ if [[ "${probe_result}" == "true" ]]; then
   pass "one hung probe is retried"
 else
   flunk "one hung probe is retried (publish=${probe_result:-unset})"
+fi
+
+# CI saw upload initiation answer in 10-15 s while ttl.sh was storing blobs,
+# and runs probed in the same minutes skipped publishing on a 15 s bound.
+run_probe "slow:30"
+if [[ "${probe_result}" == "true" ]]; then
+  pass "a slow upload initiation that still answers lets CI publish"
+else
+  flunk "a slow upload initiation that still answers lets CI publish (publish=${probe_result:-unset})"
+fi
+
+run_probe "slow:120 slow:120"
+if [[ "${probe_result}" == "false" ]]; then
+  pass "an upload initiation that does not answer within the bound skips publishing"
+else
+  flunk "an upload initiation that does not answer within the bound skips publishing (publish=${probe_result:-unset})"
 fi
 
 run_probe "503 503"
