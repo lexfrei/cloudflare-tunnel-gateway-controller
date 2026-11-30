@@ -17,13 +17,15 @@ import (
 
 // lintCommandDocs are the files and trees whose golangci-lint invocations
 // must match the CI arguments. Every line mentioning `golangci-lint run`
-// in any tracked markdown file must carry the CI --build-tags value.
+// in any tracked markdown file, and in the Makefile that the docs point
+// contributors at, must carry the CI --build-tags value.
 // Directories are walked recursively so a new doc page cannot dodge the
 // guard by not being enumerated.
 var lintCommandDocs = []string{
 	"CLAUDE.md",
 	"README.md",
 	".github/pull_request_template.md",
+	"Makefile",
 	"docs",
 }
 

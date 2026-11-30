@@ -13,8 +13,8 @@ Brief description of what this PR does and why.
 ## Testing
 
 - [ ] All tests pass locally (`go test ./...`)
-- [ ] Linters pass locally (`golangci-lint run --timeout=5m --build-tags e2e,conformance,envtest`)
-- [ ] Markdown linting passes (`markdownlint **/*.md`)
+- [ ] Linters pass locally (`make lint`)
+- [ ] Markdown linting passes (`markdownlint-cli2 '**/*.md'`)
 - [ ] Manual testing completed (if applicable)
 
 ## Documentation
