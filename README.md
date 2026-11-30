@@ -201,7 +201,7 @@ The L7 proxy handles routing for every tunnel request, so most Gateway API behav
 - A match pattern the proxy cannot compile drops its own rule, reported on the route that carries it; other rules and other routes keep serving.
 - `RequestMirror` copies are dropped once a filter is at its in-flight dispatch cap (`proxy.mirror.maxInFlight`, counted by `cftunnel_proxy_mirror_dropped_total`), so a mirror backend that stops answering cannot grow the proxy's memory with request rate.
 - Informational `1xx` responses such as `103 Early Hints` are not forwarded through the tunnel; the client gets only the final response.
-- `HTTPRouteRule.name` uniqueness is not enforced at admission; an opt-in `ValidatingAdmissionPolicy` (`ruleNameUniquenessPolicy` Helm value) enforces it.
+- `HTTPRouteRule.name` uniqueness is enforced at admission only by Gateway API CRDs v1.7.0 or newer (or the Experimental channel); on older CRDs an opt-in `ValidatingAdmissionPolicy` (`ruleNameUniquenessPolicy` Helm value) enforces it.
 - The non-canonical `group: core` is accepted for `backendRef`s and `BackendTLSPolicy` CA refs, and rejected for a Gateway's `clientCertificateRef`, listener `certificateRefs` and the `ReferenceGrant` authorising them. Write `group: ""`, the spelling the Gateway API defines, and the asymmetry cannot bite.
 - `spec.infrastructure.labels` and `.annotations` reach only Gateways with a dedicated data plane; the shared plane renders nothing per Gateway.
 - Knative Serving via `net-gateway-api` needs a split-horizon setup — see the [Knative Serving guide](https://cf.k8s.lex.la/latest/guides/knative-serving/) — because its readiness prober dials the Gateway's tunnel address directly, which is not reachable in-cluster.

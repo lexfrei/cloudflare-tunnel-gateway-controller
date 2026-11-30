@@ -516,11 +516,11 @@ HTTP header match names are compared case-insensitively at request time (Go's `h
 
 ## Route rule name uniqueness (`spec.rules[].name`)
 
-Gateway API states that `HTTPRouteRule.name` / `GRPCRouteRule.name` MUST be unique within a Route when set. Upstream enforces this only through a CEL admission rule that ships in the **experimental**-channel CRDs; the **Standard**-channel CRDs this controller targets omit it, so by default the apiserver admits a Route whose rules share a `name`. Rule names are used only for status diagnostics, not for routing, so a duplicate does not affect traffic — but the normative MUST is unenforced.
+Gateway API states that `HTTPRouteRule.name` / `GRPCRouteRule.name` MUST be unique within a Route when set. Upstream enforces this through a CEL admission rule in the CRDs: the Experimental channel and Standard-channel CRDs v1.7.0 or newer carry it, so on those the apiserver rejects a Route whose rules share a `name`. Older Standard-channel CRDs omit it and admit such a Route. Rule names are used only for status diagnostics, not for routing, so a duplicate does not affect traffic, but on those clusters the normative MUST is unenforced.
 
 The controller does not add an equivalent runtime check: Gateway API defines no status condition for this violation, the `HTTPRoute`/`GRPCRoute` CRDs are owned upstream (the project cannot add the CEL to them), and flagging a working Route as `Accepted=False` would misreport reality.
 
-To enforce uniqueness at admission, enable the bundled opt-in `ValidatingAdmissionPolicy` (`ruleNameUniquenessPolicy.enabled=true` in the Helm chart). It replicates the upstream experimental CEL natively in the apiserver — no webhook server, no CRD ownership — and rejects a Route with duplicate rule names.
+To enforce uniqueness at admission on CRDs without the rule, enable the bundled opt-in `ValidatingAdmissionPolicy` (`ruleNameUniquenessPolicy.enabled=true` in the Helm chart). It replicates the upstream CRD CEL natively in the apiserver — no webhook server, no CRD ownership — and rejects a Route with duplicate rule names.
 
 ### Why it is off by default
 
