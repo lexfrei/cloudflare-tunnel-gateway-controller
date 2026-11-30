@@ -111,6 +111,11 @@ type RouteRule struct {
 	// to compile. A gRPC request gets gRPC status UNAVAILABLE instead of the
 	// HTTP status. This is the rule-level analogue of BackendRef.UnavailableStatus.
 	UnavailableStatus int `json:"unavailableStatus,omitempty"`
+	// DeclaredHostnames maps a served hostname to the route hostname it was
+	// narrowed from ("" when the route declares none), where the two differ.
+	// Rules sharing a served hostname rank by it before their matches; a
+	// missing entry ranks by the served hostname.
+	DeclaredHostnames map[string]string `json:"declaredHostnames,omitempty"`
 }
 
 // RouteMatch defines conditions that must all be true for a request to match.
