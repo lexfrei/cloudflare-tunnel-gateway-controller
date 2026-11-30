@@ -71,7 +71,7 @@ func TestSkipListNamesOnlyRunnableTests(t *testing.T) {
 
 	for _, perGatewayPlanes := range runModes {
 		opts := suite.ConformanceOptions{
-			SupportedFeatures: append(claimedFeatures(), experimentalChannelFeatures()...),
+			SupportedFeatures: claimedFeatures(),
 			ExemptFeatures:    exemptFeatures(),
 		}
 		applyRunMode(&opts, perGatewayPlanes)

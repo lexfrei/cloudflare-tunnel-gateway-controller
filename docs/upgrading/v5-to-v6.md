@@ -1,6 +1,6 @@
 # Upgrading from v5 to v6
 
-v6 matches each request to a listener by port and scheme as well as by hostname, as the Gateway API requires. The chart values, the CRDs, RBAC, the Kubernetes floor (1.31) and the Gateway API bundle (v1.6.x) are the same as in v5, so the upgrade itself is a plain `helm upgrade`. What changes is which listener, and so which routes, a request reaches. v6 also drops the `--gateway-class-name` controller flag, which has done nothing since v2.
+v6 matches each request to a listener by port and scheme as well as by hostname, as the Gateway API requires. The chart values, the CRDs, RBAC and the Kubernetes floor (1.31) are the same as in v5. v6 is built against Gateway API v1.7, so the Gateway API bundle moves from v1.6.x to v1.7.x ([below](#gateway-api-bundle-v17x)); otherwise the upgrade is a plain `helm upgrade`. What changes is which listener, and so which routes, a request reaches. v6 also drops the `--gateway-class-name` controller flag, which has done nothing since v2.
 
 Each section headed "Breaking" describes something that works on v5 and can serve differently, or stop, after the upgrade, names who it reaches, how to check, and what to change. Read them before running `helm upgrade`, then follow the [upgrade procedure](#upgrade-procedure) at the end.
 
@@ -91,6 +91,17 @@ Affected: controllers deployed from raw manifests or a patched Deployment whose 
 
 Shadowing is computed per port and scheme. Two routes with the same match on listeners of different ports, or on an `HTTP` and an `HTTPS` listener, no longer shadow each other. A route that loses its match on one port it is reached on is reported `RouteShadowed` even while it still serves another, and the message names that port.
 
+## Gateway API bundle v1.7.x
+
+v6 is built against Gateway API v1.7. On a v1.6.x bundle it keeps running, but its GatewayClass reports `SupportedVersion=False` with reason `UnsupportedVersion`. Apply the v1.7.x bundle on the channel you run, as [Prerequisites](../getting-started/prerequisites.md#gateway-api-crds) shows, right before or after `helm upgrade`. Between the two steps the GatewayClass reports `UnsupportedVersion`, which changes nothing that is served.
+
+What the v1.7.x bundle changes for routes this controller serves:
+
+- `spec.rules[].retry` is part of the Standard channel. A route whose manifest sets `retry` was stored without it on a v1.6.x Standard CRD, so it starts retrying the next time its manifest is applied after the bundle upgrade; [Retries](../gateway-api/limitations.md#retries) says what is retried, including requests the backend may already have processed.
+- Duplicate `spec.rules[].name` values in one HTTPRoute or GRPCRoute are rejected at admission. An existing route with duplicates keeps serving; an edit to its rules can be refused until the names are unique.
+
+On the Experimental channel, a Gateway listener or ListenerSet entry that sets the new `filters` field is refused (`Accepted=False`, `UnsupportedValue`) and serves no route, since the proxy runs no listener filter ([details](../gateway-api/limitations.md#pre-routing-listener-filters-are-refused)). v5 ignored the field and served the listener without its filters. Its hostname now gets a 404, also on a wildcard or hostname-less sibling listener.
+
 ## During the rolling upgrade
 
 The controller and the proxies roll separately. The listener data the v6 controller sends uses new field names, and a proxy ignores fields it does not know, so a mixed pair keeps exchanging config. While old and new pods run side by side:
@@ -104,7 +115,8 @@ Each data plane converges once both sides run v6. Avoid route and Gateway change
 
 1. **Add the `HTTPS` listeners** the first Breaking section finds, and the parentRefs for pinned routes, before upgrading. On v5 they change nothing that is served, except that a scheme-less redirect on a route that now sits on both listeners prefers `https`.
 2. **Check the other Breaking sections** with the commands they give.
-3. **Run the upgrade.** The chart values and CRDs did not change since v5, so no values edit and no CRD re-apply is needed:
+3. **Apply the Gateway API v1.7.x bundle** on the channel you run, as [above](#gateway-api-bundle-v17x).
+4. **Run the upgrade.** The chart values and the controller's CRDs did not change since v5, so no values edit and no chart CRD re-apply is needed:
 
     ```bash
     helm upgrade cloudflare-tunnel-gateway-controller \
@@ -122,6 +134,6 @@ Each data plane converges once both sides run v6. Avoid route and Gateway change
 
 ## What does not change
 
-- No CR migration, no chart value, CRD or RBAC change.
-- The Kubernetes floor (1.31) and the Gateway API bundle (v1.6.x).
+- No CR migration, no chart value, chart CRD or RBAC change.
+- The Kubernetes floor (1.31).
 - Hostname matching and listener isolation by hostname, which v5 introduced.

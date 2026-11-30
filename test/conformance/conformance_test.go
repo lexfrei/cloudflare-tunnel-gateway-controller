@@ -49,13 +49,6 @@ func TestGatewayAPIConformance(t *testing.T) {
 
 	opts.SupportedFeatures = claimedFeatures()
 
-	channelOnly, err := channelFeatures(t.Context(), opts.Client)
-	if err != nil {
-		t.Fatal(err)
-	}
-
-	opts.SupportedFeatures = append(opts.SupportedFeatures, channelOnly...)
-
 	opts.ExemptFeatures = exemptFeatures()
 
 	// --- Skip tests ---
@@ -173,6 +166,8 @@ func claimedFeatures() []features.FeatureName {
 		features.SupportHTTPRouteBackendProtocolWebSocket,
 		features.SupportHTTPRouteRequestMultipleMirrors,
 		features.SupportHTTPRouteRequestPercentageMirror,
+		features.SupportHTTPRouteRetryCodes,
+		features.SupportHTTPRouteRetryConnectionError,
 		// BackendTLSPolicy (+ its SAN-validation and
 		// GatewayBackendClientCertificate siblings) is implemented but NOT
 		// claimed for conformance. Every one of its tests is gated on
