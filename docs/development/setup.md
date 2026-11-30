@@ -176,7 +176,7 @@ Settings (`.vscode/settings.json`):
 ```json
 {
   "go.lintTool": "golangci-lint",
-  "go.lintFlags": ["--fast"],
+  "go.lintFlags": ["--fast-only"],
   "go.useLanguageServer": true,
   "gopls": {
     "ui.semanticTokens": true

@@ -24,6 +24,7 @@ import (
 var lintCommandDocs = []string{
 	"CLAUDE.md",
 	"README.md",
+	"CONTRIBUTING.md",
 	".github/pull_request_template.md",
 	"Makefile",
 	"docs",
@@ -69,16 +70,10 @@ func TestDocumentedLintCommandsCarryCIBuildTags(t *testing.T) {
 			continue
 		}
 
-		walkErr := filepath.Walk(abs, func(path string, fi os.FileInfo, err error) error {
-			if err != nil {
-				return err
+		walkErr := walkRegularFiles(abs, nil, func(path string) error {
+			if filepath.Ext(path) == ".md" {
+				checkLintCommands(t, repoRoot, path, want)
 			}
-
-			if fi.IsDir() || filepath.Ext(path) != ".md" {
-				return nil
-			}
-
-			checkLintCommands(t, repoRoot, path, want)
 
 			return nil
 		})
