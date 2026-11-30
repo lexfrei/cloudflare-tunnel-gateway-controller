@@ -28,6 +28,7 @@ import (
 
 	"github.com/lexfrei/cloudflare-tunnel-gateway-controller/api/v1alpha1"
 	"github.com/lexfrei/cloudflare-tunnel-gateway-controller/internal/config"
+	"github.com/lexfrei/cloudflare-tunnel-gateway-controller/internal/logging"
 )
 
 // gatewayAPICRDNames are the Gateway API CRDs the controller serves, each
@@ -84,7 +85,7 @@ func (r *GatewayClassReconciler) Reconcile(ctx context.Context, req ctrl.Request
 		return ctrl.Result{}, nil
 	}
 
-	logger.V(debugV).Info("reconciling GatewayClass", "name", gatewayClass.Name)
+	logger.V(logging.DebugV).Info("reconciling GatewayClass", "name", gatewayClass.Name)
 
 	if err := r.reconcileFinalizer(ctx, &gatewayClass); err != nil {
 		return ctrl.Result{}, errors.Wrap(err, "failed to reconcile GatewayClass finalizer")

@@ -20,6 +20,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/reconcile"
 
 	"github.com/lexfrei/cloudflare-tunnel-gateway-controller/api/v1alpha1"
+	"github.com/lexfrei/cloudflare-tunnel-gateway-controller/internal/logging"
 )
 
 const (
@@ -56,7 +57,7 @@ func (r *GatewayClassConfigReconciler) Reconcile(ctx context.Context, req ctrl.R
 		return ctrl.Result{}, errors.Wrap(err, "failed to get GatewayClassConfig")
 	}
 
-	logger.V(debugV).Info("validating GatewayClassConfig", "name", config.Name)
+	logger.V(logging.DebugV).Info("validating GatewayClassConfig", "name", config.Name)
 
 	// Update status with retry to handle concurrent modifications
 	configKey := req.NamespacedName

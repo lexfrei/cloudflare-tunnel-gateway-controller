@@ -23,6 +23,7 @@ import (
 	gatewayv1beta1 "sigs.k8s.io/gateway-api/apis/v1beta1"
 
 	"github.com/lexfrei/cloudflare-tunnel-gateway-controller/internal/coregroup"
+	"github.com/lexfrei/cloudflare-tunnel-gateway-controller/internal/logging"
 	"github.com/lexfrei/cloudflare-tunnel-gateway-controller/internal/parentref"
 )
 
@@ -180,7 +181,7 @@ func (r *BackendTLSPolicyReconciler) Reconcile(ctx context.Context, req ctrl.Req
 		}
 	}
 
-	logger.V(debugV).Info("reconciling BackendTLSPolicy",
+	logger.V(logging.DebugV).Info("reconciling BackendTLSPolicy",
 		"name", policy.Name,
 		"namespace", policy.Namespace,
 		"gateways", len(gateways),

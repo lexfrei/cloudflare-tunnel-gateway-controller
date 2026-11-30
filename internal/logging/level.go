@@ -6,6 +6,10 @@ import (
 	"github.com/cockroachdb/errors"
 )
 
+// DebugV is the logr verbosity that the controller's logr-to-slog sink
+// renders at exactly slog.LevelDebug: it maps V(n) to slog level -n.
+const DebugV = 4
+
 // ErrUnknownLevel is returned by ParseLevel for a value outside
 // debug, info, warn and error.
 var ErrUnknownLevel = errors.New("unknown log level")
