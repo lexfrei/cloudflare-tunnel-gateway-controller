@@ -12,6 +12,10 @@ import (
 	"github.com/lexfrei/cloudflare-tunnel-gateway-controller/internal/tunnelownership"
 )
 
+// debugV is the logr verbosity that the controller's logr-to-slog sink
+// renders at exactly slog.LevelDebug: it maps V(n) to slog level -n.
+const debugV = 4
+
 // statusTunnelResolver reads the tunnel a Gateway's connector token names and
 // Cloudflare's verdict on it, and nothing else, so a Gateway is never dropped
 // from the arbitration because some unrelated Secret was briefly unreadable.
@@ -158,7 +162,7 @@ func claimedTunnelID(
 		// a refusal cites a tunnel the Gateway's own configuration never named.
 		// Debug level: this repeats every sync for as long as the configuration
 		// stays unreadable.
-		log.FromContext(ctx).V(1).Info(
+		log.FromContext(ctx).V(debugV).Info(
 			"arbitrating a tunnel claim from the advertised address; the Gateway's configuration is unreadable",
 			"gateway", gateway.Namespace+"/"+gateway.Name,
 			"tunnel", claimed,

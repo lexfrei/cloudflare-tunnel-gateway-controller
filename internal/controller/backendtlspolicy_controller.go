@@ -180,7 +180,7 @@ func (r *BackendTLSPolicyReconciler) Reconcile(ctx context.Context, req ctrl.Req
 		}
 	}
 
-	logger.V(1).Info("reconciling BackendTLSPolicy",
+	logger.V(debugV).Info("reconciling BackendTLSPolicy",
 		"name", policy.Name,
 		"namespace", policy.Namespace,
 		"gateways", len(gateways),

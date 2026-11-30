@@ -84,7 +84,7 @@ func (r *GatewayClassReconciler) Reconcile(ctx context.Context, req ctrl.Request
 		return ctrl.Result{}, nil
 	}
 
-	logger.V(1).Info("reconciling GatewayClass", "name", gatewayClass.Name)
+	logger.V(debugV).Info("reconciling GatewayClass", "name", gatewayClass.Name)
 
 	if err := r.reconcileFinalizer(ctx, &gatewayClass); err != nil {
 		return ctrl.Result{}, errors.Wrap(err, "failed to reconcile GatewayClass finalizer")
