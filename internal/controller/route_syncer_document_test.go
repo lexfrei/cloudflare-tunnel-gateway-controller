@@ -9,6 +9,8 @@ import (
 	"fmt"
 	"testing"
 
+	"github.com/cloudflare/cloudflare-go/v7"
+	"github.com/cloudflare/cloudflare-go/v7/option"
 	"github.com/prometheus/client_golang/prometheus"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -20,6 +22,7 @@ import (
 	"github.com/lexfrei/cloudflare-tunnel-gateway-controller/api/v1alpha1"
 	"github.com/lexfrei/cloudflare-tunnel-gateway-controller/internal/cfmetrics"
 	"github.com/lexfrei/cloudflare-tunnel-gateway-controller/internal/config"
+	"github.com/lexfrei/cloudflare-tunnel-gateway-controller/internal/testnet"
 )
 
 const documentClassTunnelID = "99999999-9999-4999-8999-999999999999"
@@ -204,7 +207,10 @@ func TestSyncAllRoutes_FailedDocumentReadIsCounted(t *testing.T) {
 	reg := prometheus.NewRegistry()
 	syncer.Metrics = cfmetrics.NewCollector(reg)
 
-	api.server.Close()
+	refused := testnet.RefusedURL(t)
+	syncer.cloudflareClientFactory = func(_ *config.ResolvedConfig) *cloudflare.Client {
+		return cloudflare.NewClient(option.WithAPIToken("test-token"), option.WithBaseURL(refused))
+	}
 
 	_, _, err := syncer.SyncAllRoutes(context.Background())
 	require.NoError(t, err)
