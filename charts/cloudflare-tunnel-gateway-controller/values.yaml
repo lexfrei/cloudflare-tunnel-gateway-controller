@@ -366,8 +366,8 @@ gatewayClass:
 
 # -- Optional ValidatingAdmissionPolicy that rejects HTTPRoutes/GRPCRoutes whose
 # rules carry duplicate `name` values, enforcing the Gateway API uniqueness MUST
-# at admission (the Standard-channel CRDs omit the experimental CEL that does
-# this). Disabled by default because it is cluster-scoped and a deliberate
+# at admission on clusters whose Standard-channel CRDs predate v1.7.0 (from
+# v1.7.0 the CRDs carry the same CEL themselves). Disabled by default because it is cluster-scoped and a deliberate
 # operator choice: the policy matches ALL HTTPRoutes/GRPCRoutes in the cluster
 # (a Route carries no controllerName at admission, so it cannot be limited to
 # this controller's routes) and can block updates to routes that already have

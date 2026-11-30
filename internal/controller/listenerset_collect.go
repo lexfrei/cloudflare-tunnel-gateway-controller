@@ -136,9 +136,9 @@ func summariseAttachedListenerSets(
 
 // listenerSetEntriesAccepted returns true when at least one entry of the
 // ListenerSet is conflict-free in the merged view, uses a protocol this
-// controller serves, has a namespace selector that parses, AND has its TLS
-// cert refs resolved (or no TLS material at all). Mirrors summariseListenerSet
-// in listenerset_controller.go.
+// controller serves, has a namespace selector that parses, sets no filters,
+// AND has its TLS cert refs resolved (or no TLS material at all). Mirrors
+// summariseListenerSet in listenerset_controller.go.
 func listenerSetEntriesAccepted(
 	ctx context.Context,
 	cli client.Client,

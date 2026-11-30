@@ -135,7 +135,7 @@ func bindGatewayListeners(
 	}
 
 	if result.Accepted {
-		result = filterMatchedGatewayListenersByConflict(ctx, cli, gateway, result, views)
+		result = filterMatchedGatewayListenersByConflict(ctx, cli, gateway, &result, views)
 	}
 
 	return result, nil
@@ -149,14 +149,14 @@ func filterMatchedGatewayListenersByConflict(
 	ctx context.Context,
 	cli client.Client,
 	gateway *gatewayv1.Gateway,
-	result routebinding.BindingResult,
+	result *routebinding.BindingResult,
 	views *listenerViewCache,
 ) routebinding.BindingResult {
 	view, err := views.orNew(cli).forGateway(ctx, gateway)
 	if err != nil {
 		// Best-effort: if we can't compute the merge view, leave the binding
 		// as-is. A later reconcile will retry.
-		return result
+		return *result
 	}
 
 	kept := make([]gatewayv1.SectionName, 0, len(result.MatchedListeners))
@@ -180,7 +180,7 @@ func filterMatchedGatewayListenersByConflict(
 
 	result.MatchedListeners = kept
 
-	return result
+	return *result
 }
 
 func resolveListenerSetParentBinding(
@@ -243,7 +243,7 @@ func resolveListenerSetParentBinding(
 	// says should not exist. Filter the matched sections through the merge
 	// view; if every match is conflicted, surface NoMatchingParent.
 	if bindResult.Accepted {
-		bindResult = filterMatchedListenersByConflict(ctx, cli, &listenerSet, parent, bindResult, views)
+		bindResult = filterMatchedListenersByConflict(ctx, cli, &listenerSet, parent, &bindResult, views)
 	}
 
 	return parentRefBinding{
@@ -261,14 +261,14 @@ func filterMatchedListenersByConflict(
 	cli client.Client,
 	listenerSet *gatewayv1.ListenerSet,
 	parent *gatewayv1.Gateway,
-	result routebinding.BindingResult,
+	result *routebinding.BindingResult,
 	views *listenerViewCache,
 ) routebinding.BindingResult {
 	view, err := views.orNew(cli).forGateway(ctx, parent)
 	if err != nil {
 		// Best-effort: if we can't compute the merge view, leave the binding
 		// as-is. A later reconcile will retry.
-		return result
+		return *result
 	}
 
 	// A sibling left out of the view because it could not be evaluated may
@@ -297,7 +297,7 @@ func filterMatchedListenersByConflict(
 
 	result.MatchedListeners = kept
 
-	return result
+	return *result
 }
 
 // listenerSetParentGateway loads the Gateway referenced by a ListenerSet's

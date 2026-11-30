@@ -44,7 +44,7 @@ Kubernetes: `>=1.31.0-0`
 ### Install Gateway API CRDs
 
 ```bash
-kubectl apply -f https://github.com/kubernetes-sigs/gateway-api/releases/download/v1.6.3/standard-install.yaml
+kubectl apply -f https://github.com/kubernetes-sigs/gateway-api/releases/download/v1.7.0/standard-install.yaml
 ```
 
 ### Create Cloudflare Tunnel
@@ -367,7 +367,7 @@ spec:
 | proxy.websocket.idleTimeout | string | `""` | How long an established session may carry no bytes in either direction before the proxy closes it (Go duration). Any traffic resets the window. Empty preserves the 1h default. Edge and transport keepalives are not session bytes and do not hold it open, so an application whose sockets legitimately sit silent for longer needs a larger value here; as with the other two, raise it rather than setting "0". It acts on the read from the backend, so a session wedged writing to a client that stopped reading is not reclaimed by it. |
 | replicaCount | int | `1` | Number of controller replicas |
 | resources | object | See values.yaml for recommended production defaults | Container resource requests and limits When resources is empty ({}), the chart will use recommended defaults. Specify explicit values to override defaults. |
-| ruleNameUniquenessPolicy | object | `{"enabled":false}` | Optional ValidatingAdmissionPolicy that rejects HTTPRoutes/GRPCRoutes whose rules carry duplicate `name` values, enforcing the Gateway API uniqueness MUST at admission (the Standard-channel CRDs omit the experimental CEL that does this). Disabled by default because it is cluster-scoped and a deliberate operator choice: the policy matches ALL HTTPRoutes/GRPCRoutes in the cluster (a Route carries no controllerName at admission, so it cannot be limited to this controller's routes) and can block updates to routes that already have duplicate rule names. |
+| ruleNameUniquenessPolicy | object | `{"enabled":false}` | Optional ValidatingAdmissionPolicy that rejects HTTPRoutes/GRPCRoutes whose rules carry duplicate `name` values, enforcing the Gateway API uniqueness MUST at admission on clusters whose Standard-channel CRDs predate v1.7.0 (from v1.7.0 the CRDs carry the same CEL themselves). Disabled by default because it is cluster-scoped and a deliberate operator choice: the policy matches ALL HTTPRoutes/GRPCRoutes in the cluster (a Route carries no controllerName at admission, so it cannot be limited to this controller's routes) and can block updates to routes that already have duplicate rule names. |
 | ruleNameUniquenessPolicy.enabled | bool | `false` | Install the rule-name uniqueness ValidatingAdmissionPolicy and its binding |
 | securityContext | object | See values.yaml | Container security context (secure defaults) |
 | service | object | `{"annotations":{},"healthPort":8081,"metricsPort":8080,"type":"ClusterIP"}` | Service configuration |

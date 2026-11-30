@@ -1,6 +1,6 @@
 # SHOULD / MAY audit — ListenerSet (LS-), object_reference (OR-), exempt types (OTHER-)
 
-Gateway API v1.6.2 (Standard channel; originally audited at v1.5.1, re-checked against the v1.6.2 keyword text, see `00-compliance-matrix.md` "Baseline refreshes since v1.5.1"). Architecture: in-process L7 proxy; TLS terminated at Cloudflare edge (no in-cluster SNI layer); TLSRoute/TCPRoute/UDPRoute exempt — TCPRoute/UDPRoute went GA into the Standard channel in v1.6.0 (kubernetes-sigs/gateway-api#4920, #4923) but remain unimplemented, same verdicts. Conformance suite green this cycle including `features.SupportListenerSet`.
+Gateway API v1.7.0 for the rows the v1.6.3 → v1.7.0 diff touches or added, v1.6.2 for the rest (Standard channel; originally audited at v1.5.1, re-checked against the v1.6.2 keyword text, see `00-compliance-matrix.md` "Baseline refreshes since v1.5.1"). Architecture: in-process L7 proxy; TLS terminated at Cloudflare edge (no in-cluster SNI layer); TLSRoute/TCPRoute/UDPRoute exempt — TCPRoute/UDPRoute went GA into the Standard channel in v1.6.0 (kubernetes-sigs/gateway-api#4920, #4923) but remain unimplemented, same verdicts. Conformance suite green this cycle including `features.SupportListenerSet`.
 
 ## SHOULD / SHOULD NOT table
 
@@ -12,6 +12,7 @@ Gateway API v1.6.2 (Standard channel; originally audited at v1.5.1, re-checked a
 | LS-40 | SHOULD NOT (lc) | HONOURED-TESTED | listenerset_controller.go only emits ListenerConditionAccepted/Programmed/ResolvedRefs/Conflicted; grep ListenerEntryConditionReady outside vendor = none | Reserved "Ready" condition is never set by the controller; conformance (SupportListenerSet) green. |
 | OR-03 | SHOULD NOT | DEVIATED-DOCUMENTED | service_resolver.go `resolveServiceURL` actively supports ExternalName (scheme://ExternalName:port); object_reference_types.go `BackendObjectReference.Kind` (SHOULD NOT, CVE-2021-25740); docs/gateway-api/limitations.md "Controller Limitations", "Non-Service backend kinds" | Deliberate documented deviation: ExternalName Services are supported; limitations.md "Non-Service backend kinds" cites CVE-2021-25740 and the namespace-write + ReferenceGrant trust boundary. Per task brief — DO NOT re-file. |
 | OTHER-45 | SHOULD | HONOURED-TESTED | gatewayclass_controller.go reconcileFinalizer; vendor apis/v1beta1/gatewayclass_types.go `GatewayClass` | v1beta1 alias of GC-02 (same v1 storage, same reconciler). Resolved together with GC-02: the finalizer is now managed; see the GC-02 row. |
+| OTHER-48 | SHOULD | N-A | test/conformance/conformance_test.go exemptFeatures | TLSRoute is not served. |
 
 ## MAY table
 

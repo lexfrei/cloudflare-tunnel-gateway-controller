@@ -5,6 +5,7 @@ import (
 	"encoding/pem"
 	"fmt"
 	"math"
+	"slices"
 	"strings"
 	"time"
 
@@ -1088,6 +1089,7 @@ func (r *GatewayReconciler) buildOneListenerStatus(
 
 	acceptedCondition := buildListenerAcceptedCondition(listener.Protocol, gateway.Generation, now)
 	refuseInvalidNamespaceSelector(&acceptedCondition, listener.AllowedRoutes)
+	refuseListenerFilters(&acceptedCondition, listener.Filters)
 	programmedCondition := buildListenerProgrammedCondition(gateway.Generation, now, &resolvedRefsCondition, &acceptedCondition)
 
 	conditions := []metav1.Condition{acceptedCondition, programmedCondition, resolvedRefsCondition}
@@ -1504,7 +1506,7 @@ func (r *GatewayReconciler) countRouteOnGateway(
 			continue
 		}
 
-		for _, listenerName := range bindingResult.MatchedListeners {
+		for _, listenerName := range slices.Concat(bindingResult.MatchedListeners, bindingResult.RefusedListeners) {
 			if !counted[listenerName] {
 				counted[listenerName] = true
 				result[listenerName]++
@@ -2049,6 +2051,25 @@ func refuseInvalidNamespaceSelector(accepted *metav1.Condition, allowedRoutes *g
 	accepted.Message = listenerMsgInvalidNamespaceSelector
 }
 
+// listenerMsgFilters names the field that keeps a listener from serving.
+const listenerMsgFilters = "filters (pre-routing listener filters) are not supported by this controller, " +
+	"so the listener admits no route"
+
+// refuseListenerFilters marks an otherwise accepted listener not Accepted
+// when it carries pre-routing filters. The proxy runs none of them, and
+// serving the listener without them would bypass them, so it admits no
+// route. UnsupportedValue is the reason the Gateway API defines for a field
+// value the implementation does not support; Programmed follows with Invalid.
+func refuseListenerFilters(accepted *metav1.Condition, filters *gatewayv1.ListenerFilters) {
+	if accepted.Status != metav1.ConditionTrue || !routebinding.ListenerFiltersSet(filters) {
+		return
+	}
+
+	accepted.Status = metav1.ConditionFalse
+	accepted.Reason = string(gatewayv1.ListenerReasonUnsupportedValue)
+	accepted.Message = listenerMsgFilters
+}
+
 // servableListenerProtocol is the single source of truth for the per-listener
 // Accepted condition, the Gateway-level ListenersNotValid aggregation below and
 // the conflict exemption in listenermerge.
@@ -2058,10 +2079,10 @@ func servableListenerProtocol(protocol gatewayv1.ProtocolType) bool {
 
 // gatewayInvalidListeners summarises, across a Gateway's own listeners, how
 // many are invalid: conflicted (named in conflicted), a protocol this
-// controller cannot serve, or an allowedRoutes namespace selector that does
-// not parse. Per the Gateway API spec (gateway_types.go), a Gateway holding
-// any invalid listener is marked ListenersNotValid, and one holding no valid
-// listener at all is Accepted=False. Returns (any invalid, all invalid, the
+// controller cannot serve, an allowedRoutes namespace selector that does not
+// parse, or pre-routing filters. Per the Gateway API spec (gateway_types.go),
+// a Gateway holding any invalid listener is marked ListenersNotValid, and one
+// holding no valid listener at all is Accepted=False. Returns (any invalid, all invalid, the
 // message naming the causes present and the listeners still accepted).
 func gatewayInvalidListeners(
 	listeners []gatewayv1.Listener,
@@ -2071,7 +2092,7 @@ func gatewayInvalidListeners(
 		return false, false, ""
 	}
 
-	invalid, unsupported, badSelector := 0, 0, 0
+	invalid, unsupported, badSelector, filtered := 0, 0, 0, 0
 
 	var conflictedNames, acceptedNames []string
 
@@ -2085,6 +2106,9 @@ func gatewayInvalidListeners(
 			invalid++
 		case routebinding.NamespaceSelectorInvalid(listeners[i].AllowedRoutes):
 			badSelector++
+			invalid++
+		case routebinding.ListenerFiltersSet(listeners[i].Filters):
+			filtered++
 			invalid++
 		default:
 			acceptedNames = append(acceptedNames, string(listeners[i].Name))
@@ -2106,6 +2130,10 @@ func gatewayInvalidListeners(
 		causes = append(causes, "one or more listeners have an invalid allowedRoutes.namespaces.selector")
 	}
 
+	if filtered > 0 {
+		causes = append(causes, "one or more listeners set filters, which this controller does not support")
+	}
+
 	if invalid > 0 && len(acceptedNames) > 0 {
 		causes = append(causes, "accepted listeners: "+strings.Join(acceptedNames, ", "))
 	}
@@ -2116,9 +2144,9 @@ func gatewayInvalidListeners(
 // gatewayAcceptedCondition builds the Gateway-level Accepted condition. The
 // default is Accepted=True/Accepted; it is downgraded to ListenersNotValid when
 // the Gateway holds conflicted own listeners, listeners whose protocol this
-// controller cannot serve, or listeners whose allowedRoutes namespace
-// selector does not parse, and to Accepted=False when no listener is valid at
-// all (gateway_types.go).
+// controller cannot serve, listeners whose allowedRoutes namespace selector
+// does not parse, or listeners with pre-routing filters, and to
+// Accepted=False when no listener is valid at all (gateway_types.go).
 func gatewayAcceptedCondition(
 	gwView *gatewayListenerView,
 	gateway *gatewayv1.Gateway,

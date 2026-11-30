@@ -38,7 +38,7 @@ func TestDocsPinnedGatewayAPIVersionMatchesVendored(t *testing.T) {
 // auditedGatewayAPIMinor is the Gateway API minor whose normative surface the
 // spec audit under docs/gateway-api/_spec-audit/ was last read against. It
 // moves by hand, never through Renovate.
-const auditedGatewayAPIMinor = "v1.6"
+const auditedGatewayAPIMinor = "v1.7"
 
 // TestVendoredGatewayAPIMinorHasBeenAudited stops an unattended Gateway API
 // minor bump. Patch releases pass through; a new minor can add or change

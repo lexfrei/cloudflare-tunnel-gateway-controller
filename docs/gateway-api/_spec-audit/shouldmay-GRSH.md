@@ -1,4 +1,4 @@
-# GR + SH SHOULD/MAY tier audit (Gateway API v1.6.2, originally audited at v1.5.1)
+# GR + SH SHOULD/MAY tier audit (Gateway API v1.7.0 for the rows the v1.6.3 → v1.7.0 diff touches or added, v1.6.2 for the rest, originally audited at v1.5.1)
 
 Adversarial verification of the SHOULD/SHOULD-NOT and MAY clauses for GRPCRoute (GR-) and shared types (SH-). Verified against `internal/proxy/{grpc_converter,converter,matcher,handler}.go`, `internal/controller/{grpcroute_controller,route_status}.go`, `internal/routebinding/`, `internal/ingress/`, cross-referenced with `test/conformance/conformance_test.go` and `docs/gateway-api/limitations.md`.
 
@@ -18,6 +18,11 @@ Verdicts: HONOURED-TESTED / HONOURED-UNTESTED / DEVIATED-DOCUMENTED / DEVIATED-S
 | SH-38 | Fall Back only with restart-state restore (should, lc) | N-A | internal/controller/route_status.go `diagnosticConditions` | Non-normative; the controller chose the Dropped-Rule approach, not Fall Back / last-known-good, so the restart-state-restore guidance does not apply. |
 | SH-43 | clean up stale own-controllerName entries (should, lc) | HONOURED-TESTED (TestRouteReconcile_ReleasesStaleParentStatus, TestGatewayClassDelete_ReleasesOwnParentStatus) | internal/controller/route_status.go releaseOwnParentStatus | Lowercase should. Own entries for refs dropped from spec go with the status rebuild; a route that no longer leads to a managed Gateway, including after its GatewayClass is deleted, has its own entries removed and other controllers' entries kept. |
 | SH-77 | avoid reusing session names (should, lc) | N-A | grep SessionPersistence -> none | SessionPersistence is unimplemented (no controller/proxy surface); the clause is user-facing guidance, vacuously satisfied. |
+| GR-55 | precedence by original route hostnames (SHOULD) | N-A (GR-57 taken) | internal/controller/route_effective_hostnames.go `withEffectiveHostnamesGRPC` | As HR-83. |
+| GR-56 | claim GatewayRouteHostnameIntersectionPrecedence (SHOULD) | N-A | test/conformance/conformance_test.go claimedFeatures | Not implemented, not claimed. |
+| SH-79 | generate a cookie name (SHOULD) | N-A | grep SessionPersistence -> none | Experimental channel; SessionPersistence is unimplemented. |
+| SH-80 | support cookie name (SHOULD) | N-A | as SH-79 | As SH-79. |
+| SH-82 | support cookie path (SHOULD) | N-A | as SH-79 | As SH-79. |
 
 ## MAY
 
@@ -29,3 +34,4 @@ Verdicts: HONOURED-TESTED / HONOURED-UNTESTED / DEVIATED-DOCUMENTED / DEVIATED-S
 | SH-28 | IMPLEMENTED | internal/proxy/converter.go `resolveBackendProtocol` (default HTTP/1.1 fallback) | HTTP path: when appProtocol is unset the proxy infers HTTP/1.1 as the backend protocol — own-means inference, MAY-permitted. |
 | SH-29 | N-A | — | No clause SH-29 exists in 01-clause-inventory.md (SH BackendRef MAY rows are SH-28 only; the row after SH-28 is SH-30 MUST). The task brief's "SH-29" maps to the single SH-28 appProtocol-inference MAY, catalogued above. |
 | GR-14/GR-15 (v1.6.0 site-docs variant) | IMPLEMENTED (declined-MAY) | internal/controller/route_crosstype.go `resolveCrossTypeConflicts`; site-src/api-types/grpcroute.md (v1.6.0, kubernetes-sigs/gateway-api#4598) | v1.6.0 relaxed the site docs for cross-type (HTTPRoute/GRPCRoute) hostname-intersection handling from MUST-reject to MAY-reject: an implementation may now either keep rejecting one of the two routes OR accept both on the shared hostname. The controller keeps rejecting (`resolveCrossTypeConflicts` / `markBindingConflicted`), scoped to routes attached to the same listener as the godoc words it, which is one of the two now-permitted options, so the retained behaviour is a declined-MAY, not a gap. The v1.6.0 API godoc for `GRPCRouteSpec.Hostnames` still carries the pre-#4598 MUST wording, an upstream doc inconsistency between the godoc and the site docs (candidate upstream issue). |
+| GR-57 | IMPLEMENTED | internal/controller/route_effective_hostnames.go `withEffectiveHostnamesGRPC` | Precedence uses the calculated listener/route intersection. |

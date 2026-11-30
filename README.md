@@ -41,7 +41,7 @@ If the tunnel's initial connection to the Cloudflare edge fails (for example, cl
 
 ```bash
 # 1. Install Gateway API CRDs
-kubectl apply -f https://github.com/kubernetes-sigs/gateway-api/releases/download/v1.6.3/standard-install.yaml
+kubectl apply -f https://github.com/kubernetes-sigs/gateway-api/releases/download/v1.7.0/standard-install.yaml
 
 # 2. Create credentials Secrets
 kubectl create namespace cloudflare-tunnel-system
@@ -87,7 +87,7 @@ See [Installation](#installation) for detailed setup instructions.
 | Component | Supported |
 | --- | --- |
 | Kubernetes | 1.31+ |
-| Gateway API CRDs | Standard channel (Gateway API v1.6.3) |
+| Gateway API CRDs | Standard channel (Gateway API v1.7.0) |
 
 The [prerequisites page](https://cf.k8s.lex.la/latest/getting-started/prerequisites/#compatibility) explains where each bound comes from.
 
@@ -153,6 +153,7 @@ Create standard [Gateway API](https://gateway-api.sigs.k8s.io/) HTTPRoute or GRP
 | `spec.listeners[].hostname` | ✅ | Routes must have intersecting hostnames; a request is served only by routes on the most specific listener that matches its host, port and scheme ([listener isolation](https://cf.k8s.lex.la/latest/gateway-api/limitations/#listener-isolation)) |
 | `spec.listeners[].tls` | ✅ | `certificateRefs` validated, with ReferenceGrant support, but never served: clients get the Cloudflare edge certificate |
 | `spec.listeners[].allowedRoutes` | ✅ | Namespace (Same/All/Selector) and kind filtering |
+| `spec.listeners[].filters` | ❌ | Experimental channel; a listener with any filter is refused (`Accepted=False`) and serves no route ([details](https://cf.k8s.lex.la/latest/gateway-api/limitations/#pre-routing-listener-filters-are-refused)) |
 | `spec.tls.frontend` | ❌ | Refused: the Gateway is `Accepted=False` and its routes are not served; validate client certificates at the Cloudflare edge instead ([details](https://cf.k8s.lex.la/latest/gateway-api/limitations/#client-certificate-validation-spectlsfrontend-is-refused)) |
 | `spec.addresses` | ❌ | Only the tunnel CNAME is served: another hostname leaves the Gateway `Programmed=False`, any other address type refuses it (`Accepted=False`) ([details](https://cf.k8s.lex.la/latest/gateway-api/limitations/#specaddresses-accepts-only-the-tunnel-hostname)) |
 | `spec.infrastructure.parametersRef` | ✅ | Opts the Gateway into a dedicated data plane (`GatewayConfig`, group `cf.k8s.lex.la`) — its own proxy and tunnel. A class can make one the default for all its Gateways |
@@ -177,7 +178,7 @@ All matching and filter behavior is performed by the in-process L7 proxy that th
 | `spec.rules[].backendRefs` | ✅ | Service name, namespace, port |
 | `spec.rules[].backendRefs[].namespace` | ✅ | Cross-namespace refs require ReferenceGrant |
 | `spec.rules[].backendRefs[].weight` | ✅ | True weighted traffic splitting across backends |
-| `spec.rules[].retry` | ✅ | Experimental channel; see [Retries](https://cf.k8s.lex.la/latest/gateway-api/limitations/#retries) |
+| `spec.rules[].retry` | ✅ | Needs Gateway API CRDs v1.7.0 or newer, or the Experimental channel; see [Retries](https://cf.k8s.lex.la/latest/gateway-api/limitations/#retries) |
 
 **GRPCRoute:** ✅ Served by the in-process L7 proxy. gRPC service/method matches map onto `/{service}/{method}` path rules. The upstream hop is cleartext h2c by default; attaching a `BackendTLSPolicy` upgrades the hop to TLS with HTTP/2 negotiated via ALPN, and the Gateway's `clientCertificateRef` is presented on the handshake for mTLS. See [GRPCRoute docs](https://cf.k8s.lex.la/latest/gateway-api/grpcroute/).
 
@@ -195,12 +196,12 @@ The L7 proxy handles routing for every tunnel request, so most Gateway API behav
 - `BackendTLSPolicy` (proxy → backend TLS) is supported at minimum-viable scope: core `Service` targets only, explicit `CACertificateRefs` only, `Hostname` and `URI` SANs, backend mTLS via the Gateway's `clientCertificateRef`. A `ServiceImport` backend is dialed plaintext.
 - Backend WebSocket via `appProtocol: kubernetes.io/ws` (and `/wss` with a `BackendTLSPolicy`).
 - `timeouts.request` / `timeouts.backendRequest` are enforced as header-only deadlines, so streaming responses (SSE, chunked, gRPC server-streaming) keep flowing past the deadline.
-- `retry` (Experimental channel) retries every method at most 10 times, at least 10ms apart, and a request body over 64 KiB, or a streamed one the first attempt did not finish sending, is not resent once the proxy has started reading it.
+- `retry` retries every method at most 10 times, at least 10ms apart, including after a connection reset or a `timeouts.backendRequest` expiry, when the backend may already have processed the request; a request body over 64 KiB, or a streamed one the first attempt did not finish sending, is not resent once the proxy has started reading it.
 - Unavailable backends in a weighted rule return a status (`500`/`503`, gRPC `UNAVAILABLE`) for their share rather than dialing a dead address, so the other backends keep serving.
 - A match pattern the proxy cannot compile drops its own rule, reported on the route that carries it; other rules and other routes keep serving.
 - `RequestMirror` copies are dropped once a filter is at its in-flight dispatch cap (`proxy.mirror.maxInFlight`, counted by `cftunnel_proxy_mirror_dropped_total`), so a mirror backend that stops answering cannot grow the proxy's memory with request rate.
 - Informational `1xx` responses such as `103 Early Hints` are not forwarded through the tunnel; the client gets only the final response.
-- `HTTPRouteRule.name` uniqueness is not enforced at admission; an opt-in `ValidatingAdmissionPolicy` (`ruleNameUniquenessPolicy` Helm value) enforces it.
+- `HTTPRouteRule.name` uniqueness is enforced at admission only by Gateway API CRDs v1.7.0 or newer (or the Experimental channel); on older CRDs an opt-in `ValidatingAdmissionPolicy` (`ruleNameUniquenessPolicy` Helm value) enforces it.
 - The non-canonical `group: core` is accepted for `backendRef`s and `BackendTLSPolicy` CA refs, and rejected for a Gateway's `clientCertificateRef`, listener `certificateRefs` and the `ReferenceGrant` authorising them. Write `group: ""`, the spelling the Gateway API defines, and the asymmetry cannot bite.
 - `spec.infrastructure.labels` and `.annotations` reach only Gateways with a dedicated data plane; the shared plane renders nothing per Gateway.
 - Knative Serving via `net-gateway-api` needs a split-horizon setup — see the [Knative Serving guide](https://cf.k8s.lex.la/latest/guides/knative-serving/) — because its readiness prober dials the Gateway's tunnel address directly, which is not reachable in-cluster.

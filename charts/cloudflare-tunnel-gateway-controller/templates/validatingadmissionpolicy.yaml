@@ -1,7 +1,8 @@
 {{- if (.Values.ruleNameUniquenessPolicy | default dict).enabled }}
 # Enforces the Gateway API rule that HTTPRouteRule.name / GRPCRouteRule.name
-# MUST be unique within a Route. Upstream ships this check only in the
-# experimental-channel CRD CEL; the Standard channel omits it. This native
+# MUST be unique within a Route. Upstream ships this check as CRD CEL in the
+# experimental channel and, from v1.7.0, in the Standard channel; older
+# Standard-channel CRDs omit it. This native
 # ValidatingAdmissionPolicy replicates the same admission rule without owning the
 # (upstream) Route CRDs and without a webhook server. It is cluster-scoped and
 # applies to every HTTPRoute/GRPCRoute — see values.yaml for the opt-in rationale.

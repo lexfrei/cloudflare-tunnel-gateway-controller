@@ -32,14 +32,16 @@ const (
 	listenerSetMsgProgrammed   = "ListenerSet programmed against parent Gateway"
 	listenerSetMsgNotAllowed   = "Parent Gateway does not allow ListenerSet attachment"
 	listenerSetMsgListenersBad = "No listener in this ListenerSet is usable: each one conflicts, " +
-		"has unresolved references, uses a protocol this controller does not serve " +
-		"or has an invalid allowedRoutes.namespaces.selector"
+		"has unresolved references, uses a protocol this controller does not serve, " +
+		"has an invalid allowedRoutes.namespaces.selector or sets filters"
 	listenerSetMsgConflicted          = "One or more listeners in this ListenerSet conflict with another listener"
 	listenerSetMsgUnresolvedRefs      = "One or more listeners in this ListenerSet have unresolved references"
 	listenerSetMsgUnsupportedProtocol = "One or more listeners in this ListenerSet use a protocol " +
 		"this controller does not serve (only HTTP and HTTPS are supported)"
 	listenerSetMsgInvalidSelector = "One or more listeners in this ListenerSet have an invalid " +
 		"allowedRoutes.namespaces.selector"
+	listenerSetMsgFilters = "One or more listeners in this ListenerSet set filters, " +
+		"which this controller does not support"
 )
 
 // ListenerSetReconciler reconciles ListenerSet resources that target Gateways
@@ -451,7 +453,7 @@ func incrementListenerSetAttachedRoutes(
 			continue
 		}
 
-		for _, section := range result.MatchedListeners {
+		for _, section := range slices.Concat(result.MatchedListeners, result.RefusedListeners) {
 			if _, already := countedThisRoute[section]; already {
 				continue
 			}
@@ -518,9 +520,9 @@ func (r *ListenerSetReconciler) collectListenerEntryRefChecks(
 // summariseListenerSet rolls the merged-view per-listener status plus the
 // per-entry TLS verdicts into the ListenerSet's top-level Accepted /
 // Programmed conditions. An entry is usable when it is conflict-free, its
-// references resolve, its protocol is one this controller serves and its
-// allowedRoutes namespace selector parses. The contract, per the vendored
-// ListenerSetReasonListenersNotValid:
+// references resolve, its protocol is one this controller serves, its
+// allowedRoutes namespace selector parses and it sets no filters. The
+// contract, per the vendored ListenerSetReasonListenersNotValid:
 //
 //   - No usable entry → Accepted=False / Reason=ListenersNotValid.
 //   - A usable entry beside an unusable one → Accepted=True /
@@ -581,6 +583,10 @@ func listenerSetEntryProblem(
 
 	if routebinding.NamespaceSelectorInvalid(entry.AllowedRoutes) {
 		return listenerSetMsgInvalidSelector
+	}
+
+	if routebinding.ListenerFiltersSet(entry.Filters) {
+		return listenerSetMsgFilters
 	}
 
 	return ""
@@ -701,7 +707,7 @@ func buildListenerSetEntryStatuses(
 		}
 
 		conditions := listenerEntryConditions(
-			generation, now, merge, entry.Protocol, entry.AllowedRoutes, hasValidKind, hasInvalidKind, refCheck, hasRefCheck,
+			generation, now, merge, entry, hasValidKind, hasInvalidKind, refCheck, hasRefCheck,
 		)
 
 		// Advisory (#476): a tenant-authored ListenerSet entry with the
@@ -913,8 +919,7 @@ func listenerEntryConditions(
 	generation int64,
 	now metav1.Time,
 	merge *listenermerge.MergedListener,
-	protocol gatewayv1.ProtocolType,
-	allowedRoutes *gatewayv1.AllowedRoutes,
+	entry *gatewayv1.ListenerEntry,
 	hasValidKind, hasInvalidKind bool,
 	refCheck listenerEntryRefsCheck,
 	hasRefCheck bool,
@@ -936,7 +941,7 @@ func listenerEntryConditions(
 		return conflictedEntryConditions(generation, now, merge, &resolvedRefsCondition)
 	}
 
-	return acceptedEntryConditions(generation, now, protocol, allowedRoutes, &resolvedRefsCondition)
+	return acceptedEntryConditions(generation, now, entry, &resolvedRefsCondition)
 }
 
 func conflictedEntryConditions(
@@ -979,20 +984,20 @@ func conflictedEntryConditions(
 func acceptedEntryConditions(
 	generation int64,
 	now metav1.Time,
-	protocol gatewayv1.ProtocolType,
-	allowedRoutes *gatewayv1.AllowedRoutes,
+	entry *gatewayv1.ListenerEntry,
 	resolvedRefs *metav1.Condition,
 ) []metav1.Condition {
-	acceptedCondition := buildListenerAcceptedCondition(protocol, generation, now)
-	refuseInvalidNamespaceSelector(&acceptedCondition, allowedRoutes)
+	acceptedCondition := buildListenerAcceptedCondition(entry.Protocol, generation, now)
+	refuseInvalidNamespaceSelector(&acceptedCondition, entry.AllowedRoutes)
+	refuseListenerFilters(&acceptedCondition, entry.Filters)
 
 	programmedStatus := metav1.ConditionTrue
 	programmedReason := string(gatewayv1.ListenerReasonProgrammed)
 	programmedMessage := listenerMsgProgrammed
 
-	// An unservable protocol, an invalid allowedRoutes selector or an
-	// unresolved ref each mean the entry is not programmed; the Accepted=False
-	// verdict of the first two is more fundamental than the ref.
+	// An unservable protocol, an invalid allowedRoutes selector, filters or an
+	// unresolved ref each mean the entry is not programmed; an Accepted=False
+	// verdict is more fundamental than the ref.
 	switch {
 	case acceptedCondition.Status == metav1.ConditionFalse:
 		programmedStatus = metav1.ConditionFalse

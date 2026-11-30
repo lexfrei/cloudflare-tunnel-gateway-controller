@@ -105,6 +105,11 @@ func TestConvertHTTPRoutes_Retry(t *testing.T) {
 			want:  &proxy.RouteRetry{Attempts: proxy.DefaultRetryAttempts, Backoff: proxy.DefaultRetryBackoff},
 		},
 		{
+			name:  "explicit zero attempts is kept",
+			retry: &gatewayv1.HTTPRouteRetry{Codes: []gatewayv1.HTTPRouteRetryStatusCode{500}, Attempts: new(0)},
+			want:  &proxy.RouteRetry{Codes: []int{500}, Backoff: proxy.DefaultRetryBackoff},
+		},
+		{
 			name:  "explicit zero backoff is kept",
 			retry: &gatewayv1.HTTPRouteRetry{Attempts: new(2), Backoff: durationPtr("0s")},
 			want:  &proxy.RouteRetry{Attempts: 2},

@@ -66,19 +66,6 @@ func TestGatewayInfrastructureTestsAreNotSkipped(t *testing.T) {
 func TestSkipListNamesOnlyRunnableTests(t *testing.T) {
 	t.Parallel()
 
-	runModes := []bool{false, true}
-	modes := make([]sets.Set[features.FeatureName], 0, len(runModes))
-
-	for _, perGatewayPlanes := range runModes {
-		opts := suite.ConformanceOptions{
-			SupportedFeatures: append(claimedFeatures(), experimentalChannelFeatures()...),
-			ExemptFeatures:    exemptFeatures(),
-		}
-		applyRunMode(&opts, perGatewayPlanes)
-
-		modes = append(modes, sets.New(opts.SupportedFeatures...).Difference(sets.New(opts.ExemptFeatures...)))
-	}
-
 	byName := make(map[string]suite.ConformanceTest, len(tests.ConformanceTests))
 	for _, ct := range tests.ConformanceTests {
 		byName[ct.ShortName] = ct
@@ -90,10 +77,26 @@ func TestSkipListNamesOnlyRunnableTests(t *testing.T) {
 			continue
 		}
 
-		runsInSomeMode := slices.ContainsFunc(modes, func(claimed sets.Set[features.FeatureName]) bool {
-			return claimed.HasAll(ct.Features...)
-		})
-		assert.Truef(t, runsInSomeMode,
+		assert.Truef(t, runsInSomeMode(ct),
 			"skip entry %q is redundant: no run mode claims all of %v, so the suite never runs it", name, ct.Features)
 	}
+}
+
+// runsInSomeMode reports whether the suite runs ct in at least one run mode,
+// that is whether some mode claims every feature ct carries.
+func runsInSomeMode(ct suite.ConformanceTest) bool {
+	for _, perGatewayPlanes := range []bool{false, true} {
+		opts := suite.ConformanceOptions{
+			SupportedFeatures: claimedFeatures(),
+			ExemptFeatures:    exemptFeatures(),
+		}
+		applyRunMode(&opts, perGatewayPlanes)
+
+		claimed := sets.New(opts.SupportedFeatures...).Difference(sets.New(opts.ExemptFeatures...))
+		if claimed.HasAll(ct.Features...) {
+			return true
+		}
+	}
+
+	return false
 }

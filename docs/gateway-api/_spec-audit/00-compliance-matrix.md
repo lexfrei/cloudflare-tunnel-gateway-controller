@@ -1,31 +1,31 @@
-# Gateway API v1.6.2 spec compliance matrix
+# Gateway API v1.7.0 spec compliance matrix
 
-Clause-by-clause audit of the implementation against the normative (RFC-2119) surface of `sigs.k8s.io/gateway-api v1.6.2` Standard channel, read from `vendor/` while that version was vendored. The full clause extraction and adversarial verification were performed at v1.5.1; the audit was then refreshed against the verified v1.5.1 → v1.6.0 tag diff (see "Baseline refreshes since v1.5.1" below) — v1.6.1 followed as a conformance/test-infrastructure-only patch release with no API or CRD changes (upstream v1.6.1 release notes) and v1.6.2 changed one godoc support level without touching the normative surface, so the v1.6.0 clause diff still covers every release absorbed here; the two object-name clauses it missed were rowed in the v1.6.2 sync below. Like its `rows-*.md` siblings, this file records an audit someone performed at a stated version. A dependency bump does not update it, so it can sit behind the vendored module until the next audit; comparing the version above against `go.mod` is how you tell. This is the deliverable the closed audit issue asked for: every implemented resource's normative clauses classified honoured / justified-deviation / violated, with code evidence.
+Clause-by-clause audit of the implementation against the normative (RFC-2119) surface of `sigs.k8s.io/gateway-api v1.7.0` Standard channel, read from `vendor/` while that version was vendored; the v1.6.3 → v1.7.0 tag diff was read clause by clause in the "v1.7.0 refresh" below, and the audit was last at v1.6.2 before that (v1.6.3 changed no API). The full clause extraction and adversarial verification were performed at v1.5.1; the audit was then refreshed against the verified v1.5.1 → v1.6.0 tag diff (see "Baseline refreshes since v1.5.1" below) — v1.6.1 followed as a conformance/test-infrastructure-only patch release with no API or CRD changes (upstream v1.6.1 release notes) and v1.6.2 changed one godoc support level without touching the normative surface, so the v1.6.0 clause diff still covers every release absorbed here; the two object-name clauses it missed were rowed in the v1.6.2 sync below. Like its `rows-*.md` siblings, this file records an audit someone performed at a stated version. A dependency bump does not update it, so it can sit behind the vendored module until the next audit; comparing the version above against `go.mod` is how you tell. This is the deliverable the closed audit issue asked for: every implemented resource's normative clauses classified honoured / justified-deviation / violated, with code evidence.
 
 ## Method
 
-1. Extracted every MUST / MUST NOT / SHOULD / SHOULD NOT / MAY clause from the vendored godoc into `01-clause-inventory.md`, by type. The counts here and in the dashboard are of the classified clause set in `rows-*.md`: 376 at v1.5.1, 378 after the v1.6.0 refresh added GW-106 and RG-06, 380 after GW-107 and SH-78 were added for the tunnel-ownership refusal, 381 after SH-48 rowed the second half of the foreign-condition clause, and 397 after the v1.6.2 sync added 16 rows for clauses the earlier passes left out (GW-108..GW-115, GC-24, GC-25, HR-73..HR-76, GR-54, POL-19). That set is the inventory plus the cross-cutting GEP-01..GEP-08 rows: the inventory holds the field-godoc extraction alone, and the GEP rows come from step 2's `02-gep-notes.md`.
+1. Extracted every MUST / MUST NOT / SHOULD / SHOULD NOT / MAY clause from the vendored godoc into `01-clause-inventory.md`, by type. The counts here and in the dashboard are of the classified clause set in `rows-*.md`: 376 at v1.5.1, 378 after the v1.6.0 refresh added GW-106 and RG-06, 380 after GW-107 and SH-78 were added for the tunnel-ownership refusal, 381 after SH-48 rowed the second half of the foreign-condition clause, 397 after the v1.6.2 sync added 16 rows for clauses the earlier passes left out (GW-108..GW-115, GC-24, GC-25, HR-73..HR-76, GR-54, POL-19), and 419 after the v1.7.0 refresh added 22 (HR-77..HR-85, GR-55..GR-57, GW-116..GW-120, SH-79..SH-82, OTHER-48). That set is the inventory plus the cross-cutting GEP-01..GEP-08 rows: the inventory holds the field-godoc extraction alone, and the GEP rows come from step 2's `02-gep-notes.md`.
 2. Added cross-cutting GEP/concept requirements not in field godoc (policy attachment GEP-713, route-attachment semantics) — `02-gep-notes.md`.
 3. Classified each clause CRD-enforced / controller-actionable / N/A-tunnel and assessed status MET / PARTIAL / GAP / NA against the real code — per-type detail in `rows-<TYPE>.md`.
 4. Ran the official conformance suite (Gateway HTTP + gRPC profiles) against a fresh kind cluster + real Cloudflare test tunnel as pass/fail ground truth.
 5. Adversarially re-verified every GAP — a skeptic tried to refute each (CRD enforcement, N/A, conditional-satisfied, documented-deviation) before it was allowed to stand. 18 of 25 first-pass GAPs did not survive.
 
-## Dashboard (397 clauses: 376 from the v1.5.1 first-pass classification, 2 added by the v1.6.0 refresh — GW-106 MET, RG-06 NA — 2 covering the tunnel-ownership refusal — GW-107 MET, SH-78 GAP — SH-48 MET, and 16 added by the v1.6.2 sync — classified 11 MET, GW-112 PARTIAL, 4 NA)
+## Dashboard (419 clauses: 376 from the v1.5.1 first-pass classification, 2 added by the v1.6.0 refresh — GW-106 MET, RG-06 NA — 2 covering the tunnel-ownership refusal — GW-107 MET, SH-78 GAP — SH-48 MET, 16 added by the v1.6.2 sync — classified 11 MET, GW-112 PARTIAL, 4 NA — and 22 added by the v1.7.0 refresh — classified 5 MET, HR-79 PARTIAL, HR-77 DOWNGRADE-DOCUMENTED, 15 NA)
 
 Counts are the current `rows-*.md` verdicts (`cat rows-*.md | grep -E '^\| [A-Z]+-[0-9]+ \|' | awk -F'|' '{print $5}' | sort | uniq -c`); rows move as fixes land, so the table drifts from the first-pass split of 221 MET / 31 PARTIAL / 25 GAP / 99 N/A that this table carried when the matrix was first published. The 25 first-pass GAPs are traced under "Adversarial verification".
 
 | Status | Count |
 | --- | --- |
-| MET | 285 |
-| PARTIAL | 18 |
+| MET | 292 |
+| PARTIAL | 17 |
 | REFUTED | 1 |
 | DOWNGRADE-NA | 1 |
 | DOWNGRADE-MET | 2 |
 | DOWNGRADE-CONDITIONAL | 1 |
-| DOWNGRADE-DOCUMENTED | 3 |
-| N/A (tunnel architecture / exempt / MAY not taken) | 86 |
+| DOWNGRADE-DOCUMENTED | 4 |
+| N/A (tunnel architecture / exempt / MAY not taken) | 101 |
 
-DOWNGRADE-DOCUMENTED marks a recommendation the controller does not follow on purpose, with the reason in limitations.md: OR-03 (ExternalName Services), since the v1.6.2 sync BTLS-04 (a policy may list several targetRefs), and SH-78 (Pending with Accepted=False for a permanent refusal). It is the rows' spelling of DEVIATED-DOCUMENTED in the `shouldmay-*.md` tables.
+DOWNGRADE-DOCUMENTED marks a recommendation the controller does not follow on purpose, with the reason in limitations.md: OR-03 (ExternalName Services), since the v1.6.2 sync BTLS-04 (a policy may list several targetRefs), SH-78 (Pending with Accepted=False for a permanent refusal), and since the v1.7.0 refresh HR-77 (retrying a request the backend may already have processed). It is the rows' spelling of DEVIATED-DOCUMENTED in the `shouldmay-*.md` tables.
 
 Conformance ground truth (v1.5.1 run): 76 top-level subtests PASS, 54 SKIP (documented TLS/TCP/UDP/Mesh/WebSocket/GRPCRouteWeight/HTTPS-listener), **0 FAIL** (`go test ... ok 293s`). GRPCRouteWeight and HTTPRouteBackendProtocolWebSocket were among the SKIPs at that run; both are de-skipped in the current suite configuration (`test/conformance/conformance_test.go`, pinned by `TestStaleSkipsStayLifted`) now that gateway-api v1.6.0 added the injectable `suite.GRPCClient` / `suite.WebSocketDialer` hooks those tests needed, so the current skip categories are TLS/TCP/UDP/Mesh/HTTPS-listener plus the BackendTLSPolicy-gated tests. Conformance ground truth (v1.6.1 run): 77 top-level subtests PASS, 76 SKIP, **0 FAIL** (`go test ... ok 487s`, kind + real Cloudflare Tunnel). Both runs were green; the audit's value is the normative surface the suite does not exercise.
 
@@ -57,6 +57,25 @@ GR-14 and GR-15 stay MET with the pending note resolved: the rejection follows t
 GW-101, GW-103 and GW-105 moved NA → MET: overlapping hostnames among HTTPS listeners on one port now raise OverlappingTLSConfig on every listener involved, and it is never written False.
 
 GW-02 and GW-24 stay MET with the pending note resolved, and HR-59 and HR-62 moved PARTIAL → MET: the proxy matches each request to a listener by hostname, the port the edge keeps in `Host` and the scheme it sets in `X-Forwarded-Proto`, and a scheme-less redirect keeps the request's scheme and port. HR-01 moved MET → PARTIAL with it: the port named in `Host` selects the listener, since the edge carries the connection port nowhere else.
+
+## v1.7.0 refresh
+
+Read against the upstream v1.7.0 release notes and the v1.6.3 → v1.7.0 diff of `apis/`, `pkg/features/`, `config/crd/standard/` and `conformance/tests/`, on the code of this branch. Every uppercase keyword the diff adds to `apis/v1` godoc now sits in a row; the rewritten retry clauses replace the HR-26 and HR-28 text. Clause line numbers of rows the diff did not touch were not re-pinned.
+
+| Delta | Upstream PR | Classification | Where it landed |
+| --- | --- | --- | --- |
+| HTTPRoute `retry` (codes, attempts, backoff) moves to the Standard channel; features HTTPRouteRetry and HTTPRouteRetryBackendTimeout replaced by HTTPRouteRetryCodes (Standard) | kubernetes-sigs/gateway-api#5357, #5167 | The retry rows now apply to Standard-channel installs. The conformance suite claims RetryCodes and RetryConnectionError in every run instead of only against Experimental CRDs. | HR-26, HR-28 rewritten; `test/conformance/conformance_test.go`. |
+| Retry only when the backend did not process the request; SHOULD NOT retry maybe-processed failures by default; MUST document doing so | #5269, #5359 | The proxy retries every transport error, a reset after sending and a per-attempt timeout included. Kept, so the bump changes no routing behaviour, and documented. | HR-26, HR-77 DOWNGRADE-DOCUMENTED, HR-78 MET; limitations.md "Retries". |
+| `attempts` defaults to 1, minimum 0; an explicit zero MUST disable retries | #5269, #5387 | The retry policy honours 0. net/http's own replay of an idempotent request on a failed reused connection is outside the policy. | HR-79 PARTIAL. |
+| `backoff` is a base interval with an implementation-specific curve; immediate retriers MUST NOT advertise it | #5359 | Fixed wait, floored at 10ms: within the new wording, and never immediate. | HR-28, HR-80, HR-81, HR-82. |
+| Route precedence by original route hostnames (SHOULD, Extended feature GatewayRouteHostnameIntersectionPrecedence) for HTTPRoute, GRPCRoute, TLSRoute | #5212 | Not implemented and not claimed; the godoc's MAY lets an implementation that does not claim it use the intersection, which is what the controller does. Upstream expects the feature to move to Core. | HR-83..HR-85, GR-55..GR-57, OTHER-48. |
+| GRPCRoute godoc: cross-type hostname conflict is MAY-reject, with MUST accept exactly one when rejecting | (tag diff) | The godoc now matches the v1.6.0 site docs; the controller's rejection is the permitted option. | Inventory GR-14; `rows-GR.md` GR-14. |
+| Rule `name` uniqueness CEL in the Standard CRDs | #5009 | Enforced at admission by v1.7.0 CRDs; the opt-in admission policy covers older ones. | HR-04, GR-16 PARTIAL → MET; limitations.md "Route rule name uniqueness". |
+| Pre-routing listener filters on Gateway and ListenerSet listeners (Experimental) | #5315, #5370 | The proxy runs none. A listener that lists one is refused with `Accepted=False`, `UnsupportedValue`, and admits no route, so an ignored ExternalAuth filter cannot open the listener. It keeps its hostname for listener isolation, so a wildcard or hostname-less sibling does not serve that hostname either. | GW-116..GW-119; limitations.md "Pre-routing listener filters are refused". |
+| ClusterTrustBundle in `caCertificateRefs` (Experimental) | #5272, #5356 | Frontend validation is refused. A BackendTLSPolicy CA ref of that kind is an unsupported kind and fails closed (`InvalidKind`). | GW-120; no BTLS row change. |
+| SessionPersistence reshaped (`sessionName` removed, `cookie`/`header`), Gateway address routability, `AddressesAssigned` condition, XBackend, XTelemetryPolicy (Experimental) | #4873, #5046, #5304, #5287, #5323 | Not implemented; no controller surface. `AddressesAssigned` carries no keyword. | SH-77 moved, SH-79..SH-82 NA. |
+| BackendTLSPolicy SANs and options, TLSRouteMixedMode marked Standard | #4999, #5412 | Channel labels only; BackendTLSPolicy verdicts stand, TLSRoute is exempt. | No row change. |
+| New conformance tests | (release notes) | GRPCRouteMultipleGateways is skipped for the reason HTTPRouteMultipleGateways is. GatewayNameMaximumLength, HTTPRouteRuleOrder, the provisional preserve-foreign-status tests and the provisional retry-with-timeout tests run. | `test/conformance/conformance_test.go`. |
 
 ## Baseline refreshes since v1.5.1
 

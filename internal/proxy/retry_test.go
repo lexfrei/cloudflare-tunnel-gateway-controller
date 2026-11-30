@@ -192,6 +192,42 @@ func TestRetry_OversizedBodyIsSentOnceIntact(t *testing.T) {
 	assert.Equal(t, int64(len(large)), received.Load(), "the single attempt must carry the whole body")
 }
 
+// TestRetry_ZeroAttemptsDisablesRetries pins the Gateway API rule that an
+// explicit attempts of 0 disables retries: a listed status code and a
+// connection error both end the request after one attempt.
+func TestRetry_ZeroAttemptsDisablesRetries(t *testing.T) {
+	t.Parallel()
+
+	var hits atomic.Int32
+
+	backend := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, _ *http.Request) {
+		if hits.Add(1)%2 == 1 {
+			writer.WriteHeader(http.StatusInternalServerError)
+
+			return
+		}
+
+		conn, _, err := http.NewResponseController(writer).Hijack()
+		if err == nil {
+			_ = conn.Close()
+		}
+	}))
+	// Without keep-alive every attempt dials afresh, so net/http's own
+	// replay of an idempotent request on a reused connection stays out.
+	backend.Config.SetKeepAlivesEnabled(false)
+	t.Cleanup(backend.Close)
+
+	handler := retryHandler(t, backend.URL, &proxy.RouteRetry{Codes: []int{500}}, nil)
+
+	rec := serve(handler, http.MethodGet, "")
+	assert.Equal(t, http.StatusInternalServerError, rec.Code)
+	assert.Equal(t, int32(1), hits.Load(), "a listed status code must not be retried")
+
+	rec = serve(handler, http.MethodGet, "")
+	assert.Equal(t, http.StatusBadGateway, rec.Code)
+	assert.Equal(t, int32(2), hits.Load(), "a connection error must not be retried")
+}
+
 func TestRetry_ConnectionErrorIsRetried(t *testing.T) {
 	t.Parallel()
 
