@@ -186,7 +186,7 @@ func (r *GatewayReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ct
 		return ctrl.Result{}, err
 	}
 
-	logger.Info("reconciling gateway", "name", gateway.Name, "namespace", gateway.Namespace)
+	logger.V(1).Info("reconciling gateway", "name", gateway.Name, "namespace", gateway.Namespace)
 
 	// Deletion path for v3-managed Gateways without a legacy finalizer: nothing
 	// to do (proxy lifecycle is managed by the Helm chart, not per-Gateway).

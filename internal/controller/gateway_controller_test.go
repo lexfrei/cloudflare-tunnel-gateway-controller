@@ -440,7 +440,7 @@ func TestGatewayReconciler_DoesNotStripLegacyFinalizerFromLiveGateway(t *testing
 func TestGatewayReconciler_DeleteWithoutLegacyFinalizer_NoOp(t *testing.T) {
 	t.Parallel()
 
-	ctx := context.Background()
+	ctx, logs := debugLogCapture(context.Background(), t)
 
 	now := metav1.Now()
 	originalResourceVersion := "5"
@@ -498,6 +498,7 @@ func TestGatewayReconciler_DeleteWithoutLegacyFinalizer_NoOp(t *testing.T) {
 		NamespacedName: types.NamespacedName{Name: "clean-gateway", Namespace: "default"},
 	})
 	require.NoError(t, err)
+	assertLoggedBelowInfo(t, logs, "reconciling gateway")
 
 	var updated gatewayv1.Gateway
 

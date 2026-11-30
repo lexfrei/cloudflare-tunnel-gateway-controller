@@ -1036,7 +1036,7 @@ func (s *ProxySyncer) preparePush(
 		logger = s.logger
 	}
 
-	logger.Info("syncing proxy config",
+	logger.Debug("syncing proxy config",
 		"partition", key, "httpRoutes", len(routes), "grpcRoutes", len(grpcRoutes))
 
 	ctx, readErrs := withBuildReadErrors(ctx)
@@ -1057,7 +1057,7 @@ func (s *ProxySyncer) preparePush(
 	// controller will not serve as written on the route status.
 	diagnostics := cfg.Diagnostics
 
-	logger.Info("resolved endpoints", "partition", key, "original", len(endpoints), "resolved", len(resolved))
+	logger.Debug("resolved endpoints", "partition", key, "original", len(endpoints), "resolved", len(resolved))
 
 	if err := readErrs.err(); err != nil || partitionRefsUndecided(routes, grpcRoutes, failedRefs, grpcFailedRefs) {
 		readErrs.markUndecided(diagnostics)

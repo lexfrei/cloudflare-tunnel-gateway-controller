@@ -180,7 +180,11 @@ func TestPushPartitionConfigs_StampsConverterDiagnostics(t *testing.T) {
 		Partitions: []routePartition{{Key: sharedPartitionKey, HTTPRoutes: []gatewayv1.HTTPRoute{*route}}},
 	}
 
-	diags, _ := pushPartitionConfigs(context.Background(), slog.Default(), &params, syncResult)
+	ctx, logs := debugLogCapture(context.Background(), t)
+
+	diags, _ := pushPartitionConfigs(ctx, slog.Default(), &params, syncResult)
+	assertLoggedBelowInfo(t, logs, "syncing proxy config")
+	assertLoggedBelowInfo(t, logs, "resolved endpoints")
 	require.NotEmpty(t, diags, "the unreadable parent is reported by the converter pass")
 
 	for _, diag := range diags {
@@ -196,8 +200,11 @@ func TestSyncAllRoutes_RecordsParentPartitions(t *testing.T) {
 
 	syncer := newPartitionSyncSyncer(t, newRecordingTunnelAPI(t), "99999999-9999-4999-8999-999999999999")
 
-	_, result, err := syncer.SyncAllRoutes(context.Background())
+	ctx, logs := debugLogCapture(context.Background(), t)
+
+	_, result, err := syncer.SyncAllRoutes(ctx)
 	require.NoError(t, err)
+	assertLoggedBelowInfo(t, logs, "syncing routes to cloudflare")
 	require.NotNil(t, result)
 
 	assert.Equal(t, map[int]string{0: sharedPartitionKey}, result.HTTPRouteBindings["default/shared-route"].parentPartitions)

@@ -237,7 +237,10 @@ func TestGatewayClassReconciler_Reconcile_MatchingController(t *testing.T) {
 		},
 	}
 
-	result, err := r.Reconcile(context.Background(), req)
+	ctx, logs := debugLogCapture(context.Background(), t)
+
+	result, err := r.Reconcile(ctx, req)
+	assertLoggedBelowInfo(t, logs, "reconciling GatewayClass")
 
 	require.NoError(t, err)
 	assert.Equal(t, ctrl.Result{}, result)

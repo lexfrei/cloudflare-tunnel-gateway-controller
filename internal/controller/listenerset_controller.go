@@ -95,7 +95,7 @@ func (r *ListenerSetReconciler) Reconcile(ctx context.Context, req ctrl.Request)
 		return ctrl.Result{}, nil
 	}
 
-	logger.Info("reconciling listenerset",
+	logger.V(1).Info("reconciling listenerset",
 		"name", listenerSet.Name, "namespace", listenerSet.Namespace,
 		"gateway", parent.Name)
 

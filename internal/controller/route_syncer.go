@@ -1177,7 +1177,7 @@ func (s *RouteSyncer) SyncAllRoutes(ctx context.Context) (ctrl.Result, *SyncResu
 			"tunnel", drop.tunnelID, "gateway", drop.gateway)
 	}
 
-	logger.Info("syncing routes to cloudflare",
+	logger.Debug("syncing routes to cloudflare",
 		"httpRoutes", len(httpResult.accepted),
 		"grpcRoutes", len(grpcResult.accepted),
 		"partitions", partitionDisplay(partitions),

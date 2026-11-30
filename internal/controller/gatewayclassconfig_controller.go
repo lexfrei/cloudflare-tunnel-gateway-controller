@@ -56,7 +56,7 @@ func (r *GatewayClassConfigReconciler) Reconcile(ctx context.Context, req ctrl.R
 		return ctrl.Result{}, errors.Wrap(err, "failed to get GatewayClassConfig")
 	}
 
-	logger.Info("validating GatewayClassConfig", "name", config.Name)
+	logger.V(1).Info("validating GatewayClassConfig", "name", config.Name)
 
 	// Update status with retry to handle concurrent modifications
 	configKey := req.NamespacedName
