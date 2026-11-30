@@ -789,7 +789,11 @@ cat > "${gh_stub_dir}/gh" <<'STUB'
 #!/usr/bin/env bash
 case "$1" in
   pr)  [[ -n "${FIXTURE_HEAD:-}" ]] || exit 1; echo "${FIXTURE_HEAD}" ;;
-  api) if [[ "$2" == */artifacts* ]]; then cat "${FIXTURE_ARTIFACTS}"; else cat "${FIXTURE_RUNS}"; fi ;;
+  api) case "$2" in
+         *name=image-ref-proxy*) cat "${FIXTURE_PROXY_ARTIFACTS:-${FIXTURE_ARTIFACTS}}" ;;
+         */artifacts*) cat "${FIXTURE_ARTIFACTS}" ;;
+         *) cat "${FIXTURE_RUNS}" ;;
+       esac ;;
   *)   exit 1 ;;
 esac
 STUB
@@ -818,7 +822,8 @@ runs_fixture() {
 check_finder() {
   local expected="$1" label="$2" fixture="$3" want="${4:-}" actual=0 out
   out="$(PATH="${gh_stub_dir}:/usr/bin:/bin" FIXTURE_HEAD="${ci_head}" FIXTURE_RUNS="${fixture}" \
-    FIXTURE_ARTIFACTS="${artifacts_fixture}" bash "${finder}" 733 2>&1)" || actual=$?
+    FIXTURE_ARTIFACTS="${artifacts_fixture}" FIXTURE_PROXY_ARTIFACTS="${FIXTURE_PROXY_ARTIFACTS:-}" \
+    bash "${finder}" 733 2>&1)" || actual=$?
   if [[ "${actual}" -ne "${expected}" ]]; then
     flunk "${label}: expected exit ${expected}, got ${actual}"
   elif [[ -n "${want}" ]] && ! grep --quiet --fixed-strings "${want}" <<< "${out}"; then
@@ -878,6 +883,19 @@ artifacts_fixture="${tmp}/artifacts-none.json"
 check_finder 1 "a run that published no images is refused as such" "${tmp}/runs-ok.json" "published no images"
 artifacts_fixture="${tmp}/artifacts-malformed.json"
 check_finder 1 "an artifacts response without a count is refused" "${tmp}/runs-ok.json" "no artifact count"
+artifacts_fixture="${tmp}/artifacts-published.json"
+
+# Publishing is best-effort per component, so a successful run can carry one
+# image reference without the other. Deploying half of it is not an option.
+FIXTURE_PROXY_ARTIFACTS="${tmp}/artifacts-none.json" check_finder 1 \
+  "a run that published the controller but not the proxy is refused as such" \
+  "${tmp}/runs-ok.json" "published the controller image but not the proxy image"
+artifacts_fixture="${tmp}/artifacts-none.json"
+FIXTURE_PROXY_ARTIFACTS="${tmp}/artifacts-published.json" check_finder 1 \
+  "a run that published the proxy but not the controller is refused as such" \
+  "${tmp}/runs-ok.json" "published the proxy image but not the controller image"
+FIXTURE_PROXY_ARTIFACTS="${tmp}/artifacts-malformed.json" check_finder 1 \
+  "a proxy artifacts response without a count is refused" "${tmp}/runs-ok.json" "no artifact count"
 artifacts_fixture="${tmp}/artifacts-published.json"
 
 # The head the artifacts are bound to is the one the caller must verify against.
