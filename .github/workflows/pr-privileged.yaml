@@ -18,7 +18,27 @@ jobs:
     if: >-
       github.event.workflow_run.event == 'pull_request'
     steps:
+      # pr-metadata is kept for one day, so a run re-run after that (a rerun
+      # of only its failed jobs does not re-upload it) has none, and neither
+      # has a run cancelled before it saved one. Without it there is no PR to
+      # act on: end here instead of failing.
+      - name: Check that the PR metadata is still there
+        id: meta
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUN_ID: ${{ github.event.workflow_run.id }}
+        run: |
+          set -euo pipefail
+          count="$(gh api "repos/${GITHUB_REPOSITORY}/actions/runs/${RUN_ID}/artifacts?name=pr-metadata" --jq '[.artifacts[] | select(.expired | not)] | length')"
+          if [[ "${count}" == "0" ]]; then
+            echo "::notice::Run ${RUN_ID} has no pr-metadata artifact (expired after its one-day retention, or never uploaded); nothing to do. Re-run that whole workflow to act on its PR."
+            echo "present=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "present=true" >> "$GITHUB_OUTPUT"
+          fi
+
       - name: Download PR metadata
+        if: steps.meta.outputs.present == 'true'
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
         with:
           name: pr-metadata
@@ -27,6 +47,7 @@ jobs:
 
       - name: Read and validate PR number
         id: pr
+        if: steps.meta.outputs.present == 'true'
         run: |
           PR_NUMBER=$(cat pr-number.txt)
           if ! [[ "$PR_NUMBER" =~ ^[0-9]+$ ]]; then
@@ -40,6 +61,7 @@ jobs:
       # when it is the one this run built: same head commit, same head repo.
       - name: Check the PR is the one this run built
         id: match
+        if: steps.meta.outputs.present == 'true'
         env:
           GH_TOKEN: ${{ github.token }}
           PR_NUMBER: ${{ steps.pr.outputs.number }}
@@ -81,7 +103,27 @@ jobs:
       github.event.workflow_run.event == 'pull_request' &&
       github.event.workflow_run.conclusion == 'success'
     steps:
+      # pr-metadata is kept for one day, so a run re-run after that (a rerun
+      # of only its failed jobs does not re-upload it) has none, and neither
+      # has a run cancelled before it saved one. Without it there is no PR to
+      # act on: end here instead of failing.
+      - name: Check that the PR metadata is still there
+        id: meta
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUN_ID: ${{ github.event.workflow_run.id }}
+        run: |
+          set -euo pipefail
+          count="$(gh api "repos/${GITHUB_REPOSITORY}/actions/runs/${RUN_ID}/artifacts?name=pr-metadata" --jq '[.artifacts[] | select(.expired | not)] | length')"
+          if [[ "${count}" == "0" ]]; then
+            echo "::notice::Run ${RUN_ID} has no pr-metadata artifact (expired after its one-day retention, or never uploaded); nothing to do. Re-run that whole workflow to act on its PR."
+            echo "present=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "present=true" >> "$GITHUB_OUTPUT"
+          fi
+
       - name: Download PR metadata
+        if: steps.meta.outputs.present == 'true'
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
         with:
           name: pr-metadata
@@ -90,6 +132,7 @@ jobs:
 
       - name: Read and validate PR number
         id: pr
+        if: steps.meta.outputs.present == 'true'
         run: |
           PR_NUMBER=$(cat pr-number.txt)
           if ! [[ "$PR_NUMBER" =~ ^[0-9]+$ ]]; then
@@ -103,6 +146,7 @@ jobs:
       # when it is the one this run built: same head commit, same head repo.
       - name: Check the PR is the one this run built
         id: match
+        if: steps.meta.outputs.present == 'true'
         env:
           GH_TOKEN: ${{ github.token }}
           PR_NUMBER: ${{ steps.pr.outputs.number }}
