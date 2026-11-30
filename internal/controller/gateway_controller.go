@@ -834,9 +834,9 @@ func (r *GatewayReconciler) updateStatus(
 }
 
 // applyTopLevelGatewayConditions computes and writes the Gateway-level
-// Accepted, Programmed, and ResolvedRefs (client cert) conditions for the
-// happy path. A client certificate that could not be read keeps its previous
-// ResolvedRefs condition and is returned as an error.
+// Accepted, Programmed, AddressesAssigned and ResolvedRefs (client cert)
+// conditions for the happy path. A client certificate that could not be read
+// keeps its previous ResolvedRefs condition and is returned as an error.
 func (r *GatewayReconciler) applyTopLevelGatewayConditions(
 	ctx context.Context,
 	gateway *gatewayv1.Gateway,
@@ -870,7 +870,8 @@ func (r *GatewayReconciler) applyTopLevelGatewayConditions(
 	// (gateway-api v1.7.0, "Full and Partially Accepted Address Entry
 	// Semantics") asks for a partly served one to be programmed with the
 	// addresses it has, and AddressesAssigned reports the rest.
-	if assignment := assignSpecAddresses(gateway, tunnelHostname); assignment.noneServed() {
+	assignment := assignSpecAddresses(gateway, tunnelHostname)
+	if assignment.noneServed() {
 		programmed.Status = metav1.ConditionFalse
 		programmed.Reason = assignment.programmedReason()
 		programmed.Message = assignment.unservedMessage(tunnelHostname)
@@ -879,16 +880,16 @@ func (r *GatewayReconciler) applyTopLevelGatewayConditions(
 	// Accepted judges only the Gateway's own listeners, while an attached
 	// ListenerSet's entries are served as listeners of this Gateway; the
 	// count was written earlier in the same status pass.
-	if accepted.Status == metav1.ConditionFalse && !hasAttachedListenerSets(gateway) {
+	refused := accepted.Status == metav1.ConditionFalse && !hasAttachedListenerSets(gateway)
+	if refused {
 		programmed.Status = metav1.ConditionFalse
 		programmed.Reason = string(gatewayv1.GatewayReasonInvalid)
 		programmed.Message = accepted.Message
 	}
 
-	applyGatewayConditions(&gateway.Status.Conditions, []metav1.Condition{
-		accepted,
-		programmed,
-	}, buildClientCertResolvedRefsCondition(gateway.Generation, now, clientCertErr))
+	applyGatewayConditions(&gateway.Status.Conditions, []metav1.Condition{accepted, programmed},
+		gatewayAddressesAssigned(gateway, refused, accepted.Message, tunnelHostname, now),
+		buildClientCertResolvedRefsCondition(gateway.Generation, now, clientCertErr))
 
 	return transientClientCertError(clientCertErr)
 }
@@ -1165,6 +1166,7 @@ func gatewayStatusStale(reconciledGen int64, gateway *gatewayv1.Gateway) bool {
 		string(gatewayv1.GatewayConditionAccepted),
 		string(gatewayv1.GatewayConditionProgrammed),
 		string(gatewayv1.GatewayConditionResolvedRefs),
+		string(gatewayv1.GatewayConditionAddressesAssigned),
 	) {
 		return true
 	}
@@ -1241,6 +1243,7 @@ func (r *GatewayReconciler) setConfigErrorStatus(
 
 		applyGatewayConditions(&freshGateway.Status.Conditions,
 			configErrorGatewayConditions(freshGateway.Generation, now, errMsg, reasons),
+			gatewayAddressesAssigned(&freshGateway, true, errMsg, "", now),
 			buildClientCertResolvedRefsCondition(freshGateway.Generation, now, clientCertErr))
 
 		if err := r.applyConfigErrorListenerStatuses(ctx, &freshGateway, now, errMsg, reasons.listener); err != nil {

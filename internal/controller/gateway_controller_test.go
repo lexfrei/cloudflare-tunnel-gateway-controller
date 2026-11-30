@@ -1356,7 +1356,12 @@ func TestGatewayReconciler_SetConfigErrorStatus(t *testing.T) {
 	}, &updated)
 	require.NoError(t, err)
 
-	require.Len(t, updated.Status.Conditions, 3)
+	require.Len(t, updated.Status.Conditions, 4)
+
+	assigned := findCondition(updated.Status.Conditions, string(gatewayv1.GatewayConditionAddressesAssigned))
+	require.NotNil(t, assigned)
+	assert.Equal(t, metav1.ConditionFalse, assigned.Status)
+	assert.Equal(t, string(gatewayv1.GatewayReasonAddressesNotAssigned), assigned.Reason)
 
 	// Verify Accepted condition
 	assert.Equal(t, string(gatewayv1.GatewayConditionAccepted), updated.Status.Conditions[0].Type)
@@ -2648,7 +2653,7 @@ func TestGatewayReconciler_Reconcile_ConfigError_SetsStatus(t *testing.T) {
 	err = fakeClient.Get(ctx, types.NamespacedName{Name: "test-gateway", Namespace: "default"}, &updated)
 	require.NoError(t, err)
 
-	require.Len(t, updated.Status.Conditions, 3)
+	require.Len(t, updated.Status.Conditions, 4)
 	assert.Equal(t, metav1.ConditionFalse, updated.Status.Conditions[0].Status)
 	assert.Equal(t, string(gatewayv1.GatewayReasonInvalidParameters), updated.Status.Conditions[0].Reason)
 	assert.Nil(t, updated.Status.Addresses)
@@ -3524,7 +3529,7 @@ func TestGatewayReconciler_SetConfigErrorStatus_UpdateFailure(t *testing.T) {
 	err = fakeClient.Get(ctx, types.NamespacedName{Name: "test-gw", Namespace: "default"}, &updatedGateway)
 	require.NoError(t, err)
 
-	require.Len(t, updatedGateway.Status.Conditions, 3)
+	require.Len(t, updatedGateway.Status.Conditions, 4)
 	assert.Equal(t, metav1.ConditionFalse, updatedGateway.Status.Conditions[0].Status)
 }
 

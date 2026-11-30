@@ -297,6 +297,10 @@ func TestGatewayReconciler_ClassDefault_ConfigErrorKeepsTheTunnelAddress(t *test
 
 	require.Len(t, updated.Status.Addresses, 1,
 		"a class-default plane holds its tunnel through a config error, like an explicit one")
+	assigned := findCondition(updated.Status.Conditions, string(gatewayv1.GatewayConditionAddressesAssigned))
+	require.NotNil(t, assigned)
+	assert.Equal(t, metav1.ConditionFalse, assigned.Status, "a retained address satisfies no entry")
+	assert.Equal(t, string(gatewayv1.GatewayReasonAddressesNotAssigned), assigned.Reason)
 }
 
 func TestGatewayInfraReconciler_ClassDefaultBrokenClassKeepsThePlane(t *testing.T) {
@@ -450,4 +454,43 @@ func TestGatewayReconciler_ClassDefault_BrokenClassKeepsTheTunnelAddress(t *test
 			}
 		})
 	}
+}
+
+// Through a configuration error, a retained address satisfies no entry, even
+// one naming it, and an earlier generation's verdict does not survive.
+func TestGatewayReconciler_ClassDefault_ConfigErrorRetainedAddressIsNotAssigned(t *testing.T) {
+	t.Parallel()
+
+	objects := slices.DeleteFunc(withClassDefault(perGatewayStatusFixtures(t), "pg-config"), func(obj client.Object) bool {
+		secret, ok := obj.(*corev1.Secret)
+
+		return ok && secret.Name == "pg-token"
+	})
+
+	for _, obj := range objects {
+		if gateway, ok := obj.(*gatewayv1.Gateway); ok {
+			gateway.Generation = 2
+			gateway.Spec.Addresses = []gatewayv1.GatewaySpecAddress{
+				{Type: new(gatewayv1.HostnameAddressType), Value: "550e8400-e29b-41d4-a716-446655440000" + cfArgotunnelSuffix},
+			}
+			gateway.Status.Addresses = []gatewayv1.GatewayStatusAddress{
+				{Value: "550e8400-e29b-41d4-a716-446655440000" + cfArgotunnelSuffix},
+			}
+			gateway.Status.Conditions = []metav1.Condition{{
+				Type:               string(gatewayv1.GatewayConditionAddressesAssigned),
+				Status:             metav1.ConditionTrue,
+				Reason:             string(gatewayv1.GatewayReasonAddressesAssigned),
+				ObservedGeneration: 1,
+				LastTransitionTime: metav1.Now(),
+			}}
+		}
+	}
+
+	updated := reconcilePGGateway(t, setupGatewayFakeClient(objects...))
+
+	assigned := findCondition(updated.Status.Conditions, string(gatewayv1.GatewayConditionAddressesAssigned))
+	require.NotNil(t, assigned)
+	assert.Equal(t, metav1.ConditionFalse, assigned.Status)
+	assert.Equal(t, string(gatewayv1.GatewayReasonAddressesNotAssigned), assigned.Reason)
+	assert.Equal(t, int64(2), assigned.ObservedGeneration)
 }
