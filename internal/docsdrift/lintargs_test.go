@@ -24,6 +24,7 @@ import (
 var lintCommandDocs = []string{
 	"CLAUDE.md",
 	"README.md",
+	"CONTRIBUTING.md",
 	".github/pull_request_template.md",
 	"Makefile",
 	"docs",
