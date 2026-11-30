@@ -5,6 +5,7 @@ on:
     paths:
       - .github/labels.yml
       - .github/workflows/labels.yaml
+      - .github/ISSUE_TEMPLATE/**
       - scripts/validate-labels.py
       - scripts/validate_labels_test.py
       - scripts/requirements-labels.txt
@@ -13,6 +14,7 @@ on:
     paths:
       - .github/labels.yml
       - .github/workflows/labels.yaml
+      - .github/ISSUE_TEMPLATE/**
       - scripts/validate-labels.py
       - scripts/validate_labels_test.py
       - scripts/requirements-labels.txt

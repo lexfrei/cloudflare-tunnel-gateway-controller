@@ -57,11 +57,13 @@ test-coverage: ## Run all tests with coverage report (coverage.out)
 
 ##@ Linting
 
+GOLANGCI_LINT := GOMEMLIMIT=8GiB golangci-lint run --timeout=15m --build-tags e2e,conformance,envtest
+
 lint: ## Run golangci-lint
-	golangci-lint run --timeout=5m --build-tags e2e,conformance,envtest
+	$(GOLANGCI_LINT)
 
 lint-fix: ## Run golangci-lint with auto-fix
-	golangci-lint run --timeout=5m --build-tags e2e,conformance,envtest --fix
+	$(GOLANGCI_LINT) --fix
 
 lint-md: ## Lint all Markdown files
 	markdownlint-cli2 '**/*.md'
@@ -102,7 +104,7 @@ container: ## Build both container images (controller and proxy)
 ##@ CI
 
 ci-go: ## Run all Go CI gates (test + lint)
-	go test -race ./... && golangci-lint run --timeout=5m --build-tags e2e,conformance,envtest
+	go test -race ./... && $(GOLANGCI_LINT)
 
 ci-helm: helm-docs ## Run all Helm CI gates (test + lint + docs)
 	git diff --exit-code $(CHART_PATH)/README.md && \

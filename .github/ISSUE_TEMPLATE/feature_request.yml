@@ -1,0 +1,66 @@
+name: Feature Request
+description: Suggest an idea or enhancement for this project
+title: "[FEATURE] "
+labels:
+  - kind/feature
+  - triage/needs-triage
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: Problem Description
+      description: A clear and concise description of the problem you are trying to solve.
+      placeholder: I need to route TCP traffic through Cloudflare Tunnel but the controller only supports HTTPRoute...
+    validations:
+      required: true
+  - type: textarea
+    id: solution
+    attributes:
+      label: Proposed Solution
+      description: The solution you would like to see implemented.
+    validations:
+      required: true
+  - type: dropdown
+    id: component
+    attributes:
+      label: Component
+      description: The part of the project the change would touch. Pick "Not sure" if unknown.
+      options:
+        - controller
+        - proxy
+        - tunnel
+        - api
+        - helm
+        - docs
+        - testing
+        - ci
+        - Not sure
+    validations:
+      required: true
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: Alternatives Considered
+      description: Alternative solutions or workarounds you have considered.
+  - type: textarea
+    id: additional-context
+    attributes:
+      label: Additional Context
+      description: Any other context, screenshots or examples about the feature request.
+  - type: input
+    id: controller-version
+    attributes:
+      label: Controller Version
+      description: If relevant.
+      placeholder: vX.Y.Z
+  - type: input
+    id: kubernetes-version
+    attributes:
+      label: Kubernetes Version
+      description: If relevant.
+      placeholder: vX.Y.Z
+  - type: textarea
+    id: use-case
+    attributes:
+      label: Use Case
+      description: Brief description of your use case.
