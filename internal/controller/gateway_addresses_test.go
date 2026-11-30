@@ -32,8 +32,9 @@ func requireGatewayCondition(t *testing.T, gateway *gatewayv1.Gateway, condition
 // TestGatewayStatus_SpecAddresses pins how a Gateway reports spec.addresses.
 // A tunnel is reachable only at its cfargotunnel.com hostname: a Hostname
 // request for that name, or with no value, is served; a Hostname request for
-// any other name is accepted but not programmed (AddressNotUsable); any other
-// address type is not accepted (UnsupportedAddress).
+// any other name is accepted but not programmed (AddressNotUsable), as is one
+// asking for a routability other than the default (AddressNotAssigned); any
+// other address type is not accepted (UnsupportedAddress).
 func TestGatewayStatus_SpecAddresses(t *testing.T) {
 	t.Parallel()
 
@@ -68,6 +69,26 @@ func TestGatewayStatus_SpecAddresses(t *testing.T) {
 			addresses:    []gatewayv1.GatewaySpecAddress{{Type: hostname, Value: "gateway.example.com"}},
 			wantAccepted: metav1.ConditionTrue, acceptedReason: gatewayv1.GatewayReasonAccepted,
 			wantProgrammed: metav1.ConditionFalse, programReason: gatewayv1.GatewayReasonAddressNotUsable,
+		},
+		{
+			name:         "a hostname requesting Cluster routability",
+			addresses:    []gatewayv1.GatewaySpecAddress{{Type: hostname, Routability: gatewayv1.GatewayAddressRoutabilityCluster}},
+			wantAccepted: metav1.ConditionTrue, acceptedReason: gatewayv1.GatewayReasonAccepted,
+			wantProgrammed: metav1.ConditionFalse, programReason: gatewayv1.GatewayReasonAddressNotAssigned,
+		},
+		{
+			name: "the tunnel hostname requesting an implementation-specific routability",
+			addresses: []gatewayv1.GatewaySpecAddress{
+				{Type: hostname, Value: addressesTestTunnelHostname, Routability: "example.com/CorpWan"},
+			},
+			wantAccepted: metav1.ConditionTrue, acceptedReason: gatewayv1.GatewayReasonAccepted,
+			wantProgrammed: metav1.ConditionFalse, programReason: gatewayv1.GatewayReasonAddressNotAssigned,
+		},
+		{
+			name:         "a hostname requesting the default routability",
+			addresses:    []gatewayv1.GatewaySpecAddress{{Type: hostname, Routability: gatewayv1.GatewayAddressRoutabilityDefault}},
+			wantAccepted: metav1.ConditionTrue, acceptedReason: gatewayv1.GatewayReasonAccepted,
+			wantProgrammed: metav1.ConditionTrue, programReason: gatewayv1.GatewayReasonProgrammed,
 		},
 		{
 			name:         "an IP address",
@@ -109,4 +130,19 @@ func TestGatewayStatus_UnusableHostnameIsPrescriptive(t *testing.T) {
 
 	require.Len(t, updated.Status.Addresses, 1)
 	assert.Equal(t, addressesTestTunnelHostname, updated.Status.Addresses[0].Value)
+}
+
+// TestGatewayStatus_UnservableRoutabilityIsPrescriptive pins the message for
+// an entry whose routability the tunnel cannot provide: it names the entry and
+// the address the Gateway is served at.
+func TestGatewayStatus_UnservableRoutabilityIsPrescriptive(t *testing.T) {
+	t.Parallel()
+
+	updated := reconcileAddressGateway(t, gatewayv1.GatewaySpecAddress{
+		Type: new(gatewayv1.HostnameAddressType), Routability: gatewayv1.GatewayAddressRoutabilityCluster,
+	})
+
+	programmed := requireGatewayCondition(t, &updated, gatewayv1.GatewayConditionProgrammed)
+	assert.Contains(t, programmed.Message, `routability "Cluster"`)
+	assert.Contains(t, programmed.Message, addressesTestTunnelHostname)
 }

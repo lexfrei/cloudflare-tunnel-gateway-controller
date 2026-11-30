@@ -866,12 +866,10 @@ func (r *GatewayReconciler) applyTopLevelGatewayConditions(
 		programmed = r.perGatewayProgrammedCondition(ctx, gateway, now)
 	}
 
-	if requested, unusable := unusableHostnameAddress(gateway, tunnelHostname); unusable {
+	if assignment := assignSpecAddresses(gateway, tunnelHostname); len(assignment.unserved) > 0 {
 		programmed.Status = metav1.ConditionFalse
-		programmed.Reason = string(gatewayv1.GatewayReasonAddressNotUsable)
-		programmed.Message = truncateMessage(fmt.Sprintf("spec.addresses requests hostname %q, "+
-			"but this Gateway is reachable only at %s; request that hostname, or leave the value empty",
-			requested, tunnelHostname))
+		programmed.Reason = assignment.programmedReason()
+		programmed.Message = assignment.unservedMessage(tunnelHostname)
 	}
 
 	// Accepted judges only the Gateway's own listeners, while an attached
@@ -893,19 +891,6 @@ func (r *GatewayReconciler) applyTopLevelGatewayConditions(
 
 func hasAttachedListenerSets(gateway *gatewayv1.Gateway) bool {
 	return gateway.Status.AttachedListenerSets != nil && *gateway.Status.AttachedListenerSets > 0
-}
-
-// unusableHostnameAddress returns the first Hostname value in spec.addresses
-// other than the tunnel hostname. An empty value asks the implementation to
-// assign one, and the tunnel hostname is what it assigns.
-func unusableHostnameAddress(gateway *gatewayv1.Gateway, tunnelHostname string) (string, bool) {
-	for _, address := range gateway.Spec.Addresses {
-		if address.Value != "" && address.Value != tunnelHostname {
-			return address.Value, true
-		}
-	}
-
-	return "", false
 }
 
 // transientClientCertError returns err when it is a client certificate read
