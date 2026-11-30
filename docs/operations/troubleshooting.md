@@ -450,7 +450,7 @@ kubectl logs --follow --namespace cloudflare-tunnel-system \
   deployment/cloudflare-tunnel-gateway-controller
 ```
 
-At `info` the controller logs what changed and what failed. Lines that only say a pass ran are logged at `debug`: `reconciling gateway`, `reconciling httproute`, `reconciling grpcroute`, `reconciling listenerset`, `reconciling GatewayClass`, `reconciling BackendTLSPolicy`, `validating GatewayClassConfig`, `syncing routes to cloudflare`, `syncing proxy config` and `resolved endpoints`.
+At `info` the controller logs what changed and what failed. Lines that only say a pass ran are logged at `debug`: `reconciling gateway`, `reconciling httproute`, `reconciling grpcroute`, `reconciling listenerset`, `reconciling GatewayClass`, `reconciling BackendTLSPolicy`, `validating GatewayClassConfig`, `syncing routes to cloudflare`, `syncing proxy config` and `resolved endpoints`. Every JSON line below `info`, including those controller-runtime writes for itself and for the client-go code it drives, carries level `DEBUG`, so one filter on that value finds them all. client-go code that logs through klog directly writes plain text to stderr instead and is not affected by `controller.logLevel`.
 
 The proxy logs JSON at the level `proxy.logLevel` sets, `info` by default, on the shared plane and every per-Gateway plane. Lines from the embedded cloudflared connector use the same format and carry `"component":"cloudflared"`, so the connector's own errors can be filtered like any other line:
 

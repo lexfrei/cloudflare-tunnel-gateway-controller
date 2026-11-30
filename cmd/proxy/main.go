@@ -83,7 +83,7 @@ func newProxyLogger(out io.Writer) (*slog.Logger, error) {
 
 	// The trace handler adds trace_id / span_id whenever a request context
 	// holds an active span (no-op otherwise).
-	logger := slog.New(logging.NewTraceHandler(slog.NewJSONHandler(out, &slog.HandlerOptions{Level: level})))
+	logger := slog.New(logging.NewTraceHandler(slog.NewJSONHandler(out, logging.HandlerOptions(level))))
 
 	if err != nil {
 		return logger, fmt.Errorf("%s: %w", logLevelEnv, err)

@@ -1,6 +1,7 @@
 package cmd
 
 import (
+	"bytes"
 	"context"
 	"io"
 	"log/slog"
@@ -159,10 +160,33 @@ func TestSetupLogger_Levels(t *testing.T) {
 			viper.Set("log-level", tt.level)
 			viper.Set("log-format", tt.format)
 
-			logger, err := setupLogger()
+			logger, err := setupLogger(io.Discard)
 			require.NoError(t, err)
 			assert.True(t, logger.Enabled(context.Background(), tt.want))
 			assert.False(t, logger.Enabled(context.Background(), tt.want-1))
+		})
+	}
+}
+
+// TestSetupLogger_RendersEveryLevelBelowInfoAsDebug pins what a log filter
+// sees from controller-runtime and client-go, which log at their own logr
+// verbosities: every one renders as "DEBUG".
+func TestSetupLogger_RendersEveryLevelBelowInfoAsDebug(t *testing.T) {
+	for _, format := range []string{"json", "text"} {
+		t.Run(format, func(t *testing.T) {
+			viper.Reset()
+			viper.Set("log-level", "debug")
+			viper.Set("log-format", format)
+
+			var buf bytes.Buffer
+
+			logger, err := setupLogger(&buf)
+			require.NoError(t, err)
+
+			logger.Log(context.Background(), slog.LevelDebug+3, "event occurred")
+
+			assert.Regexp(t, `"?level"?[:=]"?DEBUG"?[ ,]`, buf.String())
+			assert.NotContains(t, buf.String(), "DEBUG+3")
 		})
 	}
 }
@@ -171,7 +195,7 @@ func TestSetupLogger_RejectsAnUnknownLevel(t *testing.T) {
 	viper.Reset()
 	viper.Set("log-level", "verbose")
 
-	logger, err := setupLogger()
+	logger, err := setupLogger(io.Discard)
 	require.ErrorIs(t, err, logging.ErrUnknownLevel)
 	assert.NotNil(t, logger, "the refusal still needs a logger to report through")
 }
@@ -192,7 +216,7 @@ func TestResolveClusterDomain_Configured(t *testing.T) {
 	viper.Reset()
 	viper.Set("cluster-domain", "custom.local")
 
-	logger, err := setupLogger()
+	logger, err := setupLogger(io.Discard)
 	require.NoError(t, err)
 
 	domain := resolveClusterDomain(logger)
@@ -204,7 +228,7 @@ func TestResolveClusterDomain_AutoDetect(t *testing.T) {
 	viper.Reset()
 	// Don't set cluster-domain, let it auto-detect
 
-	logger, err := setupLogger()
+	logger, err := setupLogger(io.Discard)
 	require.NoError(t, err)
 
 	domain := resolveClusterDomain(logger)

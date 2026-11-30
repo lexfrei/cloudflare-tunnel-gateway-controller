@@ -30,3 +30,23 @@ func ParseLevel(value string) (slog.Level, error) {
 
 	return slog.LevelInfo, errors.Wrapf(ErrUnknownLevel, "%q, want one of debug, info, warn, error", value)
 }
+
+// HandlerOptions returns the options both binaries build their handlers
+// with: the threshold, and every record below info rendered as level "DEBUG",
+// whatever verbosity a library logged it at. slog would otherwise render
+// controller-runtime's V(1) as "DEBUG+3" and miss a filter on "DEBUG".
+func HandlerOptions(level slog.Level) *slog.HandlerOptions {
+	return &slog.HandlerOptions{Level: level, ReplaceAttr: debugBelowInfo}
+}
+
+func debugBelowInfo(groups []string, attr slog.Attr) slog.Attr {
+	if len(groups) > 0 || attr.Key != slog.LevelKey {
+		return attr
+	}
+
+	if level, ok := attr.Value.Any().(slog.Level); ok && level < slog.LevelInfo {
+		attr.Value = slog.StringValue(slog.LevelDebug.String())
+	}
+
+	return attr
+}

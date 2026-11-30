@@ -2,6 +2,7 @@ package cmd
 
 import (
 	"context"
+	"io"
 	"log/slog"
 	"os"
 	"os/signal"
@@ -144,18 +145,15 @@ func Execute() error {
 // setupLogger builds the controller's logger at the --log-level it names. On
 // an unknown level it returns the error with a logger at info, to report the
 // refusal through.
-func setupLogger() (*slog.Logger, error) {
+func setupLogger(out io.Writer) (*slog.Logger, error) {
 	level, levelErr := logging.ParseLevel(viper.GetString("log-level"))
-
-	opts := &slog.HandlerOptions{
-		Level: level,
-	}
+	opts := logging.HandlerOptions(level)
 
 	var handler slog.Handler
 	if viper.GetString("log-format") == "text" {
-		handler = slog.NewTextHandler(os.Stdout, opts)
+		handler = slog.NewTextHandler(out, opts)
 	} else {
-		handler = slog.NewJSONHandler(os.Stdout, opts)
+		handler = slog.NewJSONHandler(out, opts)
 	}
 
 	// Wrap with TraceHandler for automatic OpenTelemetry trace ID injection
@@ -165,7 +163,7 @@ func setupLogger() (*slog.Logger, error) {
 }
 
 func runController(_ *cobra.Command, _ []string) error {
-	logger, err := setupLogger()
+	logger, err := setupLogger(os.Stdout)
 	if err != nil {
 		logger.Error("refusing to start with a broken log level configuration", "error", err)
 

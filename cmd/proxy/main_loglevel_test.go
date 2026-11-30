@@ -115,3 +115,16 @@ func TestAccessLogger_IgnoresAThresholdAboveInfo(t *testing.T) {
 	assert.NotContains(t, buf.String(), "ordinary info line", "the proxy's own threshold still applies elsewhere")
 	assert.True(t, access.With("k", "v").Enabled(context.Background(), slog.LevelInfo), "derived loggers keep the floor")
 }
+
+func TestNewProxyLogger_RendersEveryLevelBelowInfoAsDebug(t *testing.T) {
+	t.Setenv(logLevelEnv, "debug")
+
+	var buf bytes.Buffer
+
+	logger, err := newProxyLogger(&buf)
+	require.NoError(t, err)
+
+	logger.Log(context.Background(), slog.LevelDebug+3, "library verbosity")
+
+	assert.Contains(t, buf.String(), `"level":"DEBUG","msg":"library verbosity"`)
+}
