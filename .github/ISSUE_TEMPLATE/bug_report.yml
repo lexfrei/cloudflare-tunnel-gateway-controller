@@ -1,0 +1,118 @@
+name: Bug Report
+description: Report a bug or unexpected behavior
+title: "[BUG] "
+labels:
+  - kind/bug
+  - triage/needs-triage
+body:
+  - type: textarea
+    id: description
+    attributes:
+      label: Description
+      description: A clear and concise description of what the bug is.
+    validations:
+      required: true
+  - type: dropdown
+    id: component
+    attributes:
+      label: Component
+      description: The part of the project the bug is in. Pick "Not sure" if unknown.
+      options:
+        - controller
+        - proxy
+        - tunnel
+        - api
+        - helm
+        - docs
+        - testing
+        - ci
+        - Not sure
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to Reproduce
+      description: Minimal steps that reproduce the problem.
+      placeholder: |
+        1. Deploy controller with '...'
+        2. Create Gateway resource '...'
+        3. Create HTTPRoute '...'
+        4. See error
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: Expected Behavior
+      description: What you expected to happen.
+    validations:
+      required: true
+  - type: textarea
+    id: actual
+    attributes:
+      label: Actual Behavior
+      description: What actually happened.
+    validations:
+      required: true
+  - type: input
+    id: controller-version
+    attributes:
+      label: Controller Version
+      description: Chart or image version of the controller.
+      placeholder: vX.Y.Z
+    validations:
+      required: true
+  - type: input
+    id: kubernetes-version
+    attributes:
+      label: Kubernetes Version
+      description: Server version reported by `kubectl version`.
+      placeholder: vX.Y.Z
+    validations:
+      required: true
+  - type: input
+    id: gateway-api-version
+    attributes:
+      label: Gateway API Version
+      description: Version of the installed Gateway API CRDs.
+      placeholder: vX.Y.Z
+    validations:
+      required: true
+  - type: input
+    id: cloudflared-version
+    attributes:
+      label: cloudflared Version
+      description: Version of cloudflared in use. Write "unknown" if you cannot tell.
+      placeholder: YYYY.M.P
+    validations:
+      required: true
+  - type: dropdown
+    id: deployment-method
+    attributes:
+      label: Deployment Method
+      options:
+        - Helm
+        - Manual
+        - Other
+    validations:
+      required: true
+  - type: textarea
+    id: controller-logs
+    attributes:
+      label: Controller logs
+      description: Output of `kubectl logs` for the controller or proxy. Remove secrets and tokens before pasting.
+      render: text
+    validations:
+      required: true
+  - type: textarea
+    id: resource-status
+    attributes:
+      label: Gateway/HTTPRoute status
+      description: Output of `kubectl get gateway -o yaml` or `kubectl get httproute -o yaml`, if relevant.
+      render: yaml
+  - type: textarea
+    id: additional-context
+    attributes:
+      label: Additional Context
+      description: Any other context about the problem, such as screenshots or configuration files.

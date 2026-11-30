@@ -162,6 +162,41 @@ def test_empty_input_no_errors():
     assert validate([], existing_workflows=[]) == []
 
 
+def _issue_form_paths(template_dir: pathlib.Path) -> list[pathlib.Path]:
+    """Issue form files in template_dir; GitHub accepts .yml and .yaml.
+
+    config.yml is the chooser config, not a form.
+    """
+    if not template_dir.is_dir():
+        return []
+    return sorted(
+        path for path in template_dir.iterdir()
+        if path.suffix in ('.yml', '.yaml') and path.stem != 'config'
+    )
+
+
+def _form_labels(form: dict) -> list[str]:
+    """Labels of an issue form; GitHub accepts a list or a comma string."""
+    labels = form.get('labels', [])
+    if isinstance(labels, str):
+        return [name.strip() for name in labels.split(',') if name.strip()]
+    return list(labels)
+
+
+def test_issue_form_paths_cover_yml_and_yaml_and_skip_config(tmp_path):
+    for name in ('a.yml', 'b.yaml', 'config.yml', 'config.yaml', 'c.md'):
+        (tmp_path / name).write_text('x: 1\n', encoding='utf-8')
+    assert [p.name for p in _issue_form_paths(tmp_path)] == ['a.yml', 'b.yaml']
+
+
+def test_form_labels_accepts_list_and_comma_string():
+    assert _form_labels({'labels': ['kind/bug', 'triage/needs-triage']}) == [
+        'kind/bug', 'triage/needs-triage']
+    assert _form_labels({'labels': 'kind/bug, triage/needs-triage'}) == [
+        'kind/bug', 'triage/needs-triage']
+    assert _form_labels({}) == []
+
+
 def test_real_labels_yml_consumers_reference_only_top_level_names():
     """Pins the migration's biggest hazard: every place outside labels.yml
     that names a label by string (issue templates, renovate.json, etc.)
@@ -183,18 +218,11 @@ def test_real_labels_yml_consumers_reference_only_top_level_names():
 
     referenced: list[tuple[str, str]] = []  # (source, label_name)
 
-    # Issue templates: parse the YAML front-matter `labels: a, b` line.
-    template_dir = repo_root / '.github' / 'ISSUE_TEMPLATE'
-    if template_dir.is_dir():
-        for template in sorted(template_dir.glob('*.md')):
-            text = template.read_text(encoding='utf-8')
-            for line in text.splitlines():
-                if line.startswith('labels:'):
-                    names = [n.strip() for n in line.split(':', 1)[1].split(',')]
-                    for name in names:
-                        if name:
-                            referenced.append((str(template.relative_to(repo_root)), name))
-                    break
+    # Issue forms: the top-level `labels` of every form.
+    for template in _issue_form_paths(repo_root / '.github' / 'ISSUE_TEMPLATE'):
+        form = yaml.safe_load(template.read_text(encoding='utf-8'))
+        for name in _form_labels(form):
+            referenced.append((str(template.relative_to(repo_root)), name))
 
     # renovate.json: top-level "labels": [...] array.
     renovate_path = repo_root / 'renovate.json'
