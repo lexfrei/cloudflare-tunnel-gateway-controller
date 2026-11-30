@@ -67,7 +67,7 @@ Fields:
 | `host` | string | request `Host` header as seen by the proxy |
 | `path` | string | URL path (query string split out separately) |
 | `query` | string | URL query string without the leading `?` (`""` if absent) |
-| `status` | integer | HTTP status code the proxy sent to the client |
+| `status` | integer | HTTP status code the proxy sent to the client. When the proxy replaces a backend's non-gRPC answer to a gRPC request with a gRPC status, it is the backend's status instead of the 200 sent ([details](../gateway-api/limitations.md#a-non-grpc-backend-response-to-a-grpc-request)) |
 | `bytes_written` | integer | response body bytes sent to the client (does not count headers) |
 | `duration_ms` | integer | wall-clock from ServeHTTP entry to the deferred log emission |
 | `user_agent` | string | `User-Agent` request header (`""` if absent) |

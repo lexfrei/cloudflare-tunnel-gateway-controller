@@ -90,7 +90,7 @@ This keeps the controller simple and predictable, and gives you full control ove
 
 When a rule's `backendRefs` include a backend that cannot serve traffic, the proxy answers _that backend's traffic fraction_ with an error status rather than dialing a dead address (which would surface as a generic 502). The backend stays in the weighted pool, so the fraction is preserved and the other backends keep serving their share, as the Gateway API spec requires.
 
-A gRPC request (`Content-Type: application/grpc`) gets gRPC status `UNAVAILABLE` in place of either HTTP status below, as GRPCRoute requires. The choice follows the request's content type, not the route kind, so a gRPC request routed by an HTTPRoute gets `UNAVAILABLE` too, although HTTPRoute asks for the HTTP status: a gRPC client cannot read an HTTP error status and reports it as `Unknown`. The status travels in a trailer, so like every gRPC response it needs the [`http2` tunnel transport](#grpc-needs-the-http2-tunnel-transport-auto-upgrades-for-you). The same goes for a backend the proxy dials but gets no response from: a plain HTTP request gets `502`, or `504` on a timeout, and a gRPC request gets `UNAVAILABLE` for both, following the gRPC mapping of those HTTP statuses. A proxy-side timeout is not the client's own deadline, so it is not reported as `DEADLINE_EXCEEDED`. The HTTP status of such a response is 200, and the access-log `status` field shows 200. It is still counted as `5xx` in `cftunnel_proxy_requests_total`, logged regardless of sampling and marked as an error on the trace span, as the 5xx it replaces would be. A gRPC error status sent by a backend gets none of this.
+A gRPC request (`Content-Type: application/grpc`) gets gRPC status `UNAVAILABLE` in place of either HTTP status below, as GRPCRoute requires. The choice follows the request's content type, not the route kind, and gRPC-Web (`application/grpc-web`) is not gRPC here: it gets the HTTP status, which its client maps itself, because a browser cannot read a status sent in a trailer. A gRPC request routed by an HTTPRoute gets `UNAVAILABLE` too, although HTTPRoute asks for the HTTP status: a gRPC client cannot read an HTTP error status and reports it as `Unknown`. The status travels in a trailer, so like every gRPC response it needs the [`http2` tunnel transport](#grpc-needs-the-http2-tunnel-transport-auto-upgrades-for-you). The same goes for a backend the proxy dials but gets no response from: a plain HTTP request gets `502`, or `504` on a timeout, and a gRPC request gets `UNAVAILABLE` for both, following the gRPC mapping of those HTTP statuses. A proxy-side timeout is not the client's own deadline, so it is not reported as `DEADLINE_EXCEEDED`. The HTTP status of such a response is 200, and the access-log `status` field shows 200. It is still counted as `5xx` in `cftunnel_proxy_requests_total`, logged regardless of sampling and marked as an error on the trace span, as the 5xx it replaces would be. A gRPC error status sent by a backend gets none of this.
 
 Two cases are handled:
 
@@ -273,6 +273,23 @@ The upstream conformance test `HTTPRouteBackendProtocolWebSocket` runs through t
 ### gRPC backends and `appProtocol`
 
 The table above describes HTTPRoute backends. A GRPCRoute backend is HTTP/2 by definition, so it is dialed h2c (cleartext HTTP/2) by default and the only `appProtocol` decision that applies is TLS-vs-cleartext. That decision is honoured identically to the HTTP path: a Service port declaring a TLS `appProtocol` (`https`, `HTTPS`, or `kubernetes.io/wss`) with no `BackendTLSPolicy` targeting the Service fails the gRPC backend closed (gRPC status `UNAVAILABLE`) and sets `ResolvedRefs=False, Reason=UnsupportedProtocol` on the GRPCRoute — dialing cleartext h2c to a backend that asked for TLS would silently defeat the operator's intent. A `BackendTLSPolicy` puts TLS on the wire (ALPN negotiates HTTP/2); every other `appProtocol` value (unset, `kubernetes.io/h2c`, or an unrecognised string) keeps the h2c default — the correct gRPC transport regardless.
+
+### A non-gRPC backend response to a gRPC request
+
+A backend can answer a gRPC request with something that is not gRPC: an HTML 404 page, a plain-text 503 from a sidecar, or an error from an HTTPS server that speaks only HTTP/1.1. Such a response carries no `grpc-status`, so the client has to guess a code from the HTTP status if it sees one, and behind the tunnel it can arrive as a stream error with no code at all. The proxy replaces it with a gRPC response instead: HTTP 200, `Content-Type: application/grpc`, a `grpc-status` chosen by the [gRPC HTTP-to-gRPC status mapping](https://github.com/grpc/grpc/blob/master/doc/http-grpc-status-mapping.md) and a `grpc-message` that names the backend's HTTP status, for example `backend answered HTTP 404 instead of gRPC`.
+
+| Backend HTTP status | gRPC status |
+| --- | --- |
+| 400 | `INTERNAL` |
+| 401 | `UNAUTHENTICATED` |
+| 403 | `PERMISSION_DENIED` |
+| 404 | `UNIMPLEMENTED` |
+| 429, 502, 503, 504 | `UNAVAILABLE` |
+| any other, 200 included | `UNKNOWN` |
+
+A response counts as gRPC, and passes through untouched, when its `Content-Type` is `application/grpc`, optionally followed by `+` and a codec or by parameters, or when it carries a `grpc-status` header. Streaming responses, trailers-only errors and every other gRPC response are relayed byte for byte. The decision is made on the response headers alone: the backend's body is neither read nor forwarded. As with [unavailable backends](#unavailable-backends-return-a-status-not-a-dial-error), the request's content type decides, so a gRPC request routed by an HTTPRoute is treated the same way. A gRPC-Web request (`application/grpc-web`, with or without a suffix) is left alone: its client reads the status from the response body and maps a plain HTTP status itself.
+
+`retry.codes` still sees the backend's HTTP status, so a `503` listed there is retried before it is replaced. The access log `status` field, the `status_class` of `cftunnel_proxy_requests_total` and the trace span record the backend's HTTP status, not the 200 sent to the client. The response is not counted in `cftunnel_proxy_backend_errors_total`, since the backend did answer. The status travels in a trailer, so it needs the [`http2` tunnel transport](#grpc-needs-the-http2-tunnel-transport-auto-upgrades-for-you) like every gRPC response.
 
 ### Interaction with `appProtocol: kubernetes.io/ws`
 
