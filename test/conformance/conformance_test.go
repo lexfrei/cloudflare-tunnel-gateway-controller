@@ -299,6 +299,9 @@ func conformanceSkipTests() []string {
 		// which neither run mode provides: the per-Gateway planes run
 		// registers every plane on the one test tunnel.
 		"HTTPRouteMultipleGateways",
+		// GRPCRouteMultipleGateways is the GRPCRoute twin of the test above
+		// and fails for the same reason.
+		"GRPCRouteMultipleGateways",
 
 		// Cloudflare terminates TLS at edge — we don't control certs.
 		"HTTPRouteHTTPSListener",
@@ -315,8 +318,9 @@ func conformanceSkipTests() []string {
 //   - skippedWithReason: cannot run through the injected client and stay in
 //     conformanceSkipTests with a documented reason.
 //
-// Every SupportGRPCRoute test must appear in exactly one bucket, so a
-// gateway-api bump that adds a new gRPC test trips this guard and forces a
+// Every SupportGRPCRoute test that some run mode runs must appear in exactly
+// one bucket; a test gated on a feature no mode claims never runs. A
+// gateway-api bump that adds a runnable gRPC test trips this guard and forces a
 // conscious decision instead of silently running — or hanging — in the
 // mandatory pre-merge run.
 func TestGRPCConformanceTestsRunThroughTunnelClient(t *testing.T) {
@@ -335,7 +339,11 @@ func TestGRPCConformanceTestsRunThroughTunnelClient(t *testing.T) {
 		// now covers it like the other north-south GRPCRoute tests.
 		"GRPCRouteWeight",
 	)
-	skippedWithReason := sets.New[string]()
+	skippedWithReason := sets.New(
+		// Same per-Gateway address isolation gap as HTTPRouteMultipleGateways,
+		// see conformanceSkipTests.
+		"GRPCRouteMultipleGateways",
+	)
 
 	grpcChecked := 0
 
@@ -344,10 +352,10 @@ func TestGRPCConformanceTestsRunThroughTunnelClient(t *testing.T) {
 			continue
 		}
 
-		// Mesh gRPC tests (e.g. MeshGRPCRouteWeight) also carry
-		// SupportGRPCRoute but never run: Mesh is not claimed — this
-		// controller is north-south tunnel ingress, not a service mesh.
-		if slices.Contains(ct.Features, features.SupportMesh) {
+		// A test carrying a feature no run mode claims never runs (Mesh,
+		// BackendTLSPolicy, GRPCRouteRequestHeaderModifier, ...), so it
+		// needs no bucket.
+		if !runsInSomeMode(ct) {
 			continue
 		}
 
