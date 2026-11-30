@@ -83,6 +83,11 @@ linters:
         - n
         - tt
         - rw
+    wrapcheck:
+      # These constructors originate an API-server error rather than pass
+      # one through; fakes must return it unwrapped to simulate the server.
+      extra-ignore-sigs:
+        - k8s.io/apimachinery/pkg/api/errors.New
   exclusions:
     generated: lax
     presets:
