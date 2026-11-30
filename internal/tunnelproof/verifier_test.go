@@ -17,6 +17,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/lexfrei/cloudflare-tunnel-gateway-controller/internal/testnet"
 	"github.com/lexfrei/cloudflare-tunnel-gateway-controller/internal/tunnel"
 	"github.com/lexfrei/cloudflare-tunnel-gateway-controller/internal/tunnelownership"
 	"github.com/lexfrei/cloudflare-tunnel-gateway-controller/internal/tunnelproof"
@@ -251,10 +252,12 @@ func TestVerify_UnreachableAPIIsUnknown(t *testing.T) {
 	t.Parallel()
 
 	genuine := encodeToken(t, testAccount, testTunnel, realSecret)
-	api := newFakeTokenAPI(t, genuine)
-	api.server.Close()
+	refused := testnet.RefusedURL(t)
+	verifier := tunnelproof.NewVerifier(func(apiToken string) *cloudflare.Client {
+		return cloudflare.NewClient(option.WithAPIToken(apiToken), option.WithBaseURL(refused), option.WithMaxRetries(0))
+	})
 
-	proof := newVerifier(t, api, nil).Verify(context.Background(), testAPIKey, parse(t, genuine))
+	proof := verifier.Verify(context.Background(), testAPIKey, parse(t, genuine))
 	assert.Equal(t, tunnelownership.ProofUnknown, proof)
 }
 

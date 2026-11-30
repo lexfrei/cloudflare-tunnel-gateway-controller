@@ -13,6 +13,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/lexfrei/cloudflare-tunnel-gateway-controller/internal/proxy"
+	"github.com/lexfrei/cloudflare-tunnel-gateway-controller/internal/testnet"
 )
 
 // newMetricsHandler builds a Router + Handler pair instrumented with a fresh
@@ -271,12 +272,7 @@ func TestHandlerMetrics_WildcardHostnameLabel(t *testing.T) {
 func TestHandlerMetrics_BackendDialErrorCounted(t *testing.T) {
 	t.Parallel()
 
-	// Reserve a port, then close the listener so the dial is refused.
-	dead := httptest.NewServer(http.NotFoundHandler())
-	deadURL := dead.URL
-	dead.Close()
-
-	_, handler, reg := newMetricsHandler(t, deadURL)
+	_, handler, reg := newMetricsHandler(t, testnet.RefusedURL(t))
 
 	req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "http://app.example.com/x", nil)
 	rec := httptest.NewRecorder()
@@ -320,10 +316,7 @@ func TestHandlerMetrics_RequestBodyBytesCounted(t *testing.T) {
 func TestHandlerMetrics_WebSocketDialFailure_InFlightReturnsToZero(t *testing.T) {
 	t.Parallel()
 
-	// Reserve a port, then close the listener so the WS backend dial is refused.
-	dead := httptest.NewServer(http.NotFoundHandler())
-	deadURL := dead.URL
-	dead.Close()
+	deadURL := testnet.RefusedURL(t)
 
 	reg := prometheus.NewRegistry()
 	metrics := proxy.NewMetrics(reg)

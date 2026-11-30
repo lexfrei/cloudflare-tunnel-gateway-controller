@@ -20,6 +20,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/lexfrei/cloudflare-tunnel-gateway-controller/internal/proxy"
+	"github.com/lexfrei/cloudflare-tunnel-gateway-controller/internal/testnet"
 )
 
 // failingBackend answers status for the first failures hits, then 200 "ok".
@@ -862,8 +863,7 @@ func TestRetry_MislengthBodyFailsBeforeAnyAttempt(t *testing.T) {
 func TestRetry_RetriesAreCounted(t *testing.T) {
 	t.Parallel()
 
-	closed := httptest.NewServer(http.NotFoundHandler())
-	closed.Close()
+	refused := testnet.RefusedURL(t)
 
 	failing, _ := failingBackend(t, 2, http.StatusInternalServerError)
 
@@ -873,7 +873,7 @@ func TestRetry_RetriesAreCounted(t *testing.T) {
 		reason     string
 	}{
 		{name: "listed status code", backendURL: failing.URL, reason: "status"},
-		{name: "transport error", backendURL: closed.URL, reason: "dial"},
+		{name: "transport error", backendURL: refused, reason: "dial"},
 	}
 
 	for _, tt := range tests {
