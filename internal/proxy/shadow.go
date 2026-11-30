@@ -1,6 +1,7 @@
 package proxy
 
 import (
+	"cmp"
 	"encoding/json"
 	"fmt"
 	"slices"
@@ -53,18 +54,20 @@ type shadowKey struct {
 }
 
 // shadowClaimant is one rule's claim on a (hostname, match) pair, carrying
-// the data the router actually orders by: the match's rank (rankMatch, the
-// router's own function) and the flattened index (the router's tiebreak).
+// the data the router actually orders by: the declared hostname's rank and
+// the match's rank (rankHostname and rankMatch, the router's own functions),
+// then the flattened index (the router's tiebreak).
 type shadowClaimant struct {
 	provenance RuleProvenance
+	hostRank   hostnameRank
 	rank       matchRank
 	flatIdx    int
 }
 
 // beats reports whether c is served BEFORE other by the router: higher
-// rank first, then lower flattened index (sortByPrecedence).
+// declared hostname, then rank, then lower flattened index (sortByPrecedence).
 func (c *shadowClaimant) beats(other *shadowClaimant) bool {
-	if order := c.rank.compare(other.rank); order != 0 {
+	if order := cmp.Or(c.hostRank.compare(other.hostRank), c.rank.compare(other.rank)); order != 0 {
 		return order > 0
 	}
 
@@ -73,8 +76,9 @@ func (c *shadowClaimant) beats(other *shadowClaimant) bool {
 
 // DetectShadowedRules flags every (hostname, match) pair that is EXACTLY
 // claimed by two routes, attributing winner and loser by the ROUTER's actual
-// ordering: match rank descending, then flattened index. Equal pairs differ in
-// rank only through RouteMatch.GRPCMethod, which the pair identity leaves out:
+// ordering: declared hostname rank, then match rank, both descending, then
+// flattened index. Equal pairs differ in match rank only through
+// RouteMatch.GRPCMethod, which the pair identity leaves out:
 // a GRPCRoute match against an HTTPRoute match on the same path, or two
 // GRPCRoute regex matches generating the same path. Exact pair equality is
 // the zero-traffic case: the winning rule matches every request the losing
@@ -120,7 +124,9 @@ func DetectShadowedRules(cfg *Config) []RouteDiagnostic {
 					continue
 				}
 
-				claimant := shadowClaimant{provenance: cfg.Provenance[ruleIdx], rank: ranked.rank, flatIdx: ruleIdx}
+				claimant := shadowClaimant{
+					provenance: cfg.Provenance[ruleIdx], hostRank: ranked.hostRank, rank: ranked.rank, flatIdx: ruleIdx,
+				}
 				ported := portedShadowKey{shadowKey: key, arrival: arrival}
 				claims = append(claims, shadowClaim{key: ported, claimant: claimant})
 
@@ -233,8 +239,9 @@ func shadowDiagnostics(claims []shadowClaim, winners map[portedShadowKey]shadowC
 }
 
 type rankedShadowKey struct {
-	key  shadowKey
-	rank matchRank
+	key      shadowKey
+	hostRank hostnameRank
+	rank     matchRank
 }
 
 // ruleShadowKeys expands a rule into its claimed (hostname, match) keys. A
@@ -266,8 +273,9 @@ func ruleShadowKeys(rule *RouteRule) []rankedShadowKey {
 	for _, hostname := range hostnames {
 		for _, match := range matches {
 			keys = append(keys, rankedShadowKey{
-				key:  shadowKey{hostname: strings.ToLower(hostname), matchKey: match.key},
-				rank: match.rank,
+				key:      shadowKey{hostname: strings.ToLower(hostname), matchKey: match.key},
+				hostRank: rankHostname(rule.declaredHostname(hostname)),
+				rank:     match.rank,
 			})
 		}
 	}
@@ -378,14 +386,19 @@ func normalizeQueryMatches(params []QueryParamMatch) []QueryParamMatch {
 	return norm
 }
 
-// shadowBasis names the criterion that decided the collision. A rank gap
-// means the winning match outranks the loser on Gateway API match
-// specificity. Equal ranks are decided by beats() PURELY on flattened index,
+// shadowBasis names the criterion that decided the collision. A declared
+// hostname rank gap means the winning route declared a more specific
+// hostname; a match rank gap means the winning match outranks the loser on
+// Gateway API match specificity. Equal ranks are decided by beats() PURELY on flattened index,
 // so a timestamp/name reason is reported only when it actually agrees with
 // that order; otherwise the honest answer is the generated-config order
 // itself (e.g. HTTPRoute rules precede GRPCRoute rules) — never a timestamp
 // or name that did not decide it.
 func shadowBasis(winner, loser *shadowClaimant) string {
+	if winner.hostRank != loser.hostRank {
+		return "more specific declared hostname — the winning route declared a hostname closer to this one"
+	}
+
 	if winner.rank != loser.rank {
 		return "higher match specificity — the winning match ranks above this one"
 	}
