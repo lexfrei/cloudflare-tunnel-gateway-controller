@@ -824,14 +824,25 @@ jobs:
           # Push to ttl.sh OCI registry. ttl.sh drops writes transiently
           # (issue #423), so retry a couple of times before failing the job.
           ok=0
+          # helm's own stderr is not redirected; when timeout kills it, it
+          # prints nothing, so the exit code is what tells the two apart.
           for attempt in 1 2 3; do
-            if timeout 120 helm push "${CHART_PKG}" oci://ttl.sh; then
+            rc=0
+            timeout 120 helm push "${CHART_PKG}" oci://ttl.sh || rc=$?
+            if [[ "${rc}" -eq 0 ]]; then
               ok=1
               break
             fi
+            if [[ "${rc}" -eq 124 ]]; then
+              reason="did not finish within 120s"
+            else
+              reason="exited ${rc}"
+            fi
             if [[ "${attempt}" -lt 3 ]]; then
-              echo "helm push failed (attempt ${attempt}); retrying in 5s..."
+              echo "helm push ${reason} (attempt ${attempt}); retrying in 5s..."
               sleep 5
+            else
+              echo "::error::helm push ${reason} (attempt ${attempt} of 3)"
             fi
           done
           [[ "${ok}" -eq 1 ]]
