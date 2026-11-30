@@ -1,6 +1,7 @@
 package tunnel_test
 
 import (
+	"math"
 	"testing"
 	"time"
 
@@ -69,4 +70,20 @@ func TestVendoredCloudflaredMaxGracePeriodPinned(t *testing.T) {
 	assert.Equal(t, 3*time.Minute, connection.MaxGracePeriod,
 		"vendored cloudflared `MaxGracePeriod` changed — resolveGracePeriod clamps to it and "+
 			"the chart values + docs claim a 3m cap. Update the docs/values and re-pin this value.")
+}
+
+// TestVendoredCloudflaredMaxConcurrentStreamsAccepted guards the HTTP/2
+// stream limit cloudflared advertises to the edge. Since Go 1.27 the HTTP/2
+// server replaces any MaxConcurrentStreams outside [1, MaxInt32] with its
+// default of 250, so an out-of-range vendored value silently caps every http2-transport
+// edge connection at 250 concurrent requests.
+func TestVendoredCloudflaredMaxConcurrentStreamsAccepted(t *testing.T) {
+	t.Parallel()
+
+	assert.Positive(t, connection.MaxConcurrentStreams,
+		"vendored cloudflared `MaxConcurrentStreams` is zero — net/http falls back to "+
+			"250 streams per edge connection on the http2 transport.")
+	assert.LessOrEqual(t, uint64(connection.MaxConcurrentStreams), uint64(math.MaxInt32),
+		"vendored cloudflared `MaxConcurrentStreams` exceeds MaxInt32 — net/http falls back to "+
+			"250 streams per edge connection on the http2 transport.")
 }
