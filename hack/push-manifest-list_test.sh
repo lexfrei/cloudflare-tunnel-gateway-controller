@@ -33,14 +33,15 @@ fail=0
 run() {
   rm -rf "${work}/state" && mkdir -p "${work}/state/digests"
   printf '%s\n' "$@" > "${work}/state/plan"
-  touch "${work}/state/digests/aaaa" "${work}/state/digests/bbbb"
+  : > "${work}/state/docker.calls"
+  [[ "${NO_DIGESTS:-}" == 1 ]] || touch "${work}/state/digests/aaaa" "${work}/state/digests/bbbb"
   local start=${SECONDS}
   status=0
   output="$(STUB_DIR="${work}/state" PATH="${work}/bin:${PATH}" \
     MANIFEST_ATTEMPT_TIMEOUT=2 MANIFEST_RETRY_DELAY=0 \
-    bash "${push}" ttl.sh/img "${work}/state/digests" t1 t2 2>&1)" || status=$?
+    bash "${push}" ttl.sh/img "${work}/state/${DIGESTS_SUBDIR:-digests}" t1 t2 2>&1)" || status=$?
   elapsed=$((SECONDS - start))
-  calls="$(wc -l < "${work}/state/docker.calls" 2>/dev/null || echo 0)"
+  calls="$(wc -l < "${work}/state/docker.calls")"
 }
 
 # expect <label> <ok|fail> <docker-calls> [max-seconds]
@@ -79,5 +80,26 @@ expect "an attempt that hangs is cut at its timeout and retried" ok 3 10
 
 run fail fail fail fail
 expect "three failures fail the push without a fourth call" fail 3
+
+# expect_output <label> <substring>
+expect_output() {
+  if [[ "${output}" == *"$2"* ]]; then
+    echo "ok   - $1"
+  else
+    echo "FAIL - $1: output lacks '$2'"
+    printf '%s\n' "${output}" | sed 's/^/    /'
+    fail=1
+  fi
+}
+
+# A rerun of only the failed jobs after the one-day artifact retention
+# downloads nothing, and download-artifact still succeeds.
+NO_DIGESTS=1 run ok
+expect "an empty digests directory fails before calling docker" fail 0
+expect_output "it says to re-run the whole workflow" "re-run the whole workflow"
+
+DIGESTS_SUBDIR=missing run ok
+expect "a missing digests directory fails before calling docker" fail 0
+expect_output "it says to re-run the whole workflow" "re-run the whole workflow"
 
 exit "${fail}"

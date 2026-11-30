@@ -19,6 +19,13 @@ for digest_file in "${digests_dir}"/*; do
   images+=("${image}@sha256:$(basename "${digest_file}")")
 done
 
+# The digest artifacts live for one day, and re-running only the failed jobs
+# after that downloads nothing without failing the download step.
+if [[ ${#images[@]} -eq 0 ]]; then
+  echo "::error::No per-arch digests in ${digests_dir}. The digest artifacts are kept for one day, so re-running only the failed jobs after that finds none; re-run the whole workflow instead."
+  exit 1
+fi
+
 tag_args=()
 for tag in "$@"; do
   tag_args+=(--tag "${image}:${tag}")
