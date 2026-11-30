@@ -64,6 +64,7 @@ func main() {
 	})))
 
 	slog.SetDefault(logger)
+	tunnel.RouteGlobalLogs(logger)
 
 	os.Exit(run(logger))
 }

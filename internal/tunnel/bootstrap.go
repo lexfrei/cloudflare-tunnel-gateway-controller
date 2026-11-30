@@ -337,7 +337,7 @@ func buildOrchestrator(
 	token *Token,
 	logger *slog.Logger,
 ) (*orchestration.Orchestrator, *supervisor.TunnelConfig, error) {
-	zlog := newZerologLogger()
+	zlog := newZerologLogger(logger)
 
 	// In in-process mode, use a placeholder URL for orchestrator initialization.
 	// The actual proxying is handled by OverrideProxy, bypassing ingress rules entirely.
@@ -588,14 +588,4 @@ func buildCatchAllIngress(proxyURL string) (ingress.Ingress, error) {
 	}
 
 	return result, nil
-}
-
-// newZerologLogger creates a zerolog.Logger for cloudflared components.
-func newZerologLogger() zerolog.Logger {
-	return zerolog.New(zerolog.NewConsoleWriter()).
-		Level(zerolog.InfoLevel).
-		With().
-		Str("component", "cloudflared").
-		Timestamp().
-		Logger()
 }
