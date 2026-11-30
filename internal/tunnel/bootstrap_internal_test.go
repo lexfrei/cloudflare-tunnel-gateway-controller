@@ -75,7 +75,7 @@ func TestBuildRootCAPool(t *testing.T) {
 func TestNewZerologLogger(t *testing.T) {
 	t.Parallel()
 
-	logger := newZerologLogger()
+	logger := newZerologLogger(slog.New(slog.DiscardHandler))
 
 	assert.NotNil(t, logger, "zerolog logger should not be nil")
 }
@@ -213,7 +213,7 @@ func TestBuildProtocolAndClient_Success(t *testing.T) {
 	t.Parallel()
 
 	token := newTestToken()
-	zlog := newZerologLogger()
+	zlog := newZerologLogger(slog.New(slog.DiscardHandler))
 
 	selector, tunnelCfg, err := buildProtocolAndClient(t.Context(), token, connection.AutoSelectFlag, &zlog)
 
@@ -233,7 +233,7 @@ func TestBuildProtocolAndClient_TokenEndpointPassedThrough(t *testing.T) {
 
 	token := newTestToken()
 	token.Endpoint = "us"
-	zlog := newZerologLogger()
+	zlog := newZerologLogger(slog.New(slog.DiscardHandler))
 
 	_, tunnelCfg, err := buildProtocolAndClient(t.Context(), token, connection.AutoSelectFlag, &zlog)
 
@@ -245,7 +245,7 @@ func TestBuildProtocolAndClient_QUICFlowControl(t *testing.T) {
 	t.Parallel()
 
 	token := newTestToken()
-	zlog := newZerologLogger()
+	zlog := newZerologLogger(slog.New(slog.DiscardHandler))
 
 	_, tunnelCfg, err := buildProtocolAndClient(t.Context(), token, connection.AutoSelectFlag, &zlog)
 
@@ -258,7 +258,7 @@ func TestBuildProtocolAndClient_CloseConnOnce(t *testing.T) {
 	t.Parallel()
 
 	token := newTestToken()
-	zlog := newZerologLogger()
+	zlog := newZerologLogger(slog.New(slog.DiscardHandler))
 
 	_, tunnelCfg, err := buildProtocolAndClient(t.Context(), token, connection.AutoSelectFlag, &zlog)
 
@@ -272,7 +272,7 @@ func TestBuildTunnelConfig_InvalidProxyURL(t *testing.T) {
 	t.Parallel()
 
 	token := newTestToken()
-	zlog := newZerologLogger()
+	zlog := newZerologLogger(slog.New(slog.DiscardHandler))
 
 	_, _, err := buildTunnelConfig(t.Context(), token, "", connection.AutoSelectFlag, &zlog)
 
@@ -671,7 +671,7 @@ func TestBuildTunnelConfig_EmptyProxyURL_ErrorMessage(t *testing.T) {
 	t.Parallel()
 
 	token := newTestToken()
-	zlog := newZerologLogger()
+	zlog := newZerologLogger(slog.New(slog.DiscardHandler))
 
 	_, _, err := buildTunnelConfig(t.Context(), token, "", connection.AutoSelectFlag, &zlog)
 
@@ -689,7 +689,7 @@ func TestBuildProtocolAndClient_CancelledContext(t *testing.T) {
 	cancel()
 
 	token := newTestToken()
-	zlog := newZerologLogger()
+	zlog := newZerologLogger(slog.New(slog.DiscardHandler))
 
 	// buildProtocolAndClient may or may not error on cancelled context
 	// (depends on cloudflared internals). We verify it does not panic.
@@ -709,7 +709,7 @@ func TestBuildProtocolAndClient_LogField(t *testing.T) {
 	t.Parallel()
 
 	token := newTestToken()
-	zlog := newZerologLogger()
+	zlog := newZerologLogger(slog.New(slog.DiscardHandler))
 
 	_, tunnelCfg, err := buildProtocolAndClient(t.Context(), token, connection.AutoSelectFlag, &zlog)
 
@@ -723,7 +723,7 @@ func TestBuildProtocolAndClient_MaxEdgeAddrRetries(t *testing.T) {
 	t.Parallel()
 
 	token := newTestToken()
-	zlog := newZerologLogger()
+	zlog := newZerologLogger(slog.New(slog.DiscardHandler))
 
 	_, tunnelCfg, err := buildProtocolAndClient(t.Context(), token, connection.AutoSelectFlag, &zlog)
 
@@ -736,7 +736,7 @@ func TestBuildProtocolAndClient_ClientConfig(t *testing.T) {
 	t.Parallel()
 
 	token := newTestToken()
-	zlog := newZerologLogger()
+	zlog := newZerologLogger(slog.New(slog.DiscardHandler))
 
 	_, tunnelCfg, err := buildProtocolAndClient(t.Context(), token, connection.AutoSelectFlag, &zlog)
 
@@ -854,7 +854,7 @@ func withFreshRegisterer(fn func()) {
 // NOT parallel: temporarily replaces prometheus.DefaultRegisterer.
 func TestBuildTunnelConfig_SuccessPath(t *testing.T) {
 	token := newTestToken()
-	zlog := newZerologLogger()
+	zlog := newZerologLogger(slog.New(slog.DiscardHandler))
 
 	withFreshRegisterer(func() {
 		tunnelCfg, orchCfg, err := buildTunnelConfig(t.Context(), token, "http://localhost:8080", connection.AutoSelectFlag, &zlog)
@@ -911,7 +911,7 @@ func TestBuildTunnelConfig_ProtocolSelectorCarriesRequestedProtocol(t *testing.T
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			zlog := newZerologLogger()
+			zlog := newZerologLogger(slog.New(slog.DiscardHandler))
 
 			withFreshRegisterer(func() {
 				tunnelCfg, _, err := buildTunnelConfig(t.Context(), newTestToken(), "http://localhost:8080", tt.protocol, &zlog)
@@ -1122,7 +1122,7 @@ func TestBuildProtocolAndClient_PinsProtocol(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
 
-			zlog := newZerologLogger()
+			zlog := newZerologLogger(slog.New(slog.DiscardHandler))
 
 			selector, _, err := buildProtocolAndClient(t.Context(), newTestToken(), tt.protocol, &zlog)
 			require.NoError(t, err)

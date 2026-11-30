@@ -97,6 +97,12 @@ spec:
             # controller so per-Gateway planes are rendered with it too.
             - "--ws-idle-timeout={{ . }}"
             {{- end }}
+            {{- with .Values.proxy.logLevel }}
+            {{- if ne . "info" }}
+            # Same knob the shared plane reads from its own env.
+            - "--proxy-log-level={{ . }}"
+            {{- end }}
+            {{- end }}
             {{- if ne (int .Values.proxy.configAPIPort) 8081 }}
             - "--proxy-config-api-port={{ .Values.proxy.configAPIPort }}"
             {{- end }}

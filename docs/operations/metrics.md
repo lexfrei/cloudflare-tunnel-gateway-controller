@@ -24,7 +24,7 @@ These metrics track the core synchronization of routes to Cloudflare Tunnel.
 | `cftunnel_failed_backend_refs` | Gauge | `type` | Failed backend references by route type |
 | `cftunnel_sync_errors_total` | Counter | `error_type` | Sync errors by type |
 
-A sustained run of failed `error_type="proxy_push"` pushes for one data plane also surfaces on the affected routes as a `cf.k8s.lex.la/ProxyConfigPushed=False` condition (plus a Warning Event), so a proxy that stops receiving config is visible on route status, not only on this counter. The condition clears on the first successful push. A push held back because the controller cannot read a backend's TLS, `appProtocol`, client certificate or `ReferenceGrant` inputs (see [Fail-closed enforcement](../gateway-api/limitations.md#fail-closed-enforcement)) counts here too but does not raise the condition: watch this counter, or the `proxy config not pushed` log line, to catch a data plane that has stopped receiving config that way.
+A sustained run of failed `error_type="proxy_push"` pushes for one data plane also surfaces on the affected routes as a `cf.k8s.lex.la/ProxyConfigPushed=False` condition (plus a Warning Event), so a proxy that stops receiving config is visible on route status, not only on this counter. The condition clears on the first successful push. A push held back because the controller cannot read a backend's TLS, `appProtocol`, client certificate or `ReferenceGrant` inputs (see [Fail-closed enforcement](../gateway-api/limitations.md#fail-closed-enforcement)) counts here too but does not raise the condition: watch this counter, or the `proxy config not pushed` log line, to catch a data plane that has stopped receiving config that way. A push abandoned because the proxy already holds a newer config is not counted until it happens three times in a row for the same data plane; from the third on, each one counts here and toward the run of failures that raises the condition.
 
 ### Cloudflare API Metrics
 
@@ -354,7 +354,7 @@ spec:
             severity: warning
           annotations:
             summary: "Proxy config pushes failing or held back"
-            description: "Counts every failed proxy push, including one that lost a version race to a newer push; a push held back while backend inputs cannot be read does not set ProxyConfigPushed=False on routes, so this counter is where it shows"
+            description: "Counts every failed proxy push; a push abandoned because the proxy already holds a newer config counts only from the third in a row; a push held back while backend inputs cannot be read does not set ProxyConfigPushed=False on routes, so this counter is where it shows"
 
         - alert: CloudflareTunnelSyncSlow
           expr: |

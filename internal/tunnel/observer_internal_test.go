@@ -2,6 +2,7 @@ package tunnel
 
 import (
 	"context"
+	"log/slog"
 	"testing"
 	"time"
 
@@ -71,7 +72,7 @@ func deliversWithin(observer *connection.Observer, sink *recordingSink, window t
 func TestObserverClose_ReleasesSinksAndStopsDispatch(t *testing.T) {
 	t.Parallel()
 
-	zlog := newZerologLogger()
+	zlog := newZerologLogger(slog.New(slog.DiscardHandler))
 	observer := connection.NewObserver(&zlog)
 
 	sink := newRecordingSink()
@@ -122,7 +123,7 @@ func TestObserverClose_ReleasesSinksAndStopsDispatch(t *testing.T) {
 // outcome would steer the next attempt's control flow.
 func TestBuildTunnelConfig_ObserverIsPerAttempt(t *testing.T) {
 	token := newTestToken()
-	zlog := newZerologLogger()
+	zlog := newZerologLogger(slog.New(slog.DiscardHandler))
 
 	withFreshRegisterer(func() {
 		ensureRetrySafeRegisterer()
@@ -147,7 +148,7 @@ func TestNewAttemptObserver_ReleasedWhenAttemptContextEnds(t *testing.T) {
 	t.Parallel()
 
 	attemptCtx, endAttempt := context.WithCancel(t.Context())
-	zlog := newZerologLogger()
+	zlog := newZerologLogger(slog.New(slog.DiscardHandler))
 	observer := newAttemptObserver(attemptCtx, &zlog)
 
 	sink := newRecordingSink()
@@ -172,7 +173,7 @@ func TestNewAttemptObserver_ReleasedWhenAttemptContextEnds(t *testing.T) {
 // context; only the context it was given would be wrong.
 func TestBuildTunnelConfig_ObserverReleasedWhenAttemptContextEnds(t *testing.T) {
 	token := newTestToken()
-	zlog := newZerologLogger()
+	zlog := newZerologLogger(slog.New(slog.DiscardHandler))
 
 	withFreshRegisterer(func() {
 		ensureRetrySafeRegisterer()

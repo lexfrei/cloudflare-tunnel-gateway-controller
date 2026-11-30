@@ -120,10 +120,13 @@ func TestListenerSetReconciler_AcceptsSameNamespaceWhenFromSame(t *testing.T) {
 
 	r, cli := newListenerSetReconciler(t, gc, gw, ls)
 
-	_, err := r.Reconcile(context.Background(), ctrl.Request{
+	ctx, logs := debugLogCapture(context.Background(), t)
+
+	_, err := r.Reconcile(ctx, ctrl.Request{
 		NamespacedName: types.NamespacedName{Name: ls.Name, Namespace: ls.Namespace},
 	})
 	require.NoError(t, err)
+	assertLoggedBelowInfo(t, logs, "reconciling listenerset")
 
 	updated := getListenerSet(t, cli, ls.Name, ls.Namespace)
 

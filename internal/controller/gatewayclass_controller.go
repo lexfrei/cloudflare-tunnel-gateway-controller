@@ -28,6 +28,7 @@ import (
 
 	"github.com/lexfrei/cloudflare-tunnel-gateway-controller/api/v1alpha1"
 	"github.com/lexfrei/cloudflare-tunnel-gateway-controller/internal/config"
+	"github.com/lexfrei/cloudflare-tunnel-gateway-controller/internal/logging"
 )
 
 // gatewayAPICRDNames are the Gateway API CRDs the controller serves, each
@@ -84,7 +85,7 @@ func (r *GatewayClassReconciler) Reconcile(ctx context.Context, req ctrl.Request
 		return ctrl.Result{}, nil
 	}
 
-	logger.Info("reconciling GatewayClass", "name", gatewayClass.Name)
+	logger.V(logging.DebugV).Info("reconciling GatewayClass", "name", gatewayClass.Name)
 
 	if err := r.reconcileFinalizer(ctx, &gatewayClass); err != nil {
 		return ctrl.Result{}, errors.Wrap(err, "failed to reconcile GatewayClass finalizer")
@@ -154,8 +155,9 @@ func (r *GatewayClassReconciler) updateStatus(
 	//nolint:wrapcheck // retry wrapper handles errors internally
 	return retry.RetryOnConflict(retry.DefaultRetry, func() error {
 		var freshClass gatewayv1.GatewayClass
+		// A GatewayClass deleted since the reconcile read it has no status to write.
 		if err := r.Get(ctx, key, &freshClass); err != nil {
-			return errors.Wrap(err, "failed to get fresh GatewayClass")
+			return errors.Wrap(client.IgnoreNotFound(err), "failed to get fresh GatewayClass")
 		}
 
 		if string(freshClass.Spec.ControllerName) != r.ControllerName {
@@ -175,7 +177,14 @@ func (r *GatewayClassReconciler) updateStatus(
 
 		condErr := r.setAcceptedConditions(ctx, &freshClass)
 
-		if err := r.Status().Update(ctx, &freshClass); err != nil {
+		// A class deleted since the read above has no status left to write, and
+		// no read left to retry for.
+		err := r.Status().Update(ctx, &freshClass)
+		if apierrors.IsNotFound(err) {
+			return nil
+		}
+
+		if err != nil {
 			return errors.Wrap(err, "failed to update GatewayClass status")
 		}
 

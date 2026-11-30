@@ -26,6 +26,7 @@ import (
 	"github.com/lexfrei/cloudflare-tunnel-gateway-controller/internal/cfmetrics"
 	"github.com/lexfrei/cloudflare-tunnel-gateway-controller/internal/config"
 	"github.com/lexfrei/cloudflare-tunnel-gateway-controller/internal/hostnameownership"
+	"github.com/lexfrei/cloudflare-tunnel-gateway-controller/internal/logging"
 	"github.com/lexfrei/cloudflare-tunnel-gateway-controller/internal/render"
 )
 
@@ -147,6 +148,9 @@ type Config struct {
 	// (--ws-idle-timeout). Empty leaves the proxy binary's own default, which
 	// is what the shared plane gets when the chart value is empty too.
 	WSIdleTimeout string
+	// ProxyLogLevel is the log level rendered onto per-Gateway data planes
+	// (--proxy-log-level). Empty leaves the proxy binary's own default, info.
+	ProxyLogLevel string
 	// MirrorMaxInFlight is the per-filter mirror dispatch limit rendered onto
 	// per-Gateway data planes (--mirror-max-in-flight). Zero leaves the proxy
 	// binary's own default.
@@ -257,6 +261,11 @@ func Run(ctx context.Context, cfg *Config) error {
 	}
 
 	proxyEndpoints = qualifyProxyEndpoints(proxyEndpoints, cfg.ClusterDomain)
+
+	_, levelErr := logging.ParseLevel(cfg.ProxyLogLevel)
+	if levelErr != nil {
+		return errors.Wrap(levelErr, "--proxy-log-level")
+	}
 
 	mgrOptions := ctrl.Options{
 		Metrics: server.Options{
@@ -372,6 +381,7 @@ func Run(ctx context.Context, cfg *Config) error {
 			ProxyImage:         cfg.ProxyImage,
 			TunnelProtocol:     cfg.TunnelProtocol,
 			WSIdleTimeout:      cfg.WSIdleTimeout,
+			LogLevel:           cfg.ProxyLogLevel,
 			MirrorMaxInFlight:  cfg.MirrorMaxInFlight,
 			ConfigAPIPort:      cfg.ProxyConfigAPIPort,
 			AllowXOriginalHost: cfg.ProxyAllowXOriginalHost,

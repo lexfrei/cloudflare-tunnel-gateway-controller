@@ -23,6 +23,7 @@ import (
 	gatewayv1beta1 "sigs.k8s.io/gateway-api/apis/v1beta1"
 
 	"github.com/lexfrei/cloudflare-tunnel-gateway-controller/internal/coregroup"
+	"github.com/lexfrei/cloudflare-tunnel-gateway-controller/internal/logging"
 	"github.com/lexfrei/cloudflare-tunnel-gateway-controller/internal/parentref"
 )
 
@@ -180,7 +181,7 @@ func (r *BackendTLSPolicyReconciler) Reconcile(ctx context.Context, req ctrl.Req
 		}
 	}
 
-	logger.Info("reconciling BackendTLSPolicy",
+	logger.V(logging.DebugV).Info("reconciling BackendTLSPolicy",
 		"name", policy.Name,
 		"namespace", policy.Namespace,
 		"gateways", len(gateways),
@@ -610,7 +611,15 @@ func (r *BackendTLSPolicyReconciler) updateStatus(
 		combined = append(combined, ourEntries...)
 		fresh.Status.Ancestors = combined
 
-		return r.Status().Update(ctx, &fresh)
+		// A policy deleted since the read above has no status left to write.
+		err := r.Status().Update(ctx, &fresh)
+		if apierrors.IsNotFound(err) {
+			dropped = nil
+
+			return nil
+		}
+
+		return err //nolint:wrapcheck // unwrapped to participate in retry
 	})
 	if err != nil {
 		return err //nolint:wrapcheck // the caller wraps

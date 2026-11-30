@@ -415,6 +415,11 @@ hostnameOwnershipPolicy:
 proxy:
   # -- Number of proxy replicas
   replicas: 2
+  # -- Log level (debug, info, warn, error) for the shared proxy and every
+  # per-Gateway data plane. The embedded cloudflared connector's lines follow
+  # it; the access log (proxy.accessLog) does not, and is written whenever it
+  # is enabled.
+  logLevel: "info"
   # -- Proxy container image
   image:
     # -- Proxy image repository

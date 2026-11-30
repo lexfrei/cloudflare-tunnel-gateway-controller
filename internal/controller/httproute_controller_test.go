@@ -2290,7 +2290,7 @@ func TestHTTPRouteReconciler_UpdateRouteStatus_ParentRefWithExplicitNamespace(t 
 func TestHTTPRouteReconciler_SyncAndUpdateStatus_WithRoutesAndConfigFailure(t *testing.T) {
 	t.Parallel()
 
-	ctx := context.Background()
+	ctx, logs := debugLogCapture(context.Background(), t)
 
 	allNamespaces := gatewayv1.NamespacesFromAll
 
@@ -2380,6 +2380,7 @@ func TestHTTPRouteReconciler_SyncAndUpdateStatus_WithRoutesAndConfigFailure(t *t
 
 	// Config resolution fails, so we get requeue with delay but no error
 	assert.NoError(t, err)
+	assertLoggedBelowInfo(t, logs, "reconciling httproute")
 	assert.Equal(t, apiErrorRequeueDelay, result.RequeueAfter)
 
 	// Verify route status was updated with Pending condition (sync error)

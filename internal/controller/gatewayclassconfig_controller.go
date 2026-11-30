@@ -20,6 +20,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/reconcile"
 
 	"github.com/lexfrei/cloudflare-tunnel-gateway-controller/api/v1alpha1"
+	"github.com/lexfrei/cloudflare-tunnel-gateway-controller/internal/logging"
 )
 
 const (
@@ -56,7 +57,7 @@ func (r *GatewayClassConfigReconciler) Reconcile(ctx context.Context, req ctrl.R
 		return ctrl.Result{}, errors.Wrap(err, "failed to get GatewayClassConfig")
 	}
 
-	logger.Info("validating GatewayClassConfig", "name", config.Name)
+	logger.V(logging.DebugV).Info("validating GatewayClassConfig", "name", config.Name)
 
 	// Update status with retry to handle concurrent modifications
 	configKey := req.NamespacedName
@@ -64,8 +65,10 @@ func (r *GatewayClassConfigReconciler) Reconcile(ctx context.Context, req ctrl.R
 	err = retry.RetryOnConflict(retry.DefaultRetry, func() error {
 		// Get fresh copy to avoid conflict errors
 		var freshConfig v1alpha1.GatewayClassConfig
+		// A GatewayClassConfig deleted since the reconcile read it has no
+		// status to write.
 		if err := r.Get(ctx, configKey, &freshConfig); err != nil {
-			return errors.Wrap(err, "failed to get fresh GatewayClassConfig")
+			return errors.Wrap(client.IgnoreNotFound(err), "failed to get fresh GatewayClassConfig")
 		}
 
 		// Skip if a newer reconcile already advanced this config's status past
@@ -89,11 +92,7 @@ func (r *GatewayClassConfigReconciler) Reconcile(ctx context.Context, req ctrl.R
 
 		freshConfig.Status.Conditions = conditions
 
-		if err := r.Status().Update(ctx, &freshConfig); err != nil {
-			return errors.Wrap(err, "failed to update GatewayClassConfig status")
-		}
-
-		return nil
+		return updateStatusUnlessGone(ctx, r.Client, &freshConfig, "GatewayClassConfig")
 	})
 	if err != nil {
 		return ctrl.Result{}, errors.Wrap(err, "failed to update GatewayClassConfig status after retries")

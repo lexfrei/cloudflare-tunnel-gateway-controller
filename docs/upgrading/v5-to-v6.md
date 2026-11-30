@@ -87,6 +87,10 @@ The controller no longer accepts `--gateway-class-name`. The flag has done nothi
 
 Affected: controllers deployed from raw manifests or a patched Deployment whose container `args` or `command` still carry the flag. The chart never passes it. To check, run `kubectl get deployment --all-namespaces --output json | jq --raw-output '.items[] | select(any(.spec.template.spec.containers[] | (.command // []) + (.args // []) | .[]; startswith("--gateway-class-name"))) | "\(.metadata.namespace)/\(.metadata.name)"'`, then remove the flag before upgrading.
 
+## Breaking: an unknown controller log level refuses to start
+
+The controller's `--log-level` (`CF_LOG_LEVEL`, chart value `controller.logLevel`) accepts only `debug`, `info`, `warn` and `error`. Any other value, such as a typo, used to run the controller at `info` without a word; it now exits at start with an error that names the value and the accepted ones, for example `--log-level: "verbose", want one of debug, info, warn, error`. The chart's schema already rejected such a value, so this affects controllers deployed from raw manifests or a patched Deployment. The proxy's new `PROXY_LOG_LEVEL` (chart value `proxy.logLevel`) follows the same rule.
+
 ## Behaviour change: shadowed routes are reported per port and scheme
 
 Shadowing is computed per port and scheme. Two routes with the same match on listeners of different ports, or on an `HTTP` and an `HTTPS` listener, no longer shadow each other. A route that loses its match on one port it is reached on is reported `RouteShadowed` even while it still serves another, and the message names that port.
@@ -101,6 +105,30 @@ What the v1.7.x bundle changes for routes this controller serves:
 - Duplicate `spec.rules[].name` values in one HTTPRoute or GRPCRoute are rejected at admission. An existing route with duplicates keeps serving; an edit to its rules can be refused until the names are unique.
 
 On the Experimental channel, a Gateway listener or ListenerSet entry that sets the new `filters` field is refused (`Accepted=False`, `UnsupportedValue`) and serves no route, since the proxy runs no listener filter ([details](../gateway-api/limitations.md#pre-routing-listener-filters-are-refused)). v5 ignored the field and served the listener without its filters. Its hostname now gets a 404, also on a wildcard or hostname-less sibling listener.
+
+## Behaviour change: proxy tunnel logs are JSON
+
+The proxy's embedded cloudflared connector used to log human-readable console lines with colour codes, a clock without a date and abbreviated levels. Those lines now go through the proxy's own JSON logger, so they have the same `time`, `level` and `msg` fields as every other proxy line, plus `"component":"cloudflared"`.
+
+Before:
+
+```text
+8:37AM ERR Failed to dial a quic connection error="timeout: no recent network activity" component=cloudflared connIndex=0
+```
+
+After:
+
+```json
+{"time":"2026-11-30T08:37:12.345Z","level":"ERROR","msg":"Failed to dial a quic connection","component":"cloudflared","connIndex":0,"error":"timeout: no recent network activity"}
+```
+
+Affected: log pipelines or alerts that parse the old console format, for example a regex on `ERR` or `WRN`. Match on the JSON `level` field and on `component` instead. cloudflared's fatal and panic levels are reported as `ERROR`. An event field that would clash with `msg`, `source` or `component` keeps its value under a `cloudflared_` prefix, as does a `time` or `level` field that cannot be read as a timestamp or a level.
+
+## Behaviour change: quieter controller log
+
+Lines that only say a pass ran, such as `reconciling gateway`, `validating GatewayClassConfig`, `syncing routes to cloudflare` and `syncing proxy config`, are now logged at `debug`. The full list is in [Troubleshooting](../operations/troubleshooting.md#debug-logging). A grep or alert built on them needs `controller.logLevel: debug`.
+
+A config push the proxy refuses because it already holds a newer config is logged at `info` as superseded and is re-delivered within seconds. It no longer produces `failed to push config to endpoint` errors, and it is not counted in `cftunnel_sync_errors_total{error_type="proxy_push"}` until the third in a row for one data plane.
 
 ## During the rolling upgrade
 

@@ -2048,8 +2048,11 @@ func TestReconcile_HappyPath_StampsAcceptedAndResolvedRefs(t *testing.T) {
 		Build()
 	r := &BackendTLSPolicyReconciler{Client: fakeClient, Scheme: scheme, ControllerName: controllerName}
 
-	_, err := r.Reconcile(context.Background(), ctrl.Request{NamespacedName: types.NamespacedName{Namespace: "ns", Name: "p"}})
+	ctx, logs := debugLogCapture(context.Background(), t)
+
+	_, err := r.Reconcile(ctx, ctrl.Request{NamespacedName: types.NamespacedName{Namespace: "ns", Name: "p"}})
 	require.NoError(t, err)
+	assertLoggedBelowInfo(t, logs, "reconciling BackendTLSPolicy")
 
 	var refreshed gatewayv1.BackendTLSPolicy
 	require.NoError(t, fakeClient.Get(context.Background(), client.ObjectKey{Namespace: "ns", Name: "p"}, &refreshed))

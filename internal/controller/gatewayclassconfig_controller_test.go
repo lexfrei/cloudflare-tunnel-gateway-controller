@@ -96,7 +96,10 @@ func TestGatewayClassConfigReconciler_Reconcile_Valid(t *testing.T) {
 		},
 	}
 
-	result, err := r.Reconcile(context.Background(), req)
+	ctx, logs := debugLogCapture(context.Background(), t)
+
+	result, err := r.Reconcile(ctx, req)
+	assertLoggedBelowInfo(t, logs, "validating GatewayClassConfig")
 
 	assert.NoError(t, err)
 	assert.Equal(t, configValidationRequeueDelay, result.RequeueAfter)

@@ -79,7 +79,7 @@ func reconcileRoute[T client.Object](
 			req.NamespacedName, params.newAccessor)
 	}
 
-	logger.Info("reconciling " + params.componentName)
+	logger.Debug("reconciling " + params.componentName)
 
 	return params.syncAndUpdate(ctx)
 }

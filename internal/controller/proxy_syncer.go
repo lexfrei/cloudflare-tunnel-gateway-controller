@@ -150,6 +150,10 @@ type pushTarget struct {
 	// not flip a route condition, so the failure is surfaced only past a
 	// threshold. A successful push or a steady-state skip resets it to 0.
 	consecutivePushFail int
+	// consecutiveLostRace counts pushes in a row whose every refusing
+	// endpoint already held a newer config. Below
+	// lostRaceEscalationThreshold such a push is not a failure.
+	consecutiveLostRace int
 	// syncsInFlight counts syncs of this partition whose push is on the wire:
 	// raised in preparePush, lowered in recordPush on the same target. A replay
 	// that lost the push race reads it to tell whether a newer document may
@@ -161,6 +165,23 @@ type pushTarget struct {
 // document which is already cached or still being pushed, so the next replay
 // carries the newer one.
 var errReplaySuperseded = errors.New("replay superseded by a newer config push")
+
+// errPushSuperseded marks a sync push that every refusing endpoint refused
+// because it already held a newer config. It wraps the endpoints'
+// proxy.ErrLostConfigPushRace errors, so the re-delivery requeue still sees
+// them.
+var errPushSuperseded = errors.New("every refusing endpoint already holds a newer config")
+
+// supersededRunError is a superseded push's error with the run of superseded
+// pushes its own record made.
+type supersededRunError struct {
+	err    error
+	streak int
+}
+
+func (e *supersededRunError) Error() string { return e.err.Error() }
+
+func (e *supersededRunError) Unwrap() error { return e.err }
 
 // errReplayMissedPods marks a replay that reached every address DNS returned
 // while the EndpointSlice listed a pod DNS did not return yet, so that pod
@@ -977,9 +998,13 @@ func (s *ProxySyncer) syncPartition(
 
 	delivered, pushErr := s.pushToEndpoints(ctx, logger, prep.cfg, resolvedEndpoints, authToken)
 
-	s.recordPush(prep.target, key, authToken, prep.cfgHash, prep.cfg, resolved, pushErr, delivered)
+	lostRaceRun := s.recordPush(prep.target, key, authToken, prep.cfgHash, prep.cfg, resolved, pushErr, delivered)
 
 	recorded = true
+
+	if errors.Is(pushErr, errPushSuperseded) {
+		pushErr = &supersededRunError{err: pushErr, streak: lostRaceRun}
+	}
 
 	return prep.diagnostics, pushErr
 }
@@ -1036,7 +1061,7 @@ func (s *ProxySyncer) preparePush(
 		logger = s.logger
 	}
 
-	logger.Info("syncing proxy config",
+	logger.Debug("syncing proxy config",
 		"partition", key, "httpRoutes", len(routes), "grpcRoutes", len(grpcRoutes))
 
 	ctx, readErrs := withBuildReadErrors(ctx)
@@ -1057,7 +1082,7 @@ func (s *ProxySyncer) preparePush(
 	// controller will not serve as written on the route status.
 	diagnostics := cfg.Diagnostics
 
-	logger.Info("resolved endpoints", "partition", key, "original", len(endpoints), "resolved", len(resolved))
+	logger.Debug("resolved endpoints", "partition", key, "original", len(endpoints), "resolved", len(resolved))
 
 	if err := readErrs.err(); err != nil || partitionRefsUndecided(routes, grpcRoutes, failedRefs, grpcFailedRefs) {
 		readErrs.markUndecided(diagnostics)
@@ -1078,6 +1103,7 @@ func (s *ProxySyncer) preparePush(
 		// A skip means every endpoint already holds this config, so the
 		// partition is healthy — clear any prior failure streak (#487).
 		target.consecutivePushFail = 0
+		target.consecutiveLostRace = 0
 
 		return preparedPush{cfg: cfg, cfgHash: cfgHash, diagnostics: diagnostics, skip: true}
 	}
@@ -1091,7 +1117,8 @@ func (s *ProxySyncer) preparePush(
 // push. delivered reports whether at least one endpoint accepted cfg. It does
 // NOT create the target on demand: RetainPartitions may have evicted the
 // partition during the push window, and resurrecting a dropped entry would
-// leave garbage in the map until the next retain pass.
+// leave garbage in the map until the next retain pass. It returns the
+// partition's run of superseded pushes as this record left it.
 func (s *ProxySyncer) recordPush(
 	inFlight *pushTarget,
 	key, authToken, cfgHash string,
@@ -1099,7 +1126,7 @@ func (s *ProxySyncer) recordPush(
 	resolved []string,
 	pushErr error,
 	delivered bool,
-) {
+) int {
 	s.syncMu.Lock()
 	defer s.syncMu.Unlock()
 
@@ -1109,7 +1136,7 @@ func (s *ProxySyncer) recordPush(
 
 	target, ok := s.targets[key]
 	if !ok {
-		return // evicted during the lock-free push window; do not resurrect
+		return 0 // evicted during the lock-free push window; do not resurrect
 	}
 
 	s.recordSeq++
@@ -1128,7 +1155,7 @@ func (s *ProxySyncer) recordPush(
 		// replica would stay stale until an unrelated change.
 		target.lastPushedHash = ""
 		target.lastPushedEndpoints = nil
-		target.consecutivePushFail++
+		target.recordFailure(errors.Is(pushErr, errPushSuperseded))
 
 		// A config some replica accepted is the partition's current document,
 		// so it becomes the replay source even though the push failed
@@ -1140,7 +1167,7 @@ func (s *ProxySyncer) recordPush(
 			target.cacheIfNewer(cfg)
 		}
 
-		return
+		return target.consecutiveLostRace
 	}
 
 	// Cache the successfully-pushed config so a partition resync can replay it
@@ -1153,9 +1180,30 @@ func (s *ProxySyncer) recordPush(
 	target.lastPushedToken = authToken
 	target.lastPushedEndpoints = make(map[string]struct{}, len(resolved))
 	target.consecutivePushFail = 0
+	target.consecutiveLostRace = 0
 
 	for _, endpoint := range resolved {
 		target.lastPushedEndpoints[endpoint] = struct{}{}
+	}
+
+	return 0
+}
+
+// recordFailure advances the failure streaks for a push that did not reach
+// every endpoint. A superseded push counts as a failure only once it has
+// recurred lostRaceEscalationThreshold times in a row. Caller must hold syncMu.
+func (t *pushTarget) recordFailure(superseded bool) {
+	if !superseded {
+		t.consecutiveLostRace = 0
+		t.consecutivePushFail++
+
+		return
+	}
+
+	t.consecutiveLostRace++
+
+	if t.consecutiveLostRace >= lostRaceEscalationThreshold {
+		t.consecutivePushFail++
 	}
 }
 
@@ -1295,10 +1343,17 @@ func (s *ProxySyncer) pushToEndpoints(
 ) (bool, error) {
 	results := s.push(ctx, cfg, resolved, authToken)
 
-	var pushErrors []error
+	var pushErrors, lostRaces []error
 
 	for _, result := range results {
-		if result.Err != nil {
+		switch {
+		case result.Err == nil:
+		case errors.Is(result.Err, proxy.ErrLostConfigPushRace):
+			logger.Debug("endpoint already holds a newer config; push abandoned",
+				"endpoint", result.Endpoint, "error", result.Err)
+
+			lostRaces = append(lostRaces, result.Err)
+		default:
 			logger.Error("failed to push config to endpoint",
 				"endpoint", result.Endpoint,
 				"error", result.Err,
@@ -1308,11 +1363,16 @@ func (s *ProxySyncer) pushToEndpoints(
 		}
 	}
 
-	delivered := len(pushErrors) < len(results)
+	delivered := len(pushErrors)+len(lostRaces) < len(results)
 
 	if len(pushErrors) > 0 {
 		return delivered, fmt.Errorf("failed to push config to %d/%d endpoints: %w",
-			len(pushErrors), len(resolved), errors.Join(pushErrors...))
+			len(pushErrors)+len(lostRaces), len(resolved), errors.Join(append(pushErrors, lostRaces...)...))
+	}
+
+	if len(lostRaces) > 0 {
+		return delivered, fmt.Errorf("%w (%d/%d endpoints): %w",
+			errPushSuperseded, len(lostRaces), len(resolved), errors.Join(lostRaces...))
 	}
 
 	logger.Info("successfully pushed proxy config",

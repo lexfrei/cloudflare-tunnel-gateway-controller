@@ -94,6 +94,29 @@ tests:
       - failedTemplate:
           errorPattern: allowSharedTunnels
 
+  # The controller refuses an unknown --log-level at start; the schema stops
+  # the release first, so a typo never renders a crash-looping controller.
+  - it: should reject an unknown controller.logLevel
+    set:
+      controller:
+        logLevel: verbose
+      proxy:
+        tunnelTokenSecretRef:
+          name: tunnel-token
+    asserts:
+      - failedTemplate:
+          errorPattern: logLevel
+
+  - it: should reject an unknown proxy.logLevel
+    set:
+      proxy:
+        tunnelTokenSecretRef:
+          name: tunnel-token
+        logLevel: verbose
+    asserts:
+      - failedTemplate:
+          errorPattern: logLevel
+
   # The cap bounds how many dedicated data planes one namespace may hold.
   # Absent means unlimited, so an upgrade that does not set it changes nothing;
   # both halves are pinned.

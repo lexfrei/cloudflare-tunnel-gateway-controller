@@ -186,7 +186,7 @@ func (r *GatewayReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ct
 		return ctrl.Result{}, err
 	}
 
-	logger.Info("reconciling gateway", "name", gateway.Name, "namespace", gateway.Namespace)
+	logger.V(logging.DebugV).Info("reconciling gateway", "name", gateway.Name, "namespace", gateway.Namespace)
 
 	// Deletion path for v3-managed Gateways without a legacy finalizer: nothing
 	// to do (proxy lifecycle is managed by the Helm chart, not per-Gateway).
@@ -782,8 +782,9 @@ func (r *GatewayReconciler) updateStatus(
 	err := retry.RetryOnConflict(retry.DefaultRetry, func() error {
 		// Get fresh copy of the gateway to avoid conflict errors
 		var freshGateway gatewayv1.Gateway
+		// A Gateway deleted since the reconcile read it has no status to write.
 		if err := r.Get(ctx, gatewayKey, &freshGateway); err != nil {
-			return errors.Wrap(err, "failed to get fresh gateway")
+			return errors.Wrap(client.IgnoreNotFound(err), "failed to get fresh gateway")
 		}
 
 		// Skip if a newer reconcile already advanced this Gateway's status past
@@ -826,11 +827,7 @@ func (r *GatewayReconciler) updateStatus(
 			return nil
 		}
 
-		if err := r.Status().Update(ctx, &freshGateway); err != nil {
-			return errors.Wrap(err, "failed to update gateway status")
-		}
-
-		return nil
+		return updateStatusUnlessGone(ctx, r.Client, &freshGateway, "gateway")
 	})
 
 	return errors.Wrap(errors.Join(err, countErr, mergeErr, certErr), "updating gateway status")
@@ -1203,8 +1200,9 @@ func (r *GatewayReconciler) setConfigErrorStatus(
 	err := retry.RetryOnConflict(retry.DefaultRetry, func() error {
 		// Get fresh copy of the gateway to avoid conflict errors
 		var freshGateway gatewayv1.Gateway
+		// A Gateway deleted since the reconcile read it has no status to write.
 		if err := r.Get(ctx, gatewayKey, &freshGateway); err != nil {
-			return errors.Wrap(err, "failed to get fresh gateway")
+			return errors.Wrap(client.IgnoreNotFound(err), "failed to get fresh gateway")
 		}
 
 		// Skip if a newer reconcile already advanced this Gateway's status past
@@ -1264,11 +1262,7 @@ func (r *GatewayReconciler) setConfigErrorStatus(
 			return nil
 		}
 
-		if err := r.Status().Update(ctx, &freshGateway); err != nil {
-			return errors.Wrap(err, "failed to update gateway status")
-		}
-
-		return nil
+		return updateStatusUnlessGone(ctx, r.Client, &freshGateway, "gateway")
 	})
 
 	return errors.Wrap(errors.Join(err, certErr), "failed to update gateway status after retries")

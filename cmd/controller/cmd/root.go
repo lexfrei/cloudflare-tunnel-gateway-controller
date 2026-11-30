@@ -2,6 +2,7 @@ package cmd
 
 import (
 	"context"
+	"io"
 	"log/slog"
 	"os"
 	"os/signal"
@@ -83,6 +84,9 @@ func init() {
 	rootCmd.Flags().String("ws-idle-timeout", "",
 		"Idle bound on an established WebSocket session for per-Gateway data planes (Go duration). "+
 			"Empty leaves the proxy's own 1h default; the shared plane reads the same chart value directly.")
+	rootCmd.Flags().String("proxy-log-level", "",
+		"Log level (debug, info, warn, error) for per-Gateway data planes. "+
+			"Empty leaves the proxy's own default, info; the shared plane reads the same chart value directly.")
 	rootCmd.Flags().Int("mirror-max-in-flight", 0,
 		"Mirror dispatches each RequestMirror filter may keep in flight on per-Gateway data planes. "+
 			"0 or less leaves the proxy's own default of 64; the shared plane reads the same chart value directly.")
@@ -138,38 +142,34 @@ func Execute() error {
 	return errors.Wrap(rootCmd.Execute(), "command execution failed")
 }
 
-func setupLogger() *slog.Logger {
-	level := slog.LevelInfo
-
-	switch viper.GetString("log-level") {
-	case "debug":
-		level = slog.LevelDebug
-	case "warn":
-		level = slog.LevelWarn
-	case "error":
-		level = slog.LevelError
-	}
-
-	opts := &slog.HandlerOptions{
-		Level: level,
-	}
+// setupLogger builds the controller's logger at the --log-level it names. On
+// an unknown level it returns the error with a logger at info, to report the
+// refusal through.
+func setupLogger(out io.Writer) (*slog.Logger, error) {
+	level, levelErr := logging.ParseLevel(viper.GetString("log-level"))
+	opts := logging.HandlerOptions(level)
 
 	var handler slog.Handler
 	if viper.GetString("log-format") == "text" {
-		handler = slog.NewTextHandler(os.Stdout, opts)
+		handler = slog.NewTextHandler(out, opts)
 	} else {
-		handler = slog.NewJSONHandler(os.Stdout, opts)
+		handler = slog.NewJSONHandler(out, opts)
 	}
 
 	// Wrap with TraceHandler for automatic OpenTelemetry trace ID injection
 	handler = logging.NewTraceHandler(handler)
 
-	return slog.New(handler)
+	return slog.New(handler), errors.Wrap(levelErr, "--log-level")
 }
 
-//nolint:noinlineerr // inline error handling is fine here
 func runController(_ *cobra.Command, _ []string) error {
-	logger := setupLogger()
+	logger, err := setupLogger(os.Stdout)
+	if err != nil {
+		logger.Error("refusing to start with a broken log level configuration", "error", err)
+
+		return err
+	}
+
 	slog.SetDefault(logger)
 	ctrl.SetLogger(logr.FromSlogHandler(logger.Handler()))
 
@@ -184,7 +184,16 @@ func runController(_ *cobra.Command, _ []string) error {
 	shutdownTracing := setupTracing(ctx, logger, tracingEnabled)
 	defer shutdownTracing()
 
-	cfg := controller.Config{
+	cfg := controllerConfig(logger, tracingEnabled)
+
+	err = controller.Run(ctx, &cfg)
+
+	return errors.Wrap(err, "failed to run controller")
+}
+
+// controllerConfig reads the manager's configuration from the flags.
+func controllerConfig(logger *slog.Logger, tracingEnabled bool) controller.Config {
+	return controller.Config{
 		ClusterDomain:  resolveClusterDomain(logger),
 		ControllerName: viper.GetString("controller-name"),
 		MetricsAddr:    viper.GetString("metrics-addr"),
@@ -206,6 +215,7 @@ func runController(_ *cobra.Command, _ []string) error {
 		TunnelProtocol:          viper.GetString("tunnel-protocol"),
 		MirrorMaxInFlight:       viper.GetInt("mirror-max-in-flight"),
 		WSIdleTimeout:           viper.GetString("ws-idle-timeout"),
+		ProxyLogLevel:           viper.GetString("proxy-log-level"),
 		ProxyConfigAPIPort:      viper.GetInt32("proxy-config-api-port"),
 		ProxyAllowXOriginalHost: viper.GetBool("proxy-allow-x-original-host"),
 		Tracing:                 tracingEnabled,
@@ -219,12 +229,6 @@ func runController(_ *cobra.Command, _ []string) error {
 		ControllerPodSelector:              viper.GetString("controller-pod-selector"),
 		RenderNetworkPolicy:                viper.GetBool("render-network-policy"),
 	}
-
-	if err := controller.Run(ctx, &cfg); err != nil {
-		return errors.Wrap(err, "failed to run controller")
-	}
-
-	return nil
 }
 
 // setupTracing installs a global OpenTelemetry TracerProvider + propagator via

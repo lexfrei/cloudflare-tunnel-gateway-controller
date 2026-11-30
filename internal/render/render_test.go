@@ -727,6 +727,7 @@ func TestProxyDeployment_OptionalKnobs(t *testing.T) {
 	input.Defaults.TunnelProtocol = "http2"
 	input.Defaults.WSIdleTimeout = "6h"
 	input.Defaults.MirrorMaxInFlight = 256
+	input.Defaults.LogLevel = "debug"
 
 	deployment := render.ProxyDeployment(input)
 	container := deployment.Spec.Template.Spec.Containers[0]
@@ -754,6 +755,10 @@ func TestProxyDeployment_OptionalKnobs(t *testing.T) {
 	require.Contains(t, envByName, "PROXY_MIRROR_MAX_IN_FLIGHT")
 	assert.Equal(t, "256", envByName["PROXY_MIRROR_MAX_IN_FLIGHT"].Value,
 		"a Gateway with its own data plane must inherit the operator's mirror limit")
+
+	require.Contains(t, envByName, "PROXY_LOG_LEVEL")
+	assert.Equal(t, "debug", envByName["PROXY_LOG_LEVEL"].Value,
+		"a Gateway with its own data plane must inherit the operator's proxy log level")
 }
 
 // TestProxyDeployment_NoWSIdleTimeoutEnvWhenUnset pins the other half: an
@@ -770,6 +775,8 @@ func TestProxyDeployment_NoWSIdleTimeoutEnvWhenUnset(t *testing.T) {
 			"an unset bound must render no env var at all")
 		assert.NotEqual(t, "PROXY_MIRROR_MAX_IN_FLIGHT", env.Name,
 			"an unset mirror limit must render no env var at all")
+		assert.NotEqual(t, "PROXY_LOG_LEVEL", env.Name,
+			"an unset log level must render no env var at all")
 	}
 }
 

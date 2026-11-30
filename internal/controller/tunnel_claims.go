@@ -9,6 +9,7 @@ import (
 	gatewayv1 "sigs.k8s.io/gateway-api/apis/v1"
 
 	"github.com/lexfrei/cloudflare-tunnel-gateway-controller/internal/config"
+	"github.com/lexfrei/cloudflare-tunnel-gateway-controller/internal/logging"
 	"github.com/lexfrei/cloudflare-tunnel-gateway-controller/internal/tunnelownership"
 )
 
@@ -158,7 +159,7 @@ func claimedTunnelID(
 		// a refusal cites a tunnel the Gateway's own configuration never named.
 		// Debug level: this repeats every sync for as long as the configuration
 		// stays unreadable.
-		log.FromContext(ctx).V(1).Info(
+		log.FromContext(ctx).V(logging.DebugV).Info(
 			"arbitrating a tunnel claim from the advertised address; the Gateway's configuration is unreadable",
 			"gateway", gateway.Namespace+"/"+gateway.Name,
 			"tunnel", claimed,

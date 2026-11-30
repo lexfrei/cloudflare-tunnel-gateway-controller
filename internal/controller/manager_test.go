@@ -228,3 +228,20 @@ func TestParseLabelSelector(t *testing.T) {
 		})
 	}
 }
+
+// TestRun_RejectsAnUnknownProxyLogLevel pins that a level the proxy would
+// refuse is caught at controller start, before any per-Gateway plane is
+// rendered with it and crash-loops.
+func TestRun_RejectsAnUnknownProxyLogLevel(t *testing.T) {
+	t.Parallel()
+
+	err := Run(context.Background(), &Config{
+		ControllerName: "test-controller",
+		ProxyEndpoints: []string{"proxy:8081"},
+		ProxyLogLevel:  "verbose",
+	})
+
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "--proxy-log-level")
+	assert.Contains(t, err.Error(), "debug, info, warn, error")
+}

@@ -10,6 +10,7 @@ import (
 	gatewayv1 "sigs.k8s.io/gateway-api/apis/v1"
 
 	"github.com/lexfrei/cloudflare-tunnel-gateway-controller/api/v1alpha1"
+	"github.com/lexfrei/cloudflare-tunnel-gateway-controller/internal/logging"
 	"github.com/lexfrei/cloudflare-tunnel-gateway-controller/internal/render"
 	"github.com/lexfrei/cloudflare-tunnel-gateway-controller/internal/tunnel"
 	"github.com/lexfrei/cloudflare-tunnel-gateway-controller/internal/tunnelownership"
@@ -313,7 +314,7 @@ func (r *Resolver) ResolveTunnelClaimForGateway(
 
 	apiToken, err := r.resolveGatewayAPIToken(ctx, gateway, gwConfig)
 	if err != nil {
-		log.FromContext(ctx).V(1).Info("cannot verify a tunnel claim; its API credential is unreadable",
+		log.FromContext(ctx).V(logging.DebugV).Info("cannot verify a tunnel claim; its API credential is unreadable",
 			"gateway", gateway.Namespace+"/"+gateway.Name, "tunnel", claim.TunnelID, "error", err.Error())
 
 		return claim, nil

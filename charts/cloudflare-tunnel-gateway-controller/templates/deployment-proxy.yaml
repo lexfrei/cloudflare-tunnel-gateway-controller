@@ -87,6 +87,12 @@ spec:
             - name: PROXY_WS_IDLE_TIMEOUT
               value: {{ . | quote }}
             {{- end }}
+            {{- with .Values.proxy.logLevel }}
+            {{- if ne . "info" }}
+            - name: PROXY_LOG_LEVEL
+              value: {{ . | quote }}
+            {{- end }}
+            {{- end }}
             {{- with ((.Values.proxy.mirror | default dict).maxInFlight) }}
             - name: PROXY_MIRROR_MAX_IN_FLIGHT
               value: {{ . | int64 | quote }}
