@@ -480,10 +480,11 @@ const (
 	MinRetryBackoff  = 10 * time.Millisecond
 )
 
-// RouteRetry configures backend retries for a rule. Attempts counts retries
-// after the first try, so a request reaches the backend at most Attempts+1
-// times. Codes lists the response statuses that trigger a retry; transport
-// errors always do.
+// RouteRetry configures backend retries for a rule. Attempts counts the
+// retries the proxy makes after the first try; net/http's own replays of a
+// request are outside it. Codes lists the response statuses that trigger a
+// retry; a transport error does only when the backend cannot have received
+// the request (see retryTransport.shouldRetry).
 type RouteRetry struct {
 	Codes    []int         `json:"codes,omitempty"`
 	Attempts int           `json:"attempts"`

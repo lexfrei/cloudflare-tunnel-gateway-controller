@@ -10,7 +10,9 @@ import (
 	"net/http/httptrace"
 	"net/textproto"
 	"slices"
+	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 )
 
@@ -69,6 +71,12 @@ func (rt *retryTransport) RoundTrip(req *http.Request) (*http.Response, error) {
 			attemptCtx, held = holdInformational(ctx, parentTrace)
 		}
 
+		var connected atomic.Bool
+
+		attemptCtx = httptrace.WithClientTrace(attemptCtx, &httptrace.ClientTrace{
+			GotConn: func(httptrace.GotConnInfo) { connected.Store(true) },
+		})
+
 		out := req.WithContext(attemptCtx)
 		out.Body = body
 		// Replays come only from the recorder, so the transport must not
@@ -76,7 +84,7 @@ func (rt *retryTransport) RoundTrip(req *http.Request) (*http.Response, error) {
 		out.GetBody = nil
 
 		resp, err := rt.next.RoundTrip(out)
-		if attempt >= maxAttempts || !rt.shouldRetry(resp, err) {
+		if attempt >= maxAttempts || !rt.shouldRetry(resp, err, connected.Load()) {
 			return finishAttempt(resp, err, budgetSpent, cancel, held)
 		}
 
@@ -209,15 +217,41 @@ func (c traceOverride) Value(key any) any {
 	return value
 }
 
-// shouldRetry reports whether an attempt's outcome warrants another one: any
-// transport error, or a listed status code. A client that went away also
-// surfaces as an error, but its cancelled context ends the backoff wait.
-func (rt *retryTransport) shouldRetry(resp *http.Response, err error) bool {
+// shouldRetry reports whether an attempt's outcome warrants another one: a
+// listed status code, or a transport error that shows the backend never got
+// the request, as the Gateway API asks. That is an error before the attempt
+// obtained a connection (dial, DNS, TLS handshake), a failed dial, or an
+// HTTP/2 stream the backend refused or left out of a GOAWAY. A dial can fail
+// after a connection was obtained only when the transport replays the
+// request on a new one, which it does only after sending nothing or for an
+// idempotent request without a body; the first copy of the latter may have
+// been processed, which its idempotency allows. Once connected, any other error, a
+// timeout included, may follow a request the backend has acted on. A client
+// that went away also surfaces as an error, but its cancelled context ends
+// the backoff wait.
+func (rt *retryTransport) shouldRetry(resp *http.Response, err error, connected bool) bool {
 	if err != nil {
-		return true
+		return !connected || isDialError(err) || unprocessedHTTP2Stream(err)
 	}
 
 	return slices.Contains(rt.policy.Codes, resp.StatusCode)
+}
+
+// Texts of the errors Go's HTTP/2 transport returns for a stream the backend
+// did not process, when it does not replay the request itself: the first
+// wraps a refused stream, or one a GOAWAY left out, of a request with a body;
+// the second is a GOAWAY with an error code that leaves out a connection's
+// first stream. Neither has a type to match;
+// TestRetry_StreamTheHTTP2BackendDidNotProcessIsRetried pins both.
+const (
+	http2CannotReplayBody  = "http2: Transport: cannot retry err ["
+	http2FirstStreamGoAway = "http2: Transport received GOAWAY from server ErrCode:"
+)
+
+func unprocessedHTTP2Stream(err error) bool {
+	msg := err.Error()
+
+	return strings.Contains(msg, http2CannotReplayBody) || strings.Contains(msg, http2FirstStreamGoAway)
 }
 
 // retryReason labels a retried attempt: "status" for a listed status code,
