@@ -289,8 +289,8 @@ jobs:
     name: Build and Push (${{ matrix.component }}/${{ matrix.arch }})
     needs: [security, lint, lint-workflows, test, registry-probe]
     runs-on: ${{ matrix.runner }}
-    # Covers the build and both push attempts, each of which has its own
-    # timeout below.
+    # Covers the build, both push attempts and the timing step between them,
+    # each of which has its own timeout below.
     timeout-minutes: 60
     strategy:
       fail-fast: false
@@ -366,6 +366,38 @@ jobs:
             VERSION=pr-${{ github.event.pull_request.number }}
             REVISION=${{ github.event.pull_request.head.sha }}
 
+      # A hung push logs nothing after "pushing layers", which leaves open
+      # whether ttl.sh stalled starting the upload or receiving the blob.
+      # Time both calls on a throwaway repository, on the failure path only.
+      - name: Time ttl.sh upload calls after a failed push
+        if: needs.registry-probe.outputs.publish == 'true' && steps.push.outcome == 'failure'
+        continue-on-error: true
+        timeout-minutes: 3
+        run: |
+          set -uo pipefail
+          base="https://ttl.sh"
+          repo="cf-tunnel-gateway-probe"
+          fmt='http=%{http_code} connect=%{time_connect}s first-byte=%{time_starttransfer}s total=%{time_total}s'
+
+          echo "$(date -u +%T) POST /v2/${repo}/blobs/uploads/"
+          curl --silent --max-time 60 --request POST --dump-header /tmp/upload-headers \
+            --output /dev/null --write-out "${fmt}\n" "${base}/v2/${repo}/blobs/uploads/"
+          location="$(tr -d '\r' < /tmp/upload-headers | awk 'tolower($1) == "location:" {print $2}')"
+          if [[ -z "${location}" ]]; then
+            echo "$(date -u +%T) no upload location returned; starting the upload is what fails"
+            exit 0
+          fi
+          [[ "${location}" == /* ]] && location="${base}${location}"
+          [[ "${location}" == *\?* ]] && sep='&' || sep='?'
+
+          blob="upload probe ${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}-${{ matrix.component }}-${{ matrix.arch }}"
+          digest="sha256:$(printf '%s' "${blob}" | sha256sum | cut -d' ' -f1)"
+          echo "$(date -u +%T) PUT ${#blob}-byte blob"
+          curl --silent --max-time 60 --request PUT --output /dev/null \
+            --header 'Content-Type: application/octet-stream' --data-binary "${blob}" \
+            --write-out "${fmt}\n" "${location}${sep}digest=${digest}"
+          echo "$(date -u +%T) done"
+
       - name: Push to ttl.sh by digest (retry)
         id: push-retry
         if: needs.registry-probe.outputs.publish == 'true' && steps.push.outcome == 'failure'
@@ -406,7 +438,9 @@ jobs:
     name: Merge Manifests (${{ matrix.component }})
     runs-on: ubuntu-latest
     needs: [registry-probe, build-and-push]
-    timeout-minutes: 20
+    # The manifest push below can take 18 minutes against a slow ttl.sh, and
+    # the reference export after it up to 5.
+    timeout-minutes: 28
     # The two legs are independent, and whether both fail the same way is the
     # first thing to know when one does.
     strategy:
@@ -418,8 +452,8 @@ jobs:
           - component: proxy
             image: ttl.sh/cf-tunnel-gateway-proxy
     steps:
-      # Only for hack/verify-manifest-children.sh, which the reference export
-      # below runs; nothing else in this job reads the checkout.
+      # Only for the hack/ scripts the steps below run; nothing else in this
+      # job reads the checkout.
       - name: Checkout code
         if: needs.registry-probe.outputs.publish == 'true'
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
@@ -438,48 +472,22 @@ jobs:
         if: needs.registry-probe.outputs.publish == 'true'
         uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4
 
+      # Three attempts of at most 250 s, two probe rounds of at most 95 s
+      # and two pauses of at most 70 s together: 1010 s.
       - name: Create manifest list and push
         if: needs.registry-probe.outputs.publish == 'true'
-        working-directory: /tmp/digests
-        timeout-minutes: 8
+        timeout-minutes: 18
         run: |
           set -euo pipefail
 
           PR_NUMBER="${{ github.event.pull_request.number }}"
-          IMAGE_NAME="${{ matrix.image }}"
-          TAG="pr-${PR_NUMBER}-1d"
           # pr-N-1d is a human alias that later runs overwrite. The run-scoped
           # tag is narrower -- nothing in this repo's CI writes it twice -- but
           # ttl.sh is unauthenticated and the run id is public, so it is not a
           # name only this job can write. What it resolves to is checked in
           # `Export image reference` rather than trusted.
-          RUN_TAG="pr-${PR_NUMBER}-run-${{ github.run_id }}"
-
-          # Build image references array
-          images=()
-          for digest_file in *; do
-            [[ -f "$digest_file" ]] || continue
-            images+=("${IMAGE_NAME}@sha256:${digest_file}")
-          done
-
-          # Create multi-arch manifest. The push to ttl.sh can drop writes
-          # transiently (issue #423), so retry a couple of times before
-          # failing the job.
-          ok=0
-          for attempt in 1 2 3; do
-            if timeout 120 docker buildx imagetools create \
-              --tag "${IMAGE_NAME}:${TAG}" \
-              --tag "${IMAGE_NAME}:${RUN_TAG}" \
-              "${images[@]}"; then
-              ok=1
-              break
-            fi
-            if [[ "${attempt}" -lt 3 ]]; then
-              echo "imagetools create failed (attempt ${attempt}); retrying in 5s..."
-              sleep 5
-            fi
-          done
-          [[ "${ok}" -eq 1 ]]
+          hack/push-manifest-list.sh "${{ matrix.image }}" /tmp/digests \
+            "pr-${PR_NUMBER}-1d" "pr-${PR_NUMBER}-run-${{ github.run_id }}"
 
       # The tag this job just wrote is mutable and anonymous -- anyone can
       # overwrite it on ttl.sh. Publish the manifest-list digest so local
@@ -848,14 +856,25 @@ jobs:
           # Push to ttl.sh OCI registry. ttl.sh drops writes transiently
           # (issue #423), so retry a couple of times before failing the job.
           ok=0
+          # helm's own stderr is not redirected; when timeout kills it, it
+          # prints nothing, so the exit code is what tells the two apart.
           for attempt in 1 2 3; do
-            if timeout 120 helm push "${CHART_PKG}" oci://ttl.sh; then
+            rc=0
+            timeout 120 helm push "${CHART_PKG}" oci://ttl.sh || rc=$?
+            if [[ "${rc}" -eq 0 ]]; then
               ok=1
               break
             fi
+            if [[ "${rc}" -eq 124 ]]; then
+              reason="did not finish within 120s"
+            else
+              reason="exited ${rc}"
+            fi
             if [[ "${attempt}" -lt 3 ]]; then
-              echo "helm push failed (attempt ${attempt}); retrying in 5s..."
+              echo "helm push ${reason} (attempt ${attempt}); retrying in 5s..."
               sleep 5
+            else
+              echo "::error::helm push ${reason} (attempt ${attempt} of 3)"
             fi
           done
           [[ "${ok}" -eq 1 ]]
