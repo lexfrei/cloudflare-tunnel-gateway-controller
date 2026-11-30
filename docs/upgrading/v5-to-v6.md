@@ -91,6 +91,12 @@ Affected: controllers deployed from raw manifests or a patched Deployment whose 
 
 The controller's `--log-level` (`CF_LOG_LEVEL`, chart value `controller.logLevel`) accepts only `debug`, `info`, `warn` and `error`. Any other value, such as a typo, used to run the controller at `info` without a word; it now exits at start with an error that names the value and the accepted ones, for example `--log-level: "verbose", want one of debug, info, warn, error`. The chart's schema already rejected such a value, so this affects controllers deployed from raw manifests or a patched Deployment. The proxy's new `PROXY_LOG_LEVEL` (chart value `proxy.logLevel`) follows the same rule.
 
+## Breaking: a failure after the request was sent is not retried
+
+A rule with `retry` no longer retries a transport error that may follow a request the backend received: a connection closed or reset before the response, and an attempt that reached `timeouts.backendRequest`. On v5 both were retried, so a `POST` could run twice. Now the client gets `502`, or `504` for the timeout. A connection that could not be established, and a stream an HTTP/2 backend refused or left out of a `GOAWAY`, are still retried, and so is every status listed in `codes`.
+
+Affected: routes with `retry` whose backends reset connections or answer slower than `timeouts.backendRequest`, and that relied on a retry to hide it. `cftunnel_proxy_backend_retries_total{reason=~"timeout|other"}` approximates how often v5 retried such failures. On v6 that counter counts only failures the backend never received. Before upgrading, have such a backend answer a status listed in `codes`, such as `503`, instead of dropping the connection, or raise `timeouts.backendRequest` above its slowest answer. An HTTP/1 backend whose keep-alive idle timeout is shorter than the proxy's 90 seconds can close a connection just as a request goes out on it; raise that timeout above 90 seconds. A request that should run again after a timeout has to be retried by the client, which knows whether it is safe to repeat.
+
 ## Behaviour change: shadowed routes are reported per port and scheme
 
 Shadowing is computed per port and scheme. Two routes with the same match on listeners of different ports, or on an `HTTP` and an `HTTPS` listener, no longer shadow each other. A route that loses its match on one port it is reached on is reported `RouteShadowed` even while it still serves another, and the message names that port.
@@ -101,7 +107,7 @@ v6 is built against Gateway API v1.7. On a v1.6.x bundle it keeps running, but i
 
 What the v1.7.x bundle changes for routes this controller serves:
 
-- `spec.rules[].retry` is part of the Standard channel. A route whose manifest sets `retry` was stored without it on a v1.6.x Standard CRD, so it starts retrying the next time its manifest is applied after the bundle upgrade; [Retries](../gateway-api/limitations.md#retries) says what is retried, including requests the backend may already have processed.
+- `spec.rules[].retry` is part of the Standard channel. A route whose manifest sets `retry` was stored without it on a v1.6.x Standard CRD, so it starts retrying the next time its manifest is applied after the bundle upgrade; [Retries](../gateway-api/limitations.md#retries) says what is retried.
 - Duplicate `spec.rules[].name` values in one HTTPRoute or GRPCRoute are rejected at admission. An existing route with duplicates keeps serving; an edit to its rules can be refused until the names are unique.
 
 On the Experimental channel, a Gateway listener or ListenerSet entry that sets the new `filters` field is refused (`Accepted=False`, `UnsupportedValue`) and serves no route, since the proxy runs no listener filter ([details](../gateway-api/limitations.md#pre-routing-listener-filters-are-refused)). v5 ignored the field and served the listener without its filters. Its hostname now gets a 404, also on a wildcard or hostname-less sibling listener.
@@ -159,6 +165,7 @@ Each data plane converges once both sides run v6. Avoid route and Gateway change
 - 404s on HTTPS traffic for hostnames served before: a Gateway or a pinned route without an `HTTPS` listener.
 - 404s on a non-default port: a route attached to a listener on another port.
 - `RouteShadowed` conditions that cleared or appeared, and their messages naming a port.
+- More `502` and `504` answers on routes with `retry`: a reset or a backend timeout that v5 retried.
 
 ## What does not change
 
