@@ -45,7 +45,7 @@ func failingBackend(t *testing.T, failures int32, status int) (*httptest.Server,
 	return backend, &hits
 }
 
-func retryHandler(t *testing.T, backendURL string, retry *proxy.RouteRetry, timeouts *proxy.RouteTimeouts) *proxy.Handler {
+func retryHandler(t *testing.T, backendURL string, retry *proxy.RouteRetry, timeouts *proxy.RouteTimeouts, opts ...proxy.HandlerOption) *proxy.Handler {
 	t.Helper()
 
 	router := proxy.NewRouter()
@@ -59,7 +59,7 @@ func retryHandler(t *testing.T, backendURL string, retry *proxy.RouteRetry, time
 		}},
 	}))
 
-	return proxy.NewHandler(router)
+	return proxy.NewHandler(router, opts...)
 }
 
 func serve(handler http.Handler, method, body string) *httptest.ResponseRecorder {
@@ -692,13 +692,19 @@ func TestRetry_EveryAttemptTimesOut(t *testing.T) {
 	}))
 	t.Cleanup(backend.Close)
 
+	reg := prometheus.NewRegistry()
 	rec := serve(retryHandler(t, backend.URL,
 		&proxy.RouteRetry{Attempts: 2},
 		&proxy.RouteTimeouts{Backend: 50 * time.Millisecond},
+		proxy.WithMetrics(proxy.NewMetrics(reg)),
 	), http.MethodGet, "")
 
 	assert.Equal(t, http.StatusGatewayTimeout, rec.Code)
-	assert.Equal(t, int32(3), hits.Load())
+	assert.InDelta(t, 2, gatherValue(t, reg, "cftunnel_proxy_backend_retries_total", map[string]string{"reason": "timeout"}), 0,
+		"two retries make three attempts")
+	// The proxy abandons an attempt once its timeout expires, which can be
+	// before the backend has run the handler for it.
+	assert.Eventually(t, func() bool { return hits.Load() == 3 }, 2*time.Second, 10*time.Millisecond)
 }
 
 func TestRetry_UnknownLengthSmallBodyIsReplayed(t *testing.T) {
