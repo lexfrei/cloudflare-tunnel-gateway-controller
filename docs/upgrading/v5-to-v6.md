@@ -1,6 +1,6 @@
 # Upgrading from v5 to v6
 
-v6 matches each request to a listener by port and scheme as well as by hostname, as the Gateway API requires. The chart values, the CRDs and the Kubernetes floor (1.31) are the same as in v5, and RBAC gains one read-only rule ([below](#behaviour-change-clustertrustbundle-ca-references-resolve)). v6 is built against Gateway API v1.7, so the Gateway API bundle moves from v1.6.x to v1.7.x ([below](#gateway-api-bundle-v17x)); otherwise the upgrade is a plain `helm upgrade`. What changes is which listener, and so which routes, a request reaches. v6 also drops the `--gateway-class-name` controller flag, which has done nothing since v2.
+v6 matches each request to a listener by port and scheme as well as by hostname, as the Gateway API requires. The chart values, the CRDs and the Kubernetes floor (1.31) are the same as in v5, and RBAC gains one read-only rule ([below](#behaviour-change-clustertrustbundle-ca-references-resolve)). v6 is built against Gateway API v1.7, so the Gateway API bundle moves from v1.6.x to v1.7.x ([below](#gateway-api-bundle-v17x)); otherwise the upgrade is a plain `helm upgrade`. What changes is which listener, and so which routes, a request reaches, and which of several routes sharing a hostname answers it. v6 also drops the `--gateway-class-name` controller flag, which has done nothing since v2.
 
 Each section headed "Breaking" describes something that works on v5 and can serve differently, or stop, after the upgrade, names who it reaches, how to check, and what to change. Read them before running `helm upgrade`, then follow the [upgrade procedure](#upgrade-procedure) at the end.
 
@@ -81,6 +81,27 @@ A `RequestRedirect` that sets neither `scheme` nor `port` now keeps the scheme a
 
 Affected: redirect filters without `scheme` on routes attached to an `HTTP` listener. To force a scheme, set it on the filter. [Redirect port](../gateway-api/limitations.md#redirect-port) has the rule.
 
+## Breaking: routes sharing a hostname are ranked by the hostname they declared
+
+When several routes serve the same hostname, the route that declared the more specific hostname now answers, as Gateway API v1.7 recommends. A route serves only the hostnames it shares with its listener, so on a listener for `abc.example.com` a route declaring `*.example.com` and a route declaring `abc.example.com` both serve `abc.example.com`. On v5 the two were ranked by path, method, headers and query parameters, then by age, so the older or the longer-path route won. On v6 the route that declared the more specific hostname wins first, and the other criteria only rank routes that declared equally specific hostnames. Two shapes change who answers:
+
+- A newer route declaring a more specific hostname now wins over an older route declaring a broader one: `abc.example.com` over `*.example.com`, or `*.example.com` over `*.com`, even when the older route has a longer path or more header matches.
+- A route declaring no hostnames now loses to a route declaring a hostname that narrows to the same one, such as `*.example.com` on a listener for `abc.example.com`.
+
+A request the winning route does not match still goes to the next route. Two routes serve the same hostname when a listener with a hostname, a Gateway listener or a ListenerSet entry, narrows one of them to the other's hostname. That happens on one listener, and also across Gateways that share a data plane: every Gateway of the class without a dedicated data plane shares one. A route on a listener without a hostname keeps its own hostnames.
+
+Affected: routes that declare a wildcard hostname or none, since only they can lose to a route that declared a more specific one. List them with their parents:
+
+```bash
+kubectl get httproutes,grpcroutes --all-namespaces --output json | jq --raw-output '
+  .items[]
+  | (.spec.hostnames // []) as $h | .metadata as $m
+  | select($h == [] or any($h[]; startswith("*.")))
+  | "\(.kind) \($m.namespace)/\($m.name): \(if $h == [] then "no hostnames" else ($h | join(", ")) end) on \([.spec.parentRefs[]? | "\(.kind // "Gateway") \(.namespace // $m.namespace)/\(.name)"] | join(", "))"'
+```
+
+For each route in the list, look for a route with a more specific hostname that serves the same hostname, on the same listener or on another Gateway of the same data plane. Where one exists and the listed route should keep answering, give the listed route a more specific hostname, or move one of them to a listener or a data plane of its own. [Route Conflict Resolution](../gateway-api/limitations.md#route-conflict-resolution) has the full order.
+
 ## Breaking: the `--gateway-class-name` flag is removed
 
 The controller no longer accepts `--gateway-class-name`. The flag has done nothing since v2, because GatewayClasses are matched by `spec.controllerName`. A controller started with it now exits at once with `unknown flag: --gateway-class-name`.
@@ -156,6 +177,7 @@ The controller and the proxies roll separately. The listener data the v6 control
 
 - A v5 proxy pushed by a v6 controller finds no listener data it can read. It serves every route without listener isolation, and a scheme-less redirect from it carries no port and can get the wrong scheme, since the v6 controller no longer stamps them.
 - A v6 proxy pushed by a v5 controller gets the v5 listener data under the old names and ignores it. It serves without listener isolation until the controller is upgraded, and takes the scheme and port of a scheme-less redirect from the v5 controller's stamp.
+- Either mixed pair ranks routes sharing a hostname as v5 did: the v5 side does not send or read the hostnames routes declared.
 
 Each data plane converges once both sides run v6. Avoid route and Gateway changes until the rollout finishes.
 
@@ -180,6 +202,7 @@ Each data plane converges once both sides run v6. Avoid route and Gateway change
 - 404s on a non-default port: a route attached to a listener on another port.
 - `RouteShadowed` conditions that cleared or appeared, and their messages naming a port.
 - More `502` and `504` answers on routes with `retry`: a reset or a backend timeout that v5 retried.
+- A different backend answering a hostname that several routes serve: the route that declared the more specific hostname now wins.
 
 ## What does not change
 
