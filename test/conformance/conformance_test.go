@@ -132,12 +132,14 @@ func claimedFeatures() []features.FeatureName {
 		// unroutable tunnel CNAME.
 		features.SupportGRPCRoute,
 
-		// Extended Gateway: the reconciler writes Status.Addresses with the
-		// tunnel CNAME unconditionally and never reads spec.addresses, so a
-		// Gateway whose spec.addresses entry carries no value is still Accepted
-		// and surfaces an address in status — the GatewayOptionalAddressValue
-		// contract. (Distinct from SupportGatewayStaticAddresses, exempt below:
-		// the tunnel address is not user-supplied.)
+		// Extended Gateway: a Hostname entry without a value is assigned the
+		// tunnel CNAME. The suite's GatewayOptionalAddressValue does not
+		// exercise that: its entry is an IPAddress, which this controller
+		// refuses, but the suite's Applier keeps only address-pool
+		// placeholders and test/fake-invalid-type entries, so the Gateway
+		// arrives with no spec.addresses. (Distinct from
+		// SupportGatewayStaticAddresses, exempt below: the tunnel address is
+		// not user-supplied.)
 		features.SupportGatewayAddressEmpty,
 		// Extended Gateway: a request is answered only through routes attached
 		// to the most specific listener matching its host and port.
@@ -230,6 +232,11 @@ func exemptFeatures() []features.FeatureName {
 		// Gateway: tunnel has no static IPs. GatewayInfrastructure depends on
 		// the run mode, see applyRunMode.
 		features.SupportGatewayStaticAddresses,
+		// The tunnel CNAME resolves to the Cloudflare edge: it can answer
+		// neither the IPAddress requests GatewayAddressRoutability is defined
+		// on nor Cluster's ServiceCIDR requirement (GEP-5093).
+		features.SupportGatewayAddressRoutability,
+		features.SupportGatewayAddressRoutabilityCluster,
 		features.SupportGatewayFrontendClientCertificateValidation,
 		features.SupportGatewayFrontendClientCertificateValidationInsecureFallback,
 		features.SupportGatewayHTTPSListenerDetectMisdirectedRequests,
@@ -397,6 +404,23 @@ func TestGRPCConformanceTestsRunThroughTunnelClient(t *testing.T) {
 	// Guard against a vacuous pass: if the vendored suite ever stops tagging
 	// gRPC tests with SupportGRPCRoute, the loop above would assert nothing.
 	assert.Positive(t, grpcChecked, "expected at least one SupportGRPCRoute conformance test in the vendored suite")
+}
+
+// TestRoutabilityFeaturesStayExempt pins the two address-routability
+// features as exempt: a tunnel's only address is a hostname on the Cloudflare
+// edge, so it can neither answer an IPAddress request nor be a ClusterIP.
+func TestRoutabilityFeaturesStayExempt(t *testing.T) {
+	t.Parallel()
+
+	claimed := sets.New(claimedFeatures()...)
+	exempt := sets.New(exemptFeatures()...)
+
+	for _, feature := range []features.FeatureName{
+		features.SupportGatewayAddressRoutability, features.SupportGatewayAddressRoutabilityCluster,
+	} {
+		assert.Falsef(t, claimed.Has(feature), "%s must not be claimed", feature)
+		assert.Truef(t, exempt.Has(feature), "%s must be exempt; see docs/gateway-api/limitations.md", feature)
+	}
 }
 
 // TestPortFeaturesStayUnclaimed pins two features whose tests pass only on
