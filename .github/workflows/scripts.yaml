@@ -19,6 +19,7 @@ on:
       - hack/conformance-images.sh
       - hack/verify-manifest-children.sh
       - hack/push-manifest-list.sh
+      - hack/publish.sh
       - hack/push-manifest-list_test.sh
       - hack/find-ci-run.sh
       - hack/probe-ttlsh.sh
@@ -51,6 +52,7 @@ on:
       - hack/conformance-images.sh
       - hack/verify-manifest-children.sh
       - hack/push-manifest-list.sh
+      - hack/publish.sh
       - hack/push-manifest-list_test.sh
       - hack/find-ci-run.sh
       - hack/probe-ttlsh.sh
@@ -152,7 +154,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
 
-      # Pins the retry loop pr.yaml's merge job runs against ttl.sh.
+      # Pins the best-effort retry loop every pr.yaml push to ttl.sh runs.
       - name: Run manifest-list push tests
         run: bash hack/push-manifest-list_test.sh
 
