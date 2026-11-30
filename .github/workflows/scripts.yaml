@@ -20,6 +20,10 @@ on:
       - hack/verify-manifest-children.sh
       - hack/push-manifest-list.sh
       - hack/publish.sh
+      - hack/publish-status.sh
+      - hack/publish-status_test.sh
+      - hack/read-publish-status.sh
+      - hack/pr-run-is-current.sh
       - hack/push-manifest-list_test.sh
       - hack/find-ci-run.sh
       - hack/probe-ttlsh.sh
@@ -53,6 +57,10 @@ on:
       - hack/verify-manifest-children.sh
       - hack/push-manifest-list.sh
       - hack/publish.sh
+      - hack/publish-status.sh
+      - hack/publish-status_test.sh
+      - hack/read-publish-status.sh
+      - hack/pr-run-is-current.sh
       - hack/push-manifest-list_test.sh
       - hack/find-ci-run.sh
       - hack/probe-ttlsh.sh
@@ -157,6 +165,18 @@ jobs:
       # Pins the best-effort retry loop every pr.yaml push to ttl.sh runs.
       - name: Run manifest-list push tests
         run: bash hack/push-manifest-list_test.sh
+
+  publish-status:
+    name: Publish-status test
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+
+      # Pins the publish-status vocabulary and the two scripts the privileged
+      # PR workflow runs on a pull-request run's artifacts.
+      - name: Run publish-status tests
+        run: bash hack/publish-status_test.sh
 
   release-changelog:
     name: Release-changelog test
