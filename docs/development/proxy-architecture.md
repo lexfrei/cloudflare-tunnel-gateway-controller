@@ -92,15 +92,16 @@ The router uses `atomic.Pointer[routingTable]` for lock-free reads during config
 
 ### Precedence (Gateway API spec)
 
-Hostname selects the bucket (exact before wildcard, longest wildcard first). Within a bucket each match is ranked on its own, comparing one criterion at a time (`matchRank` in `internal/proxy/router.go`):
+Hostname selects the bucket (exact before wildcard, longest wildcard first). Within a bucket each match is ranked on its own, comparing one criterion at a time (`hostnameRank` and `matchRank` in `internal/proxy/router.go`):
 
-1. GRPCRoute: characters in the service, then in the method (zero for HTTPRoute matches)
-2. Path type, HTTPRoute matches only: Exact > Regex > Prefix
-3. Longest path value, HTTPRoute matches only
-4. Method present
-5. Most header matches
-6. Most query parameter matches
-7. Ties: lower flattened rule index — oldest route, then `{namespace}/{name}`, then rule order
+1. The hostname the rule's route declared for this bucket's hostname, which the controller sends in `declaredHostnames` where it differs from the served one: non-wildcard characters, then characters; a route that declared none ranks last
+2. GRPCRoute: characters in the service, then in the method (zero for HTTPRoute matches)
+3. Path type, HTTPRoute matches only: Exact > Regex > Prefix
+4. Longest path value, HTTPRoute matches only
+5. Method present
+6. Most header matches
+7. Most query parameter matches
+8. Ties: lower flattened rule index — oldest route, then `{namespace}/{name}`, then rule order
 
 ## Config Push
 
