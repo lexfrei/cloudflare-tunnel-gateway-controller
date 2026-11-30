@@ -550,24 +550,66 @@ else
   flunk "an upload initiation that is refused skips publishing (publish=${probe_result:-unset})"
 fi
 
-# The probe only helps if every write to ttl.sh honours it, and a stall that
-# starts after the probe passed is bounded only by the step's own timeout.
-pr_workflow="${repo_root}/.github/workflows/pr.yaml"
-ttlsh_writes=".jobs | to_entries[] | .value as \$job | \$job.steps[]
-  | select(((.with.outputs // \"\") | test(\"push=true\")) or ((.run // \"\") | test(\"helm push|imagetools create|push-manifest-list\\\\.sh|blobs/uploads\")))"
-write_count="$(yq "[${ttlsh_writes}] | length" "${pr_workflow}")"
-unbounded="$(yq "${ttlsh_writes} | select(.[\"timeout-minutes\"] == null) | .name" "${pr_workflow}")"
-ungated="$(yq "${ttlsh_writes} | select(((.if // \"\") + (\$job.if // \"\")) | test(\"needs.registry-probe.outputs.publish == 'true'\") | not) | .name" "${pr_workflow}")"
-if [[ "${write_count}" -ge 4 && -z "${unbounded}" ]]; then
-  pass "every pr.yaml step that writes to ttl.sh has its own timeout (${write_count} steps)"
+# Publishing to ttl.sh is best-effort: a registry that is slow, refusing or
+# gone must leave every required check green, and a build failure must still
+# turn one red. Statically that is four properties of pr.yaml. Every step that
+# talks to a registry for publishing (ttl.sh, or gcr.io for crane) is skipped
+# when the probe says no, is bounded by its own timeout, and carries
+# continue-on-error. Conversely, continue-on-error sits on nothing else -- in
+# particular on no step that can build -- so it can only ever hide a failure
+# to publish. The probe job itself is exempt: its script always exits 0 and it
+# is not a required check.
+pr_workflow="${PR_WORKFLOW:-${repo_root}/.github/workflows/pr.yaml}"
+registry_steps=".jobs | to_entries[] | select(.key != \"registry-probe\") | .value as \$job | \$job.steps[]
+  | select(((.with.outputs // \"\") | test(\"push=true\")) or .with.push == true
+      or ((.run // \"\") | test(\"helm push|imagetools|crane|push-manifest-list\\\\.sh|publish\\\\.sh|blobs/uploads|curl \")))"
+registry_count="$(yq "[${registry_steps}] | length" "${pr_workflow}")"
+unbounded="$(yq "${registry_steps} | select(.[\"timeout-minutes\"] == null) | .name" "${pr_workflow}")"
+ungated="$(yq "${registry_steps} | select(((.if // \"\") + (\$job.if // \"\")) | test(\"needs.registry-probe.outputs.publish == 'true'\") | not) | .name" "${pr_workflow}")"
+unmasked="$(yq "${registry_steps} | select(.[\"continue-on-error\"] != true) | .name" "${pr_workflow}")"
+masked_other="$(yq ".jobs[].steps[] | select(.[\"continue-on-error\"] == true)
+  | select(((.run // \"\") | test(\"helm push|imagetools|crane|push-manifest-list\\\\.sh|publish\\\\.sh|blobs/uploads|curl \")) | not) | .name" "${pr_workflow}")"
+masked_build="$(yq ".jobs[].steps[] | select(.[\"continue-on-error\"] == true)
+  | select(((.uses // \"\") | test(\"docker/build-push-action\")) or ((.run // \"\") | test(\"buildx build|docker build |docker image build|helm package\"))) | .name" "${pr_workflow}")"
+pushing_build="$(yq ".jobs[].steps[] | select((.uses // \"\") | test(\"docker/build-push-action\"))
+  | select(.with.push == true or ((.with.outputs // \"\") | test(\"push=true|type=image|type=registry\"))) | .name" "${pr_workflow}")"
+if [[ "${registry_count}" -ge 6 && -z "${unbounded}" ]]; then
+  pass "every pr.yaml step that talks to a registry has its own timeout (${registry_count} steps)"
 else
-  flunk "every pr.yaml step that writes to ttl.sh has its own timeout (${write_count} steps; unbounded: ${unbounded//$'\n'/, })"
+  flunk "every pr.yaml step that talks to a registry has its own timeout (${registry_count} steps; unbounded: ${unbounded//$'\n'/, })"
 fi
-if [[ "${write_count}" -ge 4 && -z "${ungated}" ]]; then
-  pass "every pr.yaml step that writes to ttl.sh is skipped when the probe fails"
+if [[ "${registry_count}" -ge 6 && -z "${ungated}" ]]; then
+  pass "every pr.yaml step that talks to a registry is skipped when the probe fails"
 else
-  flunk "every pr.yaml step that writes to ttl.sh is skipped when the probe fails (ungated: ${ungated//$'\n'/, })"
+  flunk "every pr.yaml step that talks to a registry is skipped when the probe fails (ungated: ${ungated//$'\n'/, })"
 fi
+if [[ "${registry_count}" -ge 6 && -z "${unmasked}" ]]; then
+  pass "no pr.yaml step that talks to a registry can fail its job"
+else
+  flunk "no pr.yaml step that talks to a registry can fail its job (no continue-on-error: ${unmasked//$'\n'/, })"
+fi
+if [[ -z "${masked_other}" ]]; then
+  pass "continue-on-error in pr.yaml sits only on steps that talk to a registry"
+else
+  flunk "continue-on-error in pr.yaml sits only on steps that talk to a registry (also on: ${masked_other//$'\n'/, })"
+fi
+if [[ -z "${masked_build}" ]]; then
+  pass "no pr.yaml step that can build carries continue-on-error"
+else
+  flunk "no pr.yaml step that can build carries continue-on-error (${masked_build//$'\n'/, })"
+fi
+if [[ -z "${pushing_build}" ]]; then
+  pass "no pr.yaml build step pushes, so pushing never rebuilds"
+else
+  flunk "no pr.yaml build step pushes, so pushing never rebuilds (${pushing_build//$'\n'/, })"
+fi
+for mandatory in "Build" "Package chart"; do
+  if [[ "$(yq "[.jobs[].steps[] | select(.name == \"${mandatory}\" and .[\"continue-on-error\"] != true)] | length" "${pr_workflow}")" -ge 1 ]]; then
+    pass "pr.yaml '${mandatory}' fails its job when it fails"
+  else
+    flunk "pr.yaml '${mandatory}' fails its job when it fails"
+  fi
+done
 
 # A matrix job skipped by its own `if` reports one check under the unexpanded
 # `${{ matrix.* }}` name, so the per-leg names branch protection requires
