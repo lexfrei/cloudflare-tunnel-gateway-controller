@@ -599,3 +599,28 @@ tests:
       - equal:
           path: spec.template.spec.automountServiceAccountToken
           value: false
+
+  # The proxy reads PROXY_LOG_LEVEL and refuses a value it does not know; the
+  # default level renders nothing, so the binary's own default applies.
+  - it: should NOT emit PROXY_LOG_LEVEL at the default level
+    set:
+      proxy:
+        tunnelTokenSecretRef:
+          name: tunnel-token-secret
+    asserts:
+      - notMatchRegex:
+          path: spec.template.spec.containers[0].env[*].name
+          pattern: ^PROXY_LOG_LEVEL$
+
+  - it: should emit PROXY_LOG_LEVEL when proxy.logLevel is set
+    set:
+      proxy:
+        tunnelTokenSecretRef:
+          name: tunnel-token-secret
+        logLevel: debug
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: PROXY_LOG_LEVEL
+            value: debug

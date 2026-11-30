@@ -708,6 +708,17 @@
       "type": "object",
       "description": "L7 Proxy configuration (enhanced-cloudflared data plane). The chart always renders the proxy resources starting v3; the pre-v3 `proxy.enabled` toggle has been removed.",
       "properties": {
+        "logLevel": {
+          "type": "string",
+          "description": "Log level for the shared proxy and every per-Gateway data plane",
+          "enum": [
+            "debug",
+            "info",
+            "warn",
+            "error"
+          ],
+          "default": "info"
+        },
         "replicas": {
           "type": "integer",
           "minimum": 1,

@@ -436,6 +436,8 @@ Enable debug logging for detailed diagnostics:
 controller:
   logLevel: "debug"
   logFormat: "json"
+proxy:
+  logLevel: "debug"
 ```
 
 ```bash
@@ -450,7 +452,7 @@ kubectl logs --follow --namespace cloudflare-tunnel-system \
 
 At `info` the controller logs what changed and what failed. Lines that only say a pass ran are logged at `debug`: `reconciling gateway`, `reconciling httproute`, `reconciling grpcroute`, `reconciling listenerset`, `reconciling GatewayClass`, `reconciling BackendTLSPolicy`, `validating GatewayClassConfig`, `syncing routes to cloudflare`, `syncing proxy config` and `resolved endpoints`.
 
-The proxy logs JSON at `info`, and its level cannot be changed. Lines from the embedded cloudflared connector use the same format and carry `"component":"cloudflared"`, so the connector's own errors can be filtered like any other line:
+The proxy logs JSON at the level `proxy.logLevel` sets, `info` by default, on the shared plane and every per-Gateway plane. Lines from the embedded cloudflared connector use the same format and carry `"component":"cloudflared"`, so the connector's own errors can be filtered like any other line:
 
 ```bash
 kubectl logs --namespace cloudflare-tunnel-system \

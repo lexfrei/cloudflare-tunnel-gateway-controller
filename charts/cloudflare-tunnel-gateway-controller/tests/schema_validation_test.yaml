@@ -94,6 +94,16 @@ tests:
       - failedTemplate:
           errorPattern: allowSharedTunnels
 
+  - it: should reject an unknown proxy.logLevel
+    set:
+      proxy:
+        tunnelTokenSecretRef:
+          name: tunnel-token
+        logLevel: verbose
+    asserts:
+      - failedTemplate:
+          errorPattern: logLevel
+
   # The cap bounds how many dedicated data planes one namespace may hold.
   # Absent means unlimited, so an upgrade that does not set it changes nothing;
   # both halves are pinned.

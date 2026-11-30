@@ -5,6 +5,7 @@ import (
 	"crypto/tls"
 	"errors"
 	"fmt"
+	"io"
 	"log/slog"
 	"net/http"
 	"os"
@@ -56,17 +57,39 @@ const (
 	firstConfigTimeout = 2 * time.Minute
 )
 
+// logLevelEnv sets the proxy's log level: debug, info, warn or error, info
+// when unset. cloudflared's own lines follow it through the tunnel bridge.
+const logLevelEnv = "PROXY_LOG_LEVEL"
+
 func main() {
-	// Wrap with TraceHandler so structured logs carry trace_id / span_id
-	// whenever a request context holds an active span (no-op otherwise).
-	logger := slog.New(logging.NewTraceHandler(slog.NewJSONHandler(os.Stdout, &slog.HandlerOptions{
-		Level: slog.LevelInfo,
-	})))
+	logger, err := newProxyLogger(os.Stdout)
 
 	slog.SetDefault(logger)
 	tunnel.RouteGlobalLogs(logger)
 
+	if err != nil {
+		logger.Error("refusing to start with a broken log level configuration", "env", logLevelEnv, "error", err)
+		os.Exit(1)
+	}
+
 	os.Exit(run(logger))
+}
+
+// newProxyLogger builds the proxy's JSON logger at the level logLevelEnv
+// names. On an unknown level it returns the error with a logger at info, to
+// report the refusal through.
+func newProxyLogger(out io.Writer) (*slog.Logger, error) {
+	level, err := logging.ParseLevel(os.Getenv(logLevelEnv))
+
+	// The trace handler adds trace_id / span_id whenever a request context
+	// holds an active span (no-op otherwise).
+	logger := slog.New(logging.NewTraceHandler(slog.NewJSONHandler(out, &slog.HandlerOptions{Level: level})))
+
+	if err != nil {
+		return logger, fmt.Errorf("%s: %w", logLevelEnv, err)
+	}
+
+	return logger, nil
 }
 
 // run is main without the exit: every path, a startup refusal or a run mode
@@ -841,7 +864,30 @@ func accessLogHandlerOption(logger *slog.Logger) proxy.HandlerOption {
 		return nil
 	}
 
-	return proxy.WithAccessLog(logger, parseAccessLogSamplingRate(logger))
+	return proxy.WithAccessLog(accessLogger(logger), parseAccessLogSamplingRate(logger))
+}
+
+// accessLogger returns logger with its threshold lowered to info for the
+// access log, which logs at info: the operator turns that stream on by itself,
+// so a proxy log level of warn or error must not hide it.
+func accessLogger(logger *slog.Logger) *slog.Logger {
+	return slog.New(infoFloorHandler{logger.Handler()})
+}
+
+// infoFloorHandler enables every record from info up, whatever the threshold
+// of the handler it writes through.
+type infoFloorHandler struct{ slog.Handler }
+
+func (infoFloorHandler) Enabled(_ context.Context, level slog.Level) bool {
+	return level >= slog.LevelInfo
+}
+
+func (h infoFloorHandler) WithAttrs(attrs []slog.Attr) slog.Handler {
+	return infoFloorHandler{h.Handler.WithAttrs(attrs)}
+}
+
+func (h infoFloorHandler) WithGroup(name string) slog.Handler {
+	return infoFloorHandler{h.Handler.WithGroup(name)}
 }
 
 // accessLogStripQueryOption translates PROXY_ACCESS_LOG_STRIP_QUERY

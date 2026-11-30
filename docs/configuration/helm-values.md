@@ -104,6 +104,7 @@ The `proxy` section configures the in-process L7 reverse proxy. The proxy embeds
 | Value | Type | Default | Description |
 | --- | --- | --- | --- |
 | `proxy.replicas` | int | `2` | Number of proxy pod replicas |
+| `proxy.logLevel` | string | `info` | Log level (`debug`, `info`, `warn`, `error`) for the shared proxy and every per-Gateway data plane; the embedded cloudflared connector's lines follow it, the access log does not |
 | `proxy.image.repository` | string | `ghcr.io/lexfrei/cloudflare-tunnel-gateway-controller-proxy` | Proxy container image repository |
 | `proxy.image.pullPolicy` | string | `IfNotPresent` | Image pull policy |
 | `proxy.image.tag` | string | `""` (appVersion) | Image tag override |

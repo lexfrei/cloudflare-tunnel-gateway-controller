@@ -83,6 +83,9 @@ func init() {
 	rootCmd.Flags().String("ws-idle-timeout", "",
 		"Idle bound on an established WebSocket session for per-Gateway data planes (Go duration). "+
 			"Empty leaves the proxy's own 1h default; the shared plane reads the same chart value directly.")
+	rootCmd.Flags().String("proxy-log-level", "",
+		"Log level (debug, info, warn, error) for per-Gateway data planes. "+
+			"Empty leaves the proxy's own default, info; the shared plane reads the same chart value directly.")
 	rootCmd.Flags().Int("mirror-max-in-flight", 0,
 		"Mirror dispatches each RequestMirror filter may keep in flight on per-Gateway data planes. "+
 			"0 or less leaves the proxy's own default of 64; the shared plane reads the same chart value directly.")
@@ -206,6 +209,7 @@ func runController(_ *cobra.Command, _ []string) error {
 		TunnelProtocol:          viper.GetString("tunnel-protocol"),
 		MirrorMaxInFlight:       viper.GetInt("mirror-max-in-flight"),
 		WSIdleTimeout:           viper.GetString("ws-idle-timeout"),
+		ProxyLogLevel:           viper.GetString("proxy-log-level"),
 		ProxyConfigAPIPort:      viper.GetInt32("proxy-config-api-port"),
 		ProxyAllowXOriginalHost: viper.GetBool("proxy-allow-x-original-host"),
 		Tracing:                 tracingEnabled,
