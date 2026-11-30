@@ -87,6 +87,10 @@ The controller no longer accepts `--gateway-class-name`. The flag has done nothi
 
 Affected: controllers deployed from raw manifests or a patched Deployment whose container `args` or `command` still carry the flag. The chart never passes it. To check, run `kubectl get deployment --all-namespaces --output json | jq --raw-output '.items[] | select(any(.spec.template.spec.containers[] | (.command // []) + (.args // []) | .[]; startswith("--gateway-class-name"))) | "\(.metadata.namespace)/\(.metadata.name)"'`, then remove the flag before upgrading.
 
+## Breaking: an unknown controller log level refuses to start
+
+The controller's `--log-level` (`CF_LOG_LEVEL`, chart value `controller.logLevel`) accepts only `debug`, `info`, `warn` and `error`. Any other value, such as a typo, used to run the controller at `info` without a word; it now exits at start with an error that names the value and the accepted ones, for example `--log-level: "verbose", want one of debug, info, warn, error`. The chart's schema already rejected such a value, so this affects controllers deployed from raw manifests or a patched Deployment. The proxy's new `PROXY_LOG_LEVEL` (chart value `proxy.logLevel`) follows the same rule.
+
 ## Behaviour change: shadowed routes are reported per port and scheme
 
 Shadowing is computed per port and scheme. Two routes with the same match on listeners of different ports, or on an `HTTP` and an `HTTPS` listener, no longer shadow each other. A route that loses its match on one port it is reached on is reported `RouteShadowed` even while it still serves another, and the message names that port.

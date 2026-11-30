@@ -12,6 +12,8 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.opentelemetry.io/otel"
+
+	"github.com/lexfrei/cloudflare-tunnel-gateway-controller/internal/logging"
 )
 
 func discardLogger() *slog.Logger {
@@ -139,41 +141,16 @@ func TestInitConfig_EnvKeyReplacer(t *testing.T) {
 
 func TestSetupLogger_Levels(t *testing.T) {
 	tests := []struct {
-		name     string
-		level    string
-		format   string
-		notEmpty bool
+		name   string
+		level  string
+		format string
+		want   slog.Level
 	}{
-		{
-			name:     "debug_json",
-			level:    "debug",
-			format:   "json",
-			notEmpty: true,
-		},
-		{
-			name:     "info_json",
-			level:    "info",
-			format:   "json",
-			notEmpty: true,
-		},
-		{
-			name:     "warn_text",
-			level:    "warn",
-			format:   "text",
-			notEmpty: true,
-		},
-		{
-			name:     "error_text",
-			level:    "error",
-			format:   "text",
-			notEmpty: true,
-		},
-		{
-			name:     "unknown_level_defaults_to_info",
-			level:    "unknown",
-			format:   "json",
-			notEmpty: true,
-		},
+		{name: "debug_json", level: "debug", format: "json", want: slog.LevelDebug},
+		{name: "info_json", level: "info", format: "json", want: slog.LevelInfo},
+		{name: "empty_is_info", level: "", format: "json", want: slog.LevelInfo},
+		{name: "warn_text", level: "warn", format: "text", want: slog.LevelWarn},
+		{name: "error_text", level: "error", format: "text", want: slog.LevelError},
 	}
 
 	for _, tt := range tests {
@@ -182,18 +159,42 @@ func TestSetupLogger_Levels(t *testing.T) {
 			viper.Set("log-level", tt.level)
 			viper.Set("log-format", tt.format)
 
-			logger := setupLogger()
-
-			assert.NotNil(t, logger)
+			logger, err := setupLogger()
+			require.NoError(t, err)
+			assert.True(t, logger.Enabled(context.Background(), tt.want))
+			assert.False(t, logger.Enabled(context.Background(), tt.want-1))
 		})
 	}
+}
+
+func TestSetupLogger_RejectsAnUnknownLevel(t *testing.T) {
+	viper.Reset()
+	viper.Set("log-level", "verbose")
+
+	logger, err := setupLogger()
+	require.ErrorIs(t, err, logging.ErrUnknownLevel)
+	assert.NotNil(t, logger, "the refusal still needs a logger to report through")
+}
+
+// TestRunController_RefusesAnUnknownLogLevel pins that a typo in --log-level
+// stops the controller before it starts, instead of running at info.
+func TestRunController_RefusesAnUnknownLogLevel(t *testing.T) {
+	viper.Reset()
+	viper.Set("log-level", "verbose")
+
+	err := runController(nil, nil)
+	require.ErrorIs(t, err, logging.ErrUnknownLevel)
+	assert.Contains(t, err.Error(), "--log-level")
+	assert.Contains(t, err.Error(), "debug, info, warn, error")
 }
 
 func TestResolveClusterDomain_Configured(t *testing.T) {
 	viper.Reset()
 	viper.Set("cluster-domain", "custom.local")
 
-	logger := setupLogger()
+	logger, err := setupLogger()
+	require.NoError(t, err)
+
 	domain := resolveClusterDomain(logger)
 
 	assert.Equal(t, "custom.local", domain)
@@ -203,7 +204,9 @@ func TestResolveClusterDomain_AutoDetect(t *testing.T) {
 	viper.Reset()
 	// Don't set cluster-domain, let it auto-detect
 
-	logger := setupLogger()
+	logger, err := setupLogger()
+	require.NoError(t, err)
+
 	domain := resolveClusterDomain(logger)
 
 	// Should either auto-detect or fallback to default

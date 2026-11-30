@@ -141,17 +141,11 @@ func Execute() error {
 	return errors.Wrap(rootCmd.Execute(), "command execution failed")
 }
 
-func setupLogger() *slog.Logger {
-	level := slog.LevelInfo
-
-	switch viper.GetString("log-level") {
-	case "debug":
-		level = slog.LevelDebug
-	case "warn":
-		level = slog.LevelWarn
-	case "error":
-		level = slog.LevelError
-	}
+// setupLogger builds the controller's logger at the --log-level it names. On
+// an unknown level it returns the error with a logger at info, to report the
+// refusal through.
+func setupLogger() (*slog.Logger, error) {
+	level, levelErr := logging.ParseLevel(viper.GetString("log-level"))
 
 	opts := &slog.HandlerOptions{
 		Level: level,
@@ -167,12 +161,17 @@ func setupLogger() *slog.Logger {
 	// Wrap with TraceHandler for automatic OpenTelemetry trace ID injection
 	handler = logging.NewTraceHandler(handler)
 
-	return slog.New(handler)
+	return slog.New(handler), errors.Wrap(levelErr, "--log-level")
 }
 
-//nolint:noinlineerr // inline error handling is fine here
 func runController(_ *cobra.Command, _ []string) error {
-	logger := setupLogger()
+	logger, err := setupLogger()
+	if err != nil {
+		logger.Error("refusing to start with a broken log level configuration", "error", err)
+
+		return err
+	}
+
 	slog.SetDefault(logger)
 	ctrl.SetLogger(logr.FromSlogHandler(logger.Handler()))
 
@@ -187,7 +186,16 @@ func runController(_ *cobra.Command, _ []string) error {
 	shutdownTracing := setupTracing(ctx, logger, tracingEnabled)
 	defer shutdownTracing()
 
-	cfg := controller.Config{
+	cfg := controllerConfig(logger, tracingEnabled)
+
+	err = controller.Run(ctx, &cfg)
+
+	return errors.Wrap(err, "failed to run controller")
+}
+
+// controllerConfig reads the manager's configuration from the flags.
+func controllerConfig(logger *slog.Logger, tracingEnabled bool) controller.Config {
+	return controller.Config{
 		ClusterDomain:  resolveClusterDomain(logger),
 		ControllerName: viper.GetString("controller-name"),
 		MetricsAddr:    viper.GetString("metrics-addr"),
@@ -223,12 +231,6 @@ func runController(_ *cobra.Command, _ []string) error {
 		ControllerPodSelector:              viper.GetString("controller-pod-selector"),
 		RenderNetworkPolicy:                viper.GetBool("render-network-policy"),
 	}
-
-	if err := controller.Run(ctx, &cfg); err != nil {
-		return errors.Wrap(err, "failed to run controller")
-	}
-
-	return nil
 }
 
 // setupTracing installs a global OpenTelemetry TracerProvider + propagator via

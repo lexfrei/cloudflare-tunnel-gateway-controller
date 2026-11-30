@@ -10,7 +10,7 @@ This document describes all configuration options for the controller binary. For
 | `--cluster-domain` | `CF_CLUSTER_DOMAIN` | (auto-detect) | Kubernetes cluster domain. Also appended to any `--proxy-endpoints` host ending in `.svc` |
 | `--metrics-addr` | `CF_METRICS_ADDR` | `:8080` | Metrics endpoint address |
 | `--health-addr` | `CF_HEALTH_ADDR` | `:8081` | Health probe endpoint address |
-| `--log-level` | `CF_LOG_LEVEL` | `info` | Log level (debug, info, warn, error) |
+| `--log-level` | `CF_LOG_LEVEL` | `info` | Log level (`debug`, `info`, `warn`, `error`); any other value refuses to start |
 | `--log-format` | `CF_LOG_FORMAT` | `json` | Log format (json, text) |
 | `--leader-elect` | `CF_LEADER_ELECT` | `false` | Enable leader election for HA |
 | `--leader-election-namespace` | `CF_LEADER_ELECTION_NAMESPACE` | | Namespace for leader election lease |
