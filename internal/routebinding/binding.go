@@ -37,6 +37,11 @@ type BindingResult struct {
 	Reason           gatewayv1.RouteConditionReason
 	Message          string
 	MatchedListeners []gatewayv1.SectionName
+	// RefusedListeners names the listeners that select the route but refuse
+	// it for their pre-routing filters. The route is not served through
+	// them, but it is attached to them for AttachedRoutes, which follows
+	// allowedRoutes and parentRefs whatever the listener's status.
+	RefusedListeners []gatewayv1.SectionName
 }
 
 // ValidateBinding validates whether a route can bind to a gateway's listeners.
@@ -60,7 +65,7 @@ func (v *Validator) ValidateBinding(
 
 	listeners := gateway.Spec.Listeners
 
-	matched, rejectionReason, invalid, detail, err := findMatchingEntries(
+	outcome, err := findMatchingEntries(
 		"listener",
 		len(listeners),
 		func(i int) (gatewayv1.SectionName, gatewayv1.PortNumber) {
@@ -72,13 +77,13 @@ func (v *Validator) ValidateBinding(
 		route.SectionName,
 		route.Port,
 	)
-	v.logUnevaluatedListeners(ctx, route, "Gateway "+gateway.Namespace+"/"+gateway.Name, detail)
+	v.logUnevaluatedListeners(ctx, route, "Gateway "+gateway.Namespace+"/"+gateway.Name, outcome.detail)
 
-	if err != nil && len(matched) == 0 {
+	if err != nil && len(outcome.matched) == 0 {
 		return BindingResult{}, err
 	}
 
-	result := makeBindingResult(matched, rejectionReason, invalid)
+	result := makeBindingResult(&outcome)
 	result.Incomplete = err != nil
 
 	return result, nil
@@ -99,29 +104,56 @@ func (v *Validator) logUnevaluatedListeners(ctx context.Context, route *RouteInf
 		"listeners could not be evaluated for a route", "route", name, "parent", parent, "detail", detail)
 }
 
-// makeBindingResult turns the tuple returned by findMatchingEntries into a
-// public BindingResult, applying the standard Accepted=True/Reason=Accepted
-// treatment when at least one entry matched. invalid names the entries that
-// could not be evaluated; the status message names them without their errors.
-func makeBindingResult(
-	matched []gatewayv1.SectionName,
-	rejectionReason gatewayv1.RouteConditionReason,
-	invalid []string,
-) BindingResult {
-	if len(matched) == 0 {
+// entryMatch is what findMatchingEntries found. invalid names the entries
+// that refused the route and why, for the status message, without their
+// errors; logged collects the errors for the log and detail joins them.
+type entryMatch struct {
+	matched []gatewayv1.SectionName
+	refused []gatewayv1.SectionName
+	reason  gatewayv1.RouteConditionReason
+	invalid []string
+	logged  []string
+	detail  string
+}
+
+// decidedRefusal reports an entry error that is a property of the entry
+// itself, so the entry refuses the route instead of staying undecided.
+func decidedRefusal(err error) bool {
+	return errors.Is(err, errInvalidSelector) || errors.Is(err, errListenerFilters)
+}
+
+// refuse records an entry that refused the route for a property of its own.
+// A filters refusal is not logged: the listener's own status reports it.
+func (m *entryMatch) refuse(entryKind string, name gatewayv1.SectionName, err error) {
+	m.invalid = append(m.invalid, fmt.Sprintf("%s %q %s", entryKind, name, refusalPhrase(err)))
+
+	if errors.Is(err, errListenerFilters) {
+		m.refused = append(m.refused, name)
+
+		return
+	}
+
+	m.logged = append(m.logged, fmt.Sprintf("%s %q: %v", entryKind, name, err))
+}
+
+// makeBindingResult turns an entryMatch into a public BindingResult, applying
+// the standard Accepted=True/Reason=Accepted treatment when at least one
+// entry matched.
+func makeBindingResult(outcome *entryMatch) BindingResult {
+	if len(outcome.matched) == 0 {
 		var message strings.Builder
 
-		message.WriteString(getReasonMessage(rejectionReason))
+		message.WriteString(getReasonMessage(outcome.reason))
 
-		for _, name := range invalid {
-			fmt.Fprintf(&message, "; %s has an invalid allowedRoutes selector", name)
+		for _, name := range outcome.invalid {
+			message.WriteString("; " + name)
 		}
 
 		return BindingResult{
 			Accepted:         false,
-			Reason:           rejectionReason,
+			Reason:           outcome.reason,
 			Message:          message.String(),
-			MatchedListeners: nil,
+			RefusedListeners: outcome.refused,
 		}
 	}
 
@@ -129,7 +161,8 @@ func makeBindingResult(
 		Accepted:         true,
 		Reason:           gatewayv1.RouteReasonAccepted,
 		Message:          routeAcceptedMessage,
-		MatchedListeners: matched,
+		MatchedListeners: outcome.matched,
+		RefusedListeners: outcome.refused,
 	}
 }
 
@@ -140,12 +173,14 @@ func makeBindingResult(
 // matches, the last observed non-accepted reason is the rejection reason, and
 // NoMatchingParent is reserved for a sectionName or port that no entry has.
 //
-// An entry with an unparseable namespace selector admits nothing. Its error is
-// returned in detail, and, when no entry matched, its name in invalid. It does
-// not stop the loop: the error belongs to that entry, and a sibling entry may
-// still admit the route. Any other evaluation error, such as a failed namespace
-// read, leaves that entry undecided: it is added to detail, the loop goes on,
-// and the first such error is returned with whatever the other entries matched.
+// An entry with an unparseable namespace selector admits nothing. Its error
+// is returned in detail, and, when no entry matched, its name and cause in
+// invalid. An entry that would admit the route but for its pre-routing
+// filters is refused the same way, without a log entry, and is also listed in
+// refused. Neither stops the loop: a sibling entry may still admit the route.
+// Any other evaluation error, such as a failed namespace read, leaves that
+// entry undecided: it is added to detail, the loop goes on, and the first
+// such error is returned with whatever the other entries matched.
 func findMatchingEntries(
 	entryKind string,
 	count int,
@@ -153,16 +188,14 @@ func findMatchingEntries(
 	accept func(int) (gatewayv1.RouteConditionReason, error),
 	routeSectionName *gatewayv1.SectionName,
 	routePort *gatewayv1.PortNumber,
-) ([]gatewayv1.SectionName, gatewayv1.RouteConditionReason, []string, string, error) {
+) (entryMatch, error) {
 	if count == 0 {
-		return nil, gatewayv1.RouteReasonNoMatchingParent, nil, "", nil
+		return entryMatch{reason: gatewayv1.RouteReasonNoMatchingParent}, nil
 	}
 
 	var (
-		matched             []gatewayv1.SectionName
+		outcome             entryMatch
 		lastRejectionReason gatewayv1.RouteConditionReason
-		invalid             []string
-		entryErrors         []string
 		readErr             error
 	)
 
@@ -174,9 +207,9 @@ func findMatchingEntries(
 		}
 
 		reason, err := accept(i)
-		if err != nil && !errors.Is(err, errInvalidSelector) {
+		if err != nil && !decidedRefusal(err) {
 			err = fmt.Errorf("%s %q: %w", entryKind, name, err)
-			entryErrors = append(entryErrors, err.Error())
+			outcome.logged = append(outcome.logged, err.Error())
 
 			if readErr == nil {
 				readErr = err
@@ -188,24 +221,25 @@ func findMatchingEntries(
 		if err != nil {
 			reason = gatewayv1.RouteReasonNotAllowedByListeners
 
-			invalid = append(invalid, fmt.Sprintf("%s %q", entryKind, name))
-			entryErrors = append(entryErrors, fmt.Sprintf("%s %q: %v", entryKind, name, err))
+			outcome.refuse(entryKind, name, err)
 		}
 
 		if reason == gatewayv1.RouteReasonAccepted {
-			matched = append(matched, name)
+			outcome.matched = append(outcome.matched, name)
 		} else {
 			lastRejectionReason = reason
 		}
 	}
 
-	detail := strings.Join(entryErrors, "; ")
+	outcome.detail = strings.Join(outcome.logged, "; ")
 
-	if len(matched) > 0 {
-		return matched, "", nil, detail, readErr
+	if len(outcome.matched) > 0 {
+		return outcome, readErr
 	}
 
-	return nil, cmp.Or(lastRejectionReason, gatewayv1.RouteReasonNoMatchingParent), invalid, detail, readErr
+	outcome.reason = cmp.Or(lastRejectionReason, gatewayv1.RouteReasonNoMatchingParent)
+
+	return outcome, readErr
 }
 
 // listenerAcceptsRoute checks if a single listener accepts the route.
@@ -217,7 +251,7 @@ func (v *Validator) listenerAcceptsRoute(
 	route *RouteInfo,
 ) (gatewayv1.RouteConditionReason, error) {
 	return v.evaluateListenerBinding(
-		ctx, listener.Hostname, listener.AllowedRoutes, listener.Protocol,
+		ctx, listener.Hostname, listener.AllowedRoutes, listener.Protocol, listener.Filters,
 		gatewayNamespace, route,
 	)
 }
@@ -225,12 +259,13 @@ func (v *Validator) listenerAcceptsRoute(
 // evaluateListenerBinding is the shared listener-vs-route check used by both
 // Gateway listeners and ListenerSet entries. The two carry different concrete
 // types (Listener vs ListenerEntry) but only the same set of fields matter
-// for binding: hostname, allowedRoutes, and protocol.
+// for binding: hostname, allowedRoutes, protocol, and filters.
 func (v *Validator) evaluateListenerBinding(
 	ctx context.Context,
 	listenerHostname *gatewayv1.Hostname,
 	allowedRoutes *gatewayv1.AllowedRoutes,
 	protocol gatewayv1.ProtocolType,
+	filters *gatewayv1.ListenerFilters,
 	parentNamespace string,
 	route *RouteInfo,
 ) (gatewayv1.RouteConditionReason, error) {
@@ -251,7 +286,23 @@ func (v *Validator) evaluateListenerBinding(
 		return gatewayv1.RouteReasonNotAllowedByListeners, nil
 	}
 
+	// Checked last: only a route the listener selects is attached to it, and
+	// refused for the filters.
+	if ListenerFiltersSet(filters) {
+		return "", errListenerFilters
+	}
+
 	return gatewayv1.RouteReasonAccepted, nil
+}
+
+// refusalPhrase says why a listener refused every route, for route status.
+// It names the cause and never quotes the listener's spec.
+func refusalPhrase(err error) string {
+	if errors.Is(err, errListenerFilters) {
+		return "sets pre-routing filters, which this controller does not support"
+	}
+
+	return "has an invalid allowedRoutes selector"
 }
 
 // getReasonMessage returns a human-readable message for a route condition reason.

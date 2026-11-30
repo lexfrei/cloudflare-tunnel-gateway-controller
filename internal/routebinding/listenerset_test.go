@@ -475,3 +475,42 @@ func TestValidateBindingForListenerSet_InvalidSelectorNamesTheEntry(t *testing.T
 	assert.False(t, result.Accepted)
 	assert.Contains(t, result.Message, `ListenerSet entry "broken" has an invalid allowedRoutes selector`)
 }
+
+// TestValidateBindingForListenerSet_FilteredEntryAdmitsNoRoute is the
+// ListenerSet counterpart of TestValidateBinding_FilteredListenerAdmitsNoRoute.
+func TestValidateBindingForListenerSet_FilteredEntryAdmitsNoRoute(t *testing.T) {
+	t.Parallel()
+
+	fromAll := gatewayv1.NamespacesFromAll
+	allowAll := &gatewayv1.AllowedRoutes{Namespaces: &gatewayv1.RouteNamespaces{From: &fromAll}}
+
+	listenerSet := &gatewayv1.ListenerSet{
+		ObjectMeta: metav1.ObjectMeta{Name: "ls", Namespace: "infra"},
+		Spec: gatewayv1.ListenerSetSpec{Listeners: []gatewayv1.ListenerEntry{
+			{
+				Name: "filtered", Port: 80, Protocol: gatewayv1.HTTPProtocolType, AllowedRoutes: allowAll,
+				Filters: &gatewayv1.ListenerFilters{Requests: []gatewayv1.ListenerFilter{{
+					Type:         gatewayv1.ListenerFilterExtensionRef,
+					ExtensionRef: &gatewayv1.LocalObjectReference{Group: "example.com", Kind: "Plugin", Name: "p"},
+				}}},
+			},
+			{Name: "plain", Port: 8080, Protocol: gatewayv1.HTTPProtocolType, AllowedRoutes: allowAll},
+		}},
+	}
+	validator := NewValidator(setupFakeClient())
+
+	result, err := validator.ValidateBindingForListenerSet(context.Background(), listenerSet,
+		&RouteInfo{Namespace: "apps", Kind: KindHTTPRoute})
+	require.NoError(t, err)
+	assert.True(t, result.Accepted)
+	assert.Equal(t, []gatewayv1.SectionName{"plain"}, result.MatchedListeners)
+
+	section := gatewayv1.SectionName("filtered")
+	result, err = validator.ValidateBindingForListenerSet(context.Background(), listenerSet,
+		&RouteInfo{Namespace: "apps", Kind: KindHTTPRoute, SectionName: &section})
+	require.NoError(t, err)
+	assert.False(t, result.Accepted)
+	assert.Equal(t, gatewayv1.RouteReasonNotAllowedByListeners, result.Reason)
+	assert.Contains(t, result.Message, `ListenerSet entry "filtered"`)
+	assert.Contains(t, result.Message, "filters")
+}

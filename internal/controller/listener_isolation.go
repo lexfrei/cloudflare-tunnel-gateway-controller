@@ -96,7 +96,7 @@ func programmedListeners(
 		listener := &view.merged.Listeners[idx]
 		value := proxyListener(listener.Hostname, listener.Port, listener.Protocol)
 
-		if admitsRoutes(listener) && !slices.Contains(listeners, value) {
+		if ownsHosts(listener) && !slices.Contains(listeners, value) {
 			listeners = append(listeners, value)
 		}
 	}
@@ -104,11 +104,12 @@ func programmedListeners(
 	return listeners, true
 }
 
-// admitsRoutes reports whether a merged listener is one routes can attach to,
-// which is what makes it own its hosts. A conflicted listener, one whose
-// protocol has no data plane here and one whose namespace selector does not
-// parse are not Accepted and admit no route.
-func admitsRoutes(listener *listenermerge.MergedListener) bool {
+// ownsHosts reports whether a merged listener owns its hosts for listener
+// isolation. A conflicted listener, one whose protocol has no data plane here
+// and one whose namespace selector does not parse are not Accepted and own
+// nothing. A listener refused for its pre-routing filters admits no route but
+// keeps its hosts, so a sibling's routes cannot serve them without the filter.
+func ownsHosts(listener *listenermerge.MergedListener) bool {
 	return listener.ConflictReason == "" &&
 		listenermerge.ServableProtocol(listener.Protocol) &&
 		!routebinding.NamespaceSelectorInvalid(listener.AllowedRoutes)

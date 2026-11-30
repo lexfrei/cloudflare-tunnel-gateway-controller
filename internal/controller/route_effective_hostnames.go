@@ -464,7 +464,7 @@ func gatewayEffectiveHostnames(
 	}
 
 	if !result.Accepted {
-		return nil, incompleteBindingError(result)
+		return nil, incompleteBindingError(&result)
 	}
 
 	byName := make(map[gatewayv1.SectionName]sectionListener, len(gateway.Spec.Listeners))
@@ -474,7 +474,7 @@ func gatewayEffectiveHostnames(
 	}
 
 	return effectiveHostnamesForSections(result.MatchedListeners, byName, routeInfo.Hostnames,
-		client.ObjectKeyFromObject(&gateway).String()), incompleteBindingError(result)
+		client.ObjectKeyFromObject(&gateway).String()), incompleteBindingError(&result)
 }
 
 // errListenerNotEvaluated reports a binding that left out a listener the
@@ -482,7 +482,7 @@ func gatewayEffectiveHostnames(
 // with it may be missing that listener's.
 var errListenerNotEvaluated = errors.New("a listener the parentRef selects could not be evaluated; the binding pass logs the error")
 
-func incompleteBindingError(result routebinding.BindingResult) error {
+func incompleteBindingError(result *routebinding.BindingResult) error {
 	if result.Incomplete {
 		return errListenerNotEvaluated
 	}
@@ -522,7 +522,7 @@ func listenerSetEffectiveHostnames(
 	}
 
 	return effectiveHostnamesForSections(matched, byName, routeInfo.Hostnames,
-		listenerSetParentKey(&listenerSet).String()), incompleteBindingError(result)
+		listenerSetParentKey(&listenerSet).String()), incompleteBindingError(&result)
 }
 
 // gatewayOwnedElsewhere reports whether the Gateway's GatewayClass names a

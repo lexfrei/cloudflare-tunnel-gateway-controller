@@ -731,3 +731,68 @@ func TestValidateBinding_UnevaluatedListenerLogLevel(t *testing.T) {
 		})
 	}
 }
+
+// TestValidateBinding_FilteredListenerAdmitsNoRoute pins that a listener with
+// pre-routing filters admits no route, since the proxy cannot run them: a
+// route naming it is rejected with a message naming the listener and the
+// field, and a route with no sectionName binds only to the sibling listener.
+func TestValidateBinding_FilteredListenerAdmitsNoRoute(t *testing.T) {
+	t.Parallel()
+
+	filters := &gatewayv1.ListenerFilters{Requests: []gatewayv1.ListenerFilter{{
+		Type:         gatewayv1.ListenerFilterExtensionRef,
+		ExtensionRef: &gatewayv1.LocalObjectReference{Group: "example.com", Kind: "Plugin", Name: "p"},
+	}}}
+	gateway := &gatewayv1.Gateway{
+		ObjectMeta: metav1.ObjectMeta{Name: "gw", Namespace: "apps"},
+		Spec: gatewayv1.GatewaySpec{Listeners: []gatewayv1.Listener{
+			{Name: "filtered", Port: 80, Protocol: gatewayv1.HTTPProtocolType, Filters: filters},
+			{Name: "plain", Port: 8080, Protocol: gatewayv1.HTTPProtocolType},
+		}},
+	}
+	validator := NewValidator(setupFakeClient())
+
+	result, err := validator.ValidateBinding(context.Background(), gateway, &RouteInfo{Namespace: "apps", Kind: KindHTTPRoute})
+	require.NoError(t, err)
+	assert.True(t, result.Accepted)
+	assert.Equal(t, []gatewayv1.SectionName{"plain"}, result.MatchedListeners)
+	assert.Equal(t, []gatewayv1.SectionName{"filtered"}, result.RefusedListeners,
+		"the route is attached to the filtered listener for AttachedRoutes")
+
+	section := gatewayv1.SectionName("filtered")
+	result, err = validator.ValidateBinding(context.Background(), gateway,
+		&RouteInfo{Namespace: "apps", Kind: KindHTTPRoute, SectionName: &section})
+	require.NoError(t, err)
+	assert.False(t, result.Accepted)
+	assert.Equal(t, gatewayv1.RouteReasonNotAllowedByListeners, result.Reason)
+	assert.Contains(t, result.Message, `listener "filtered"`)
+	assert.Contains(t, result.Message, "filters")
+}
+
+// TestValidateBinding_FilteredListenerRefusesOnlySelectedRoutes pins that a
+// filtered listener lists a route as refused only when it would otherwise
+// select it: a route whose hostnames miss the listener is not attached to it.
+func TestValidateBinding_FilteredListenerRefusesOnlySelectedRoutes(t *testing.T) {
+	t.Parallel()
+
+	guarded := gatewayv1.Hostname("guarded.example.com")
+	gateway := &gatewayv1.Gateway{
+		ObjectMeta: metav1.ObjectMeta{Name: "gw", Namespace: "apps"},
+		Spec: gatewayv1.GatewaySpec{Listeners: []gatewayv1.Listener{
+			{
+				Name: "filtered", Port: 80, Protocol: gatewayv1.HTTPProtocolType, Hostname: &guarded,
+				Filters: &gatewayv1.ListenerFilters{Requests: []gatewayv1.ListenerFilter{{
+					Type:         gatewayv1.ListenerFilterExtensionRef,
+					ExtensionRef: &gatewayv1.LocalObjectReference{Group: "example.com", Kind: "Plugin", Name: "p"},
+				}}},
+			},
+			{Name: "plain", Port: 8080, Protocol: gatewayv1.HTTPProtocolType},
+		}},
+	}
+
+	result, err := NewValidator(setupFakeClient()).ValidateBinding(context.Background(), gateway,
+		&RouteInfo{Namespace: "apps", Kind: KindHTTPRoute, Hostnames: []gatewayv1.Hostname{"other.example.com"}})
+	require.NoError(t, err)
+	assert.Equal(t, []gatewayv1.SectionName{"plain"}, result.MatchedListeners)
+	assert.Empty(t, result.RefusedListeners)
+}

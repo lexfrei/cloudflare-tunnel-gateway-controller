@@ -158,7 +158,7 @@ func (v *Validator) ValidateBindingForListenerSet(
 ) (BindingResult, error) {
 	entries := listenerSet.Spec.Listeners
 
-	matched, rejectionReason, invalid, detail, err := findMatchingEntries(
+	outcome, err := findMatchingEntries(
 		"ListenerSet entry",
 		len(entries),
 		func(i int) (gatewayv1.SectionName, gatewayv1.PortNumber) {
@@ -168,20 +168,20 @@ func (v *Validator) ValidateBindingForListenerSet(
 			entry := &entries[i]
 
 			return v.evaluateListenerBinding(
-				ctx, entry.Hostname, entry.AllowedRoutes, entry.Protocol,
+				ctx, entry.Hostname, entry.AllowedRoutes, entry.Protocol, entry.Filters,
 				listenerSet.Namespace, route,
 			)
 		},
 		route.SectionName,
 		route.Port,
 	)
-	v.logUnevaluatedListeners(ctx, route, "ListenerSet "+listenerSet.Namespace+"/"+listenerSet.Name, detail)
+	v.logUnevaluatedListeners(ctx, route, "ListenerSet "+listenerSet.Namespace+"/"+listenerSet.Name, outcome.detail)
 
-	if err != nil && len(matched) == 0 {
+	if err != nil && len(outcome.matched) == 0 {
 		return BindingResult{}, err
 	}
 
-	result := makeBindingResult(matched, rejectionReason, invalid)
+	result := makeBindingResult(&outcome)
 	result.Incomplete = err != nil
 
 	return result, nil
