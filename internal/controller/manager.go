@@ -318,27 +318,7 @@ func Run(ctx context.Context, cfg *Config) error {
 		},
 	}
 
-	// Scope the Secret cache to the configured namespaces: with
-	// per-Gateway planes off, the chart grants Secret reads through namespaced
-	// Roles instead of a cluster-wide rule, and the informers must match —
-	// a cluster-wide Secret watch would be Forbidden at runtime, and a scoped
-	// RBAC with an unscoped cache would still hold every Secret the API
-	// returns. A cached read outside the list fails closed.
-	if namespaces := secretCacheNamespaces(cfg.SecretNamespaces); namespaces != nil {
-		mgrOptions.Cache = cache.Options{
-			ByObject: map[client.Object]cache.ByObject{
-				&corev1.Secret{}: {Namespaces: namespaces},
-			},
-		}
-		// An out-of-scope cached read must be a deterministic NotFound-style
-		// refusal of the reference, isolated to the Gateway/route that made
-		// it — not the cache's plain error, which every consumer would treat
-		// as transient and retry forever (see newSecretScopeClientFunc).
-		mgrOptions.NewClient = newSecretScopeClientFunc(namespaces)
-
-		logger.Info("secret cache scoped to explicit namespaces",
-			"namespaces", slices.Sorted(maps.Keys(namespaces)))
-	}
+	scopeSecretCache(&mgrOptions, cfg.SecretNamespaces, logger)
 
 	if cfg.LeaderElect {
 		mgrOptions.LeaderElection = true
@@ -831,6 +811,33 @@ func setupGatewayInfraReconciler(
 	}
 
 	return gatewayInfraReconciler, nil
+}
+
+// scopeSecretCache scopes the manager's Secret cache to the configured
+// namespaces; an empty list leaves options untouched. With per-Gateway planes
+// off, the chart grants Secret reads through namespaced Roles instead of a
+// cluster-wide rule, and the informers must match — a cluster-wide Secret
+// watch would be Forbidden at runtime. A cached read outside the list fails
+// closed.
+func scopeSecretCache(options *ctrl.Options, configured []string, logger logr.Logger) {
+	namespaces := secretCacheNamespaces(configured)
+	if namespaces == nil {
+		return
+	}
+
+	options.Cache = cache.Options{
+		ByObject: map[client.Object]cache.ByObject{
+			&corev1.Secret{}: {Namespaces: namespaces},
+		},
+	}
+	// An out-of-scope cached read must be a deterministic NotFound-style
+	// refusal of the reference, isolated to the Gateway/route that made
+	// it — not the cache's plain error, which every consumer would treat
+	// as transient and retry forever (see newSecretScopeClientFunc).
+	options.NewClient = newSecretScopeClientFunc(namespaces)
+
+	logger.Info("secret cache scoped to explicit namespaces",
+		"namespaces", slices.Sorted(maps.Keys(namespaces)))
 }
 
 // secretCacheNamespaces builds the cache.ByObject namespace set for a scoped
