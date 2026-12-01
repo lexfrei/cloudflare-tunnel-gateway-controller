@@ -3,7 +3,11 @@ package controller
 import (
 	"testing"
 
+	"github.com/go-logr/logr"
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+	corev1 "k8s.io/api/core/v1"
+	ctrl "sigs.k8s.io/controller-runtime"
 )
 
 // TestSecretCacheNamespaces pins the scoped-cache construction:
@@ -32,4 +36,29 @@ func TestSecretCacheNamespaces(t *testing.T) {
 	assert.Len(t, env, 3)
 	assert.Contains(t, env, "tenant-a", "comma-joined env values must split into namespaces")
 	assert.Contains(t, env, "tenant-b")
+}
+
+// TestScopeSecretCache pins the manager wiring: no list leaves the options
+// alone (cluster-wide cache, stock client), and a list installs both the
+// Secret-only scoped cache and the out-of-scope-aware client together, since
+// either one without the other is the broken half-state.
+func TestScopeSecretCache(t *testing.T) {
+	t.Setenv("CONTROLLER_NAMESPACE", "cf-system")
+
+	var untouched ctrl.Options
+	scopeSecretCache(&untouched, nil, logr.Discard())
+	assert.Nil(t, untouched.Cache.ByObject, "no list keeps the cluster-wide cache")
+	assert.Nil(t, untouched.NewClient, "no list keeps the stock client")
+
+	var scoped ctrl.Options
+	scopeSecretCache(&scoped, []string{"tenant-a"}, logr.Discard())
+	require.Len(t, scoped.Cache.ByObject, 1)
+
+	for obj, byObject := range scoped.Cache.ByObject {
+		assert.IsType(t, &corev1.Secret{}, obj, "only Secrets are scoped")
+		assert.Contains(t, byObject.Namespaces, "tenant-a")
+		assert.Contains(t, byObject.Namespaces, "cf-system")
+	}
+
+	assert.NotNil(t, scoped.NewClient, "a scoped cache needs the scope-aware client")
 }
