@@ -407,6 +407,8 @@ What actually gets exercised against a real Cloudflare Tunnel, and by which suit
 | ListenerSet `allowedListeners` Selector delegation | e2e (`TestListenerSetSelectorDelegation`) | matching namespace accepted, non-matching rejected `NotAllowed` |
 | Hostname-ownership ValidatingAdmissionPolicy | e2e (`TestHostnameOwnershipPolicyEndToEnd`) | chart-rendered artifact; shared vector table with the controller-layer unit tests |
 | Hostname-ownership controller layer | unit (`internal/hostnameownership`, `route_syncer_ownership_test.go`) | same vector table as the admission e2e — drift guard |
+| Listener hostname ownership, admission | e2e (`TestListenerHostnameOwnershipPolicyEndToEnd`) | dry-run Gateway and ListenerSet writes against the chart-rendered policy; shared `ListenerVectors` table |
+| Listener hostname ownership, controller | unit (`internal/hostnameownership`, `internal/routebinding`, `listener_hostname_ownership_test.go`) | listener status, route binding and listener isolation |
 | Proxy data-plane metrics (`/metrics`, merged cloudflared exposition) | e2e (`TestProxyMetricsEndpoint`) | counters asserted after live tunnel traffic |
 | Per-Gateway data plane (render, Programmed gating, traffic, GC) | e2e (`TestPerGatewayDataPlaneEndToEnd`) | reuses the suite tunnel (same-tunnel union path); distinct-tunnel isolation is unit-tested (`route_syncer_partition_sync_test.go`) |
 | Tunnel-ownership refusal (class tunnel claimed by a dedicated Gateway) | unit (`internal/tunnelownership`) + e2e (`TestTunnelOwnershipRefusesClassTunnelClaim`) | the e2e turns `allowSharedTunnels` off for its own duration, so it relies on the live e2e tests running serially |

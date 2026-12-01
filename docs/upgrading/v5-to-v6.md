@@ -97,6 +97,21 @@ A rule with `retry` no longer retries a transport error that may follow a reques
 
 Affected: routes with `retry` whose backends reset connections or answer slower than `timeouts.backendRequest`, and that relied on a retry to hide it. `cftunnel_proxy_backend_retries_total{reason=~"timeout|other"}` approximates how often v5 retried such failures. On v6 that counter counts only failures the backend never received. Before upgrading, have such a backend answer a status listed in `codes`, such as `503`, instead of dropping the connection, or raise `timeouts.backendRequest` above its slowest answer. An HTTP/1 backend whose keep-alive idle timeout is shorter than the proxy's 90 seconds can close a connection just as a request goes out on it; raise that timeout above 90 seconds. A request that should run again after a timeout has to be retried by the client, which knows whether it is safe to repeat.
 
+## Breaking: hostname ownership covers listener hostnames
+
+With `hostnameOwnershipPolicy.enabled`, listener hostnames are policed like route hostnames. A Gateway listener or ListenerSet entry whose hostname falls outside the suffix label of its own namespace, or that sets a hostname in a policed namespace without the label, is refused (`Accepted=False` with reason `HostnameNotPermitted`, `Programmed=False` with reason `Invalid`). It serves no route and owns no host, and the admission policy denies creating or updating such a Gateway or ListenerSet, a change to its labels or annotations alone included; one already being deleted is let through while its listeners stay unchanged, so its finalizers can be removed. A listener without a hostname is not affected. On v5 only route hostnames were policed.
+
+Affected: installs with the policy enabled whose in-scope namespaces hold a Gateway or ListenerSet with hostnamed listeners outside the namespace's label, typically a shared Gateway with `*.example.com` in an unlabelled namespace under the default selector `{}`. Before upgrading, list the hostnamed listeners and the suffix label of each namespace:
+
+```bash
+kubectl get gateways.gateway.networking.k8s.io,listenersets.gateway.networking.k8s.io --all-namespaces --output json \
+  | jq --raw-output '.items[] | .metadata.namespace as $namespace | "\(.kind)/\(.metadata.name)" as $object
+      | .spec.listeners[]? | select(.hostname) | [$namespace, $object, .name, .hostname] | @tsv'
+kubectl get namespaces --label-columns cf.k8s.lex.la/hostname-suffix
+```
+
+Give every such namespace a suffix label that covers its listener hostnames, or exclude it with `hostnameOwnershipPolicy.namespaceSelector`. With a custom `hostnameOwnershipPolicy.labelKey`, use that key in the second command.
+
 ## Behaviour change: shadowed routes are reported per port and scheme
 
 Shadowing is computed per port and scheme. Two routes with the same match on listeners of different ports, or on an `HTTP` and an `HTTPS` listener, no longer shadow each other. A route that loses its match on one port it is reached on is reported `RouteShadowed` even while it still serves another, and the message names that port.
