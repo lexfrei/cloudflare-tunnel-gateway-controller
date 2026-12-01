@@ -2237,7 +2237,7 @@ func (s *RouteSyncer) bindOneParent(
 		Port:        ref.Port,
 	}
 
-	binding, err := resolveRouteParentBinding(ctx, s.Client, s.bindingValidator, s.ControllerName, ref, routeNamespace, routeInfo, views)
+	binding, err := resolveRouteParentBinding(ctx, s.Client, s.bindingValidator.WithListenerHostnamePolicy(s.HostnameOwnership), s.ControllerName, ref, routeNamespace, routeInfo, views)
 	if err != nil {
 		route := routeNamespace + "/" + routeName
 		level := s.logRepeats.Level(fmt.Sprintf("%s %s/%d", kind, route, refIdx), err.Error(), slog.LevelError)

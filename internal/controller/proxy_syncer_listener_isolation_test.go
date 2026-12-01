@@ -351,11 +351,11 @@ func TestProgrammedListeners_UnreadableGatewayIsLeftOut(t *testing.T) {
 	t.Parallel()
 
 	cli := isolationClient(t)
-	_, ok := programmedListeners(context.Background(), cli, nil, "infra/missing")
+	_, ok := programmedListeners(context.Background(), cli, nil, nil, "infra/missing")
 	assert.False(t, ok)
 
 	rules := []proxy.RouteRule{{Listeners: map[string][]proxy.Listener{"infra/missing": {{Hostname: "*.example.com"}}}}}
-	assert.Empty(t, gatewayListeners(context.Background(), cli, nil, rules))
+	assert.Empty(t, gatewayListeners(context.Background(), cli, nil, nil, rules))
 }
 
 // TestProgrammedListeners_UnreadableListenerSetsLeaveGatewayOut pins
@@ -379,7 +379,7 @@ func TestProgrammedListeners_UnreadableListenerSetsLeaveGatewayOut(t *testing.T)
 			},
 		}).Build()
 
-	_, ok := programmedListeners(context.Background(), cli, nil, isolationGatewayKey)
+	_, ok := programmedListeners(context.Background(), cli, nil, nil, isolationGatewayKey)
 	assert.False(t, ok)
 }
 
