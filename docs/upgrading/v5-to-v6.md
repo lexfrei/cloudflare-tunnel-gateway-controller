@@ -107,6 +107,10 @@ A `BackendTLSPolicy` CA reference to a `ClusterTrustBundle` (`group: certificate
 
 The controller needs read access to `clustertrustbundles` for this. The chart adds the rule. With the raw manifests, re-apply `deploy/rbac/role.yaml` before the new image: on a cluster that serves the API, the controller does not start without it.
 
+## Behaviour change: a non-gRPC backend answer becomes a gRPC status
+
+When a backend answers a gRPC request with a response that is not gRPC, such as an HTML 404 page or a bare 503, the proxy now sends the client a gRPC status mapped from the backend's HTTP status, for example `UNIMPLEMENTED` for a 404 and `UNAVAILABLE` for a 503. On v5 it relayed the response as it was, without a `grpc-status`, so the client had to guess a code or saw a stream error. Genuine gRPC responses are not changed. Clients and alerts that matched on that stream error now see the mapped code, and the backend's body no longer reaches the client. The access log and the proxy metrics still record the backend's HTTP status. A gRPC-Web request now gets the plain HTTP status where v5 answered it with a gRPC status in a trailer, which a browser cannot read: for an unmatched route, for a backend that cannot be served, and for a backend the proxy cannot reach or that does not answer in time. [Details and the mapping table](../gateway-api/limitations.md#a-non-grpc-backend-response-to-a-grpc-request).
+
 ## Gateway API bundle v1.7.x
 
 v6 is built against Gateway API v1.7. On a v1.6.x bundle it keeps running, but its GatewayClass reports `SupportedVersion=False` with reason `UnsupportedVersion`. Apply the v1.7.x bundle on the channel you run, as [Prerequisites](../getting-started/prerequisites.md#gateway-api-crds) shows, right before or after `helm upgrade`. Between the two steps the GatewayClass reports `UnsupportedVersion`, which changes nothing that is served.
