@@ -285,3 +285,35 @@ func TestFindRoutesForReferenceGrant_MirrorBackend(t *testing.T) {
 		})
 	}
 }
+
+// TestFindRoutesForReferenceGrant_ExternalAuthBackend pins that a route whose
+// only cross-namespace reference is a rule's ExternalAuth service is
+// re-evaluated when a grant in that namespace, or the Service itself,
+// changes: the grant decides whether the rule is served at all.
+func TestFindRoutesForReferenceGrant_ExternalAuthBackend(t *testing.T) {
+	t.Parallel()
+
+	authNS := gatewayv1.Namespace("auth")
+	route := &gatewayv1.HTTPRoute{
+		ObjectMeta: metav1.ObjectMeta{Name: "r", Namespace: "app"},
+		Spec: gatewayv1.HTTPRouteSpec{Rules: []gatewayv1.HTTPRouteRule{{
+			Filters: []gatewayv1.HTTPRouteFilter{{
+				Type: gatewayv1.HTTPRouteFilterExternalAuth,
+				ExternalAuth: &gatewayv1.HTTPExternalAuthFilter{
+					ExternalAuthProtocol: gatewayv1.HTTPRouteExternalAuthHTTPProtocol,
+					BackendRef:           gatewayv1.BackendObjectReference{Name: "authz", Namespace: &authNS},
+				},
+			}},
+			BackendRefs: []gatewayv1.HTTPBackendRef{{BackendRef: gatewayv1.BackendRef{
+				BackendObjectReference: gatewayv1.BackendObjectReference{Name: "app"},
+			}}},
+		}}},
+	}
+	grant := &gatewayv1beta1.ReferenceGrant{ObjectMeta: metav1.ObjectMeta{Name: "g", Namespace: "auth"}}
+	routes := []Route{HTTPRouteWrapper{route}}
+
+	assert.Len(t, FindRoutesForReferenceGrant(grant, routes), 1)
+
+	authz := &corev1.Service{ObjectMeta: metav1.ObjectMeta{Name: "authz", Namespace: "auth"}}
+	assert.Len(t, FindRoutesForService(authz, routes), 1)
+}

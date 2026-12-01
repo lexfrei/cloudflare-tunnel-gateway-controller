@@ -93,13 +93,19 @@ func matchBackendToPolicy(policy *gatewayv1.BackendTLSPolicy, ref gatewayv1.Back
 }
 
 // httpRouteBackends returns every backend the route sends traffic to,
-// RequestMirror destinations included.
+// RequestMirror destinations and rule ExternalAuth Services included.
 func httpRouteBackends(route *gatewayv1.HTTPRoute) []gatewayv1.BackendObjectReference {
 	var refs []gatewayv1.BackendObjectReference
 
 	for ruleIdx := range route.Spec.Rules {
 		rule := &route.Spec.Rules[ruleIdx]
 		refs = appendMirrors(refs, rule.Filters, httpMirror)
+
+		for filterIdx := range rule.Filters {
+			if auth := rule.Filters[filterIdx].ExternalAuth; auth != nil {
+				refs = append(refs, auth.BackendRef)
+			}
+		}
 
 		for refIdx := range rule.BackendRefs {
 			refs = append(refs, rule.BackendRefs[refIdx].BackendObjectReference)

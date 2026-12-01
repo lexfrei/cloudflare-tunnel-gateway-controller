@@ -1287,6 +1287,24 @@ func TestPolicyMatchesAnyBackend_MirrorDestination(t *testing.T) {
 	assert.True(t, policyMatchesAnyBackend(policy, httpRouteBackends(route), route.Namespace))
 }
 
+// The proxy dials a rule's ExternalAuth Service under the policy that
+// targets it, so that Service counts as one of the route's backends.
+func TestPolicyMatchesAnyBackend_ExternalAuthService(t *testing.T) {
+	t.Parallel()
+
+	route := httpRouteFor("ns", "r", "gw", "primary")
+	route.Spec.Rules[0].Filters = []gatewayv1.HTTPRouteFilter{{
+		Type: gatewayv1.HTTPRouteFilterExternalAuth,
+		ExternalAuth: &gatewayv1.HTTPExternalAuthFilter{
+			ExternalAuthProtocol: gatewayv1.HTTPRouteExternalAuthHTTPProtocol,
+			BackendRef:           gatewayv1.BackendObjectReference{Name: "authz"},
+		},
+	}}
+	policy := backendTLSPolicyFor("ns", "p", "authz", "cm", time.Time{})
+
+	assert.True(t, policyMatchesAnyBackend(policy, httpRouteBackends(route), route.Namespace))
+}
+
 // A backend in another namespace is a different Service from the policy's
 // same-named target, so it must not list the route's Gateway as an ancestor.
 func TestPolicyMatchesAnyBackend_OtherNamespaceBackendDoesNotMatch(t *testing.T) {
