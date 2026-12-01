@@ -571,15 +571,21 @@ func convertFilter(
 		return convertMirrorFilter(ctx, filter.RequestMirror, namespace, clusterDomain, validator, tlsResolver, clientCert, sink), false
 	case gatewayv1.HTTPRouteFilterCORS:
 		return convertCORSFilter(filter.CORS), false
-	case gatewayv1.HTTPRouteFilterExtensionRef, gatewayv1.HTTPRouteFilterExternalAuth:
+	case gatewayv1.HTTPRouteFilterExternalAuth:
+		// The spec defines ExternalAuth for HTTPRouteRule only; on a backendRef
+		// it falls through to the fail-closed path below.
+		if scope == filterScopeRule {
+			return convertExternalAuthRuleFilter(ctx, filter.ExternalAuth, namespace, clusterDomain, validator, tlsResolver, clientCert, sink)
+		}
+	case gatewayv1.HTTPRouteFilterExtensionRef:
 		// Unsupported: handled by the fail-closed path below. Listed explicitly so
 		// the exhaustive linter confirms every enum value is accounted for.
 	}
 
-	// ExtensionRef, ExternalAuth, and any unknown type are unsupported: fail the
-	// rule (or backend) closed and surface it on the route status. A rule-scoped
-	// filter takes the whole rule down; a backend-scoped one only the backend's
-	// traffic fraction.
+	// ExtensionRef, a backend-level ExternalAuth, and any unknown type are
+	// unsupported: fail the rule (or backend) closed and surface it on the
+	// route status. A rule-scoped filter takes the whole rule down; a
+	// backend-scoped one only the backend's traffic fraction.
 	sink.add(
 		DiagnosticAccepted,
 		string(gatewayv1.RouteReasonUnsupportedValue),
@@ -591,6 +597,67 @@ func convertFilter(
 	return nil, true
 }
 
+// convertExternalAuthRuleFilter converts a rule-level ExternalAuth filter, or
+// fails the rule closed with a diagnostic when the proxy cannot run it as
+// written: a protocol or body forwarding it does not implement, a backendRef
+// that is not a Service with a port, or a cross-namespace reference no
+// ReferenceGrant permits. A missing Service is not detected here; the call
+// then fails at request time, which denies.
+func convertExternalAuthRuleFilter(
+	ctx context.Context,
+	auth *gatewayv1.HTTPExternalAuthFilter,
+	namespace, clusterDomain string,
+	validator BackendRefValidator,
+	tlsResolver BackendTLSResolver,
+	clientCert *ClientCertConfig,
+	sink *diagSink,
+) (*RouteFilter, bool) {
+	failClosed := func(target DiagnosticTarget, reason gatewayv1.RouteConditionReason, detail string) (*RouteFilter, bool) {
+		sink.add(target, string(reason), "rule filter ExternalAuth "+detail+"; matching requests receive HTTP 500.", true)
+
+		return nil, true
+	}
+
+	switch {
+	case auth == nil:
+		return failClosed(DiagnosticAccepted, gatewayv1.RouteReasonUnsupportedValue, "has no externalAuth configuration")
+	case auth.ExternalAuthProtocol != gatewayv1.HTTPRouteExternalAuthHTTPProtocol:
+		return failClosed(DiagnosticAccepted, gatewayv1.RouteReasonUnsupportedValue,
+			"protocol "+string(auth.ExternalAuthProtocol)+" is not supported; use HTTP")
+	case auth.ForwardBody != nil && auth.ForwardBody.MaxSize > 0:
+		// Gateway API v1.7.0 contradicts itself on an oversize body:
+		// HTTPExternalAuthFilter.ForwardBody says reject it with a 4xx,
+		// ForwardBodyConfig.MaxSize says truncate it. Neither is picked.
+		return failClosed(DiagnosticAccepted, gatewayv1.RouteReasonUnsupportedValue,
+			"forwardBody is not supported; omit it or set maxSize to 0")
+	case !IsServiceBackendRef(auth.BackendRef):
+		return failClosed(DiagnosticResolvedRefs, gatewayv1.RouteReasonInvalidKind, "backendRef must be a core Service")
+	case auth.BackendRef.Port == nil || !validatePort(*auth.BackendRef.Port):
+		return failClosed(DiagnosticResolvedRefs, gatewayv1.RouteReasonUnsupportedValue, "backendRef must set a valid port")
+	case auth.HTTPAuthConfig != nil && auth.HTTPAuthConfig.Path != "" && !validExternalAuthPath(auth.HTTPAuthConfig.Path):
+		return failClosed(DiagnosticAccepted, gatewayv1.RouteReasonUnsupportedValue,
+			"http.path is not a usable path prefix: it may not contain a dot segment, an encoded '?' or '#'")
+	}
+
+	authNamespace := namespace
+	if auth.BackendRef.Namespace != nil {
+		authNamespace = string(*auth.BackendRef.Namespace)
+	}
+
+	if !validateCrossNamespace(ctx, authNamespace, namespace, string(auth.BackendRef.Name), auth.BackendRef, validator) {
+		return failClosed(DiagnosticResolvedRefs, gatewayv1.RouteReasonRefNotPermitted,
+			"backendRef to namespace "+authNamespace+" is not permitted by a ReferenceGrant")
+	}
+
+	filter := ExternalAuthFilter(ctx, auth, namespace, clusterDomain, tlsResolver)
+	if filter.ExternalAuth.TLS != nil {
+		reportUnenforceableTLS(sink, filter.ExternalAuth.TLS, "Authorization calls to it fail, so matching requests are denied.")
+		filter.ExternalAuth.TLS = attachGatewayClientCert(filter.ExternalAuth.TLS, clientCert)
+	}
+
+	return &filter, false
+}
+
 // unsupportedFilterMessage builds the actionable status message for a filter
 // type the proxy cannot serve. It names the offending type, the consequence
 // (HTTP 500 for matched requests), and the supported alternatives.
@@ -598,7 +665,8 @@ func unsupportedFilterMessage(scope, filterType string) string {
 	return fmt.Sprintf(
 		"%s filter type %q is not supported; matching requests receive HTTP 500. "+
 			"Remove the filter or replace it with a supported type "+
-			"(RequestHeaderModifier, ResponseHeaderModifier, RequestRedirect, URLRewrite, RequestMirror, CORS).",
+			"(RequestHeaderModifier, ResponseHeaderModifier, RequestRedirect, URLRewrite, RequestMirror, CORS, "+
+			"and ExternalAuth on a rule).",
 		scope, filterType,
 	)
 }

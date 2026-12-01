@@ -331,6 +331,7 @@ func extractActiveTransportKeys(cfg *Config) map[string]bool {
 		}
 
 		collectMirrorTransportKeys(keys, rule.Filters)
+		collectExternalAuthTransportKeys(keys, rule.Filters)
 	}
 
 	return keys
@@ -583,7 +584,7 @@ func compileRule(rule *RouteRule, ruleIndex int, env filterEnv) (*compiledRule, 
 
 	var closedErr error
 
-	filters, err := compileFilters(rule.Filters, env)
+	filters, err := compileFilters(mirrorsAfterExternalAuth(rule.Filters), env)
 	if err != nil {
 		closedErr = err
 		rule = failClosed(rule, noBackend)

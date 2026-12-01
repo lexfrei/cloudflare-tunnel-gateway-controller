@@ -452,14 +452,16 @@ type Route interface {
 	GetParentStatuses() []gatewayv1.RouteParentStatus
 	GetRouteKind() gatewayv1.Kind
 	// GetCrossNamespaceBackendNamespaces returns namespaces referenced by backends,
-	// RequestMirror targets included, that differ from the route's own namespace.
+	// RequestMirror and ExternalAuth targets included, that differ from the
+	// route's own namespace.
 	GetCrossNamespaceBackendNamespaces() []string
-	// ReferencesService reports whether any backendRef or RequestMirror target
-	// on this route resolves to the Service identified by (namespace, name).
-	ReferencesService(namespace, name string) bool
-	// ReferencesExternalBackend reports whether any backendRef or RequestMirror
-	// target on this route resolves to the ExternalBackend identified by
+	// ReferencesService reports whether any backendRef, RequestMirror target or
+	// ExternalAuth target on this route resolves to the Service identified by
 	// (namespace, name).
+	ReferencesService(namespace, name string) bool
+	// ReferencesExternalBackend reports whether any backendRef, RequestMirror
+	// target or ExternalAuth target on this route resolves to the
+	// ExternalBackend identified by (namespace, name).
 	ReferencesExternalBackend(namespace, name string) bool
 }
 
@@ -649,7 +651,8 @@ type HTTPRouteWrapper struct {
 }
 
 // backendObjectRefs returns every object this HTTPRoute sends traffic to:
-// rule backendRefs and RequestMirror targets, on rules and on backendRefs.
+// rule backendRefs, and RequestMirror and ExternalAuth targets, on rules and
+// on backendRefs.
 func (w HTTPRouteWrapper) backendObjectRefs() []gatewayv1.BackendObjectReference {
 	var refs []gatewayv1.BackendObjectReference
 
@@ -657,6 +660,10 @@ func (w HTTPRouteWrapper) backendObjectRefs() []gatewayv1.BackendObjectReference
 		for i := range filters {
 			if filters[i].RequestMirror != nil {
 				refs = append(refs, filters[i].RequestMirror.BackendRef)
+			}
+
+			if filters[i].ExternalAuth != nil {
+				refs = append(refs, filters[i].ExternalAuth.BackendRef)
 			}
 		}
 	}
@@ -679,8 +686,8 @@ func (w HTTPRouteWrapper) GetCrossNamespaceBackendNamespaces() []string {
 	return extractCrossNamespaceBackends(w.Namespace, w.backendObjectRefs())
 }
 
-// ReferencesService reports whether this HTTPRoute has any Service backendRef
-// or RequestMirror target matching (namespace, name).
+// ReferencesService reports whether this HTTPRoute has any Service backendRef,
+// RequestMirror target or ExternalAuth target matching (namespace, name).
 func (w HTTPRouteWrapper) ReferencesService(namespace, name string) bool {
 	return slices.ContainsFunc(w.backendObjectRefs(), func(ref gatewayv1.BackendObjectReference) bool {
 		return backendRefMatchesService(&ref, w.Namespace, namespace, name)
@@ -688,7 +695,8 @@ func (w HTTPRouteWrapper) ReferencesService(namespace, name string) bool {
 }
 
 // ReferencesExternalBackend reports whether this HTTPRoute has any
-// ExternalBackend backendRef or RequestMirror target matching (namespace, name).
+// ExternalBackend backendRef, RequestMirror target or ExternalAuth target
+// matching (namespace, name).
 func (w HTTPRouteWrapper) ReferencesExternalBackend(namespace, name string) bool {
 	return slices.ContainsFunc(w.backendObjectRefs(), func(ref gatewayv1.BackendObjectReference) bool {
 		return backendRefMatchesExternalBackend(&ref, w.Namespace, namespace, name)

@@ -158,6 +158,12 @@ func normalizePercentEncoding(escaped string) string {
 	return out.String()
 }
 
+// The dot segments of RFC 3986 section 3.3.
+const (
+	dotSegment    = "."
+	dotDotSegment = ".."
+)
+
 func removeDotSegments(path string) string {
 	segments := strings.Split(path[1:], "/")
 	out := make([]string, 0, len(segments))
@@ -166,8 +172,8 @@ func removeDotSegments(path string) string {
 		last := i == len(segments)-1
 
 		switch segment {
-		case ".":
-		case "..":
+		case dotSegment:
+		case dotDotSegment:
 			if len(out) > 0 {
 				out = out[:len(out)-1]
 			}

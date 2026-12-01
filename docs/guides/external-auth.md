@@ -1,0 +1,62 @@
+# External Authorization
+
+The proxy can ask an authorization service about every request an HTTPRoute rule matches, before it serves the rule, through the Gateway API `ExternalAuth` filter in the rule's `filters`. It is an Experimental-channel filter type of Gateway API v1.7: a Standard-channel CRD rejects it. Only the `HTTP` protocol is implemented. The filter on a Gateway listener (`filters.requests`) is not supported yet: such a listener is refused, see [limitations](../gateway-api/limitations.md#pre-routing-listener-filters-are-refused).
+
+## How a request is decided
+
+The proxy sends the authorization service a request with the client's method, path (behind `http.path` when it is set) and query, the client's `Host`, its `Authorization` header and the headers listed in `http.allowedHeaders`. The body is never sent.
+
+- A `200` answer lets the request continue. The answer's headers listed in `http.allowedResponseHeaders`, or all of them when the list is empty, replace the request's headers of the same name. Headers the proxy owns are never copied; see [limitations](../gateway-api/limitations.md#external-authorization).
+- Any answer from `300` up ends the request: the client receives that status, the answer's headers and its body. A redirect is relayed to the client and never followed, so a login redirect works.
+- Anything else denies with `403` and the body `external authorization failed`: the service cannot be reached, it answers more slowly than 5 seconds, it answers a `1xx` or a `2xx` other than `200`, or its answer is larger than 64 KiB of body, 64 header values or 16 KiB of headers. There is no setting that lets a failure through.
+
+A gRPC client gets the matching gRPC status instead of the HTTP one: `UNAUTHENTICATED` for `401`, `PERMISSION_DENIED` for `403` and for a failure.
+
+Decisions are not cached: every request makes its own call. Several `ExternalAuth` filters on one rule run in the order listed, and the first denial stops the rest.
+
+## Example
+
+```yaml
+apiVersion: gateway.networking.k8s.io/v1
+kind: HTTPRoute
+metadata:
+  name: admin
+  namespace: apps
+spec:
+  parentRefs:
+    - name: internal
+  rules:
+    - matches:
+        - path:
+            type: PathPrefix
+            value: /admin
+      filters:
+        - type: ExternalAuth
+          externalAuth:
+            protocol: HTTP
+            backendRef:
+              name: authz
+              port: 8080
+            http:
+              path: /check
+              allowedHeaders: ["Cookie"]
+              allowedResponseHeaders: ["X-User"]
+      backendRefs:
+        - name: admin
+          port: 80
+```
+
+The `backendRef` must be a core `Service` with a port. In another namespace it needs a `ReferenceGrant` from the HTTPRoute to that Service. A rule whose filter cannot run (another protocol, a forwarded body, an `http.path` with a dot segment or an encoded `?` or `#`, a reference that is not a Service with a port, or a cross-namespace reference without a `ReferenceGrant`) answers 500 and says why on the route status. Such a rule never holds up the rest of the configuration. A missing Service is not reported on the route: the call then fails and every request is denied with 403.
+
+## Protect the credentials on the way to the service
+
+The proxy forwards the client's `Authorization` header, and any header you allow, to the authorization service. Without TLS that hop is cleartext inside the cluster. Attach a [BackendTLSPolicy](../gateway-api/limitations.md#backend-mtls-backendtlspolicy) to the authorization Service and the proxy calls it over TLS and verifies its certificate.
+
+## Watching decisions
+
+- `cftunnel_proxy_external_auth_total{outcome}` counts calls by `allowed`, `denied` and `error`; see [Metrics](../operations/metrics.md).
+- An access log line for a request an `ExternalAuth` filter decided carries `external_auth` with the deciding outcome, and a failed call is logged whatever the sampling rate; see [Access logging](../operations/access-logging.md).
+
+## Rolling upgrade
+
+A proxy older than this feature does not know the filter type and answers 500 for a rule that carries it, so while a rollout replaces such proxy pods the rule is never served without the filter.
