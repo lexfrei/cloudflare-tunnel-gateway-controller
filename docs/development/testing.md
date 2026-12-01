@@ -389,6 +389,7 @@ What actually gets exercised against a real Cloudflare Tunnel, and by which suit
 | Filters: header modifiers, redirects (301/302/303/307/308, port/scheme/path), rewrites, mirrors (multiple, percentage) | conformance + e2e | |
 | URLRewrite on a `backendRef` | conformance (`HTTPRouteBackendURLRewrite`, provisional) | per-backend rewrites under weighted splitting are unit-only (`backend_url_rewrite_test.go`): the suite's route has one backend per rule |
 | CORS filter | conformance | `SupportHTTPRouteCORS` |
+| ExternalAuth filter (HTTP, rule level) | e2e (`TestExternalAuthThroughEdge`) | the vendored suite has no ExternalAuth test; skipped on a Standard-channel CRD, which rejects the filter type |
 | Timeouts (request / backendRequest) | conformance | explicit-`0s` disable semantics pinned by unit tests |
 | Retries (codes / attempts / backoff, timeout split, body replay) | conformance (`HTTPRouteRetry`, `HTTPRouteRetryConnectionError`, and the provisional `HTTPRouteRetryWithRequestTimeout` / `HTTPRouteRetryWithBackendTimeout`) covers codes, attempts, connection errors and the timeout split | backoff and body replay are unit-only (`retry_test.go`, including `TestRetry_TunnelMode`): the vendored suite has no test for them |
 | Weighted traffic splitting | conformance + e2e | e2e asserts a deliberately wide proportion bound (`test/e2e/e2e_test.go`) — weighted selection is binomial sampling, so tight bounds flake by variance alone |

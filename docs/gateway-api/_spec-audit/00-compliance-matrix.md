@@ -16,14 +16,14 @@ Counts are the current `rows-*.md` verdicts (`cat rows-*.md | grep -E '^\| [A-Z]
 
 | Status | Count |
 | --- | --- |
-| MET | 291 |
+| MET | 293 |
 | PARTIAL | 18 |
 | REFUTED | 1 |
 | DOWNGRADE-NA | 1 |
 | DOWNGRADE-MET | 2 |
 | DOWNGRADE-CONDITIONAL | 1 |
 | DOWNGRADE-DOCUMENTED | 4 |
-| N/A (tunnel architecture / exempt / MAY not taken) | 101 |
+| N/A (tunnel architecture / exempt / MAY not taken) | 99 |
 
 DOWNGRADE-DOCUMENTED marks a recommendation the controller does not follow on purpose, with the reason in limitations.md: OR-03 (ExternalName Services), since the v1.6.2 sync BTLS-04 (a policy may list several targetRefs), SH-78 (Pending with Accepted=False for a permanent refusal), since the v1.7.0 refresh HR-77 (since moved), and since retries were narrowed HR-81 (no retry after a backendRequest timeout, which HR-77 asks for). It is the rows' spelling of DEVIATED-DOCUMENTED in the `shouldmay-*.md` tables.
 
@@ -55,6 +55,8 @@ SH-33 and SH-34 stay MET with the pending note resolved: an unparseable timeout 
 GR-14 and GR-15 stay MET with the pending note resolved: the rejection follows the vendored godoc's MUST and is scoped to routes attached to the same listener, and the loser is rejected only on the Gateway carrying that listener.
 
 GW-101, GW-103 and GW-105 moved NA → MET: overlapping hostnames among HTTPS listeners on one port now raise OverlappingTLSConfig on every listener involved, and it is never written False.
+
+HR-50 and HR-65 moved NA → MET: the proxy runs HTTP ExternalAuth on HTTPRoute rules, failing closed, and checks the path prefix again on the proxy. HR-48 and HR-53 stay NA: they bind the authorization service, not the implementation.
 
 GW-02 and GW-24 stay MET with the pending note resolved, and HR-59 and HR-62 moved PARTIAL → MET: the proxy matches each request to a listener by hostname, the port the edge keeps in `Host` and the scheme it sets in `X-Forwarded-Proto`, and a scheme-less redirect keeps the request's scheme and port. HR-01 moved MET → PARTIAL with it: the port named in `Host` selects the listener, since the edge carries the connection port nowhere else.
 

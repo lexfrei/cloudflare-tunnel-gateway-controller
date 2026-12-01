@@ -259,6 +259,12 @@ The Cloudflare edge forwards arbitrary `X-*` headers from any client, and apart 
 - Do not build absolute URLs, such as password-reset links, redirects or canonical tags, from `X-Forwarded-Host`. A client can set it to any host. Use a canonical host from the backend's own configuration.
 - `X-Forwarded-Proto` is set by the edge to the protocol the client used to reach it, which is usually what a backend wants to know. See Cloudflare's [HTTP request headers](https://developers.cloudflare.com/fundamentals/reference/http-headers/) reference for what the edge sets.
 
+#### External Authorization
+
+An [`ExternalAuth`](../guides/external-auth.md) filter sends the client's `Authorization` header, and every header listed in `http.allowedHeaders`, to the authorization service. Without a BackendTLSPolicy on that Service the call is cleartext HTTP inside the cluster (on any port other than 443), readable by anything that can observe pod traffic on that path; attach a BackendTLSPolicy so the proxy calls it over verified TLS. When the Service port declares a TLS `appProtocol` but no BackendTLSPolicy covers it, the proxy refuses the call and fails the rule closed rather than send the credentials in cleartext.
+
+Every failure to get a usable answer denies the request with 403: nothing is let through when the service is unreachable, slow, or answers something unexpected, and decisions are not cached. A header from an allowing answer replaces the client's value of that name, but a header the service does not return keeps whatever the client sent, so a backend that reads an identity header should only trust it when the service always sets it. The headers the proxy owns, the forwarding headers above among them, cannot be set by the service; [limitations](../gateway-api/limitations.md#external-authorization) lists them.
+
 #### Egress Requirements
 
 The controller only needs egress to:

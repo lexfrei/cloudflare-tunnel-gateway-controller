@@ -122,6 +122,8 @@ What the v1.7.x bundle changes for routes this controller serves:
 
 On the Experimental channel, a Gateway listener or ListenerSet entry that sets the new `filters` field is refused (`Accepted=False`, `UnsupportedValue`) and serves no route, since the proxy runs no listener filter ([details](../gateway-api/limitations.md#pre-routing-listener-filters-are-refused)). v5 ignored the field and served the listener without its filters. Its hostname now gets a 404, also on a wildcard or hostname-less sibling listener.
 
+An HTTPRoute rule with an HTTP `ExternalAuth` filter, which v5 answered with 500, is now served behind the authorization service ([External Authorization](../guides/external-auth.md)). During the rollout a v5 proxy pod still answers such a rule with 500, so it is never served without the filter.
+
 ## Behaviour change: proxy tunnel logs are JSON
 
 The proxy's embedded cloudflared connector used to log human-readable console lines with colour codes, a clock without a date and abbreviated levels. Those lines now go through the proxy's own JSON logger, so they have the same `time`, `level` and `msg` fields as every other proxy line, plus `"component":"cloudflared"`.
