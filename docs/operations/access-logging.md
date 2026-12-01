@@ -71,10 +71,11 @@ Fields:
 | `bytes_written` | integer | response body bytes sent to the client (does not count headers) |
 | `duration_ms` | integer | wall-clock from ServeHTTP entry to the deferred log emission |
 | `user_agent` | string | `User-Agent` request header (`""` if absent) |
+| `external_auth` | string | present only when an `ExternalAuth` filter ran: the deciding outcome, `allowed`, `denied` or `error` ([External Authorization](../guides/external-auth.md)) |
 
 ## Always-log-errors carve-out
 
-Status `>= 500` is logged regardless of `samplingRate`. A 5xx is by definition a server-side failure the operator needs to see, and dropping it to keep sample rate low would hide the most important diagnostic signal. If you set `samplingRate: 0` to keep volume minimal, you still get every 504 / 502 / 503 that the proxy emits. A gRPC request gets those failures as gRPC status `UNAVAILABLE` on HTTP 200; such a response is logged regardless of `samplingRate` too, with `status` 200. A gRPC error status sent by a backend is sampled like any other HTTP 200.
+Status `>= 500` is logged regardless of `samplingRate`. A 5xx is by definition a server-side failure the operator needs to see, and dropping it to keep sample rate low would hide the most important diagnostic signal. If you set `samplingRate: 0` to keep volume minimal, you still get every 504 / 502 / 503 that the proxy emits. A gRPC request gets those failures as gRPC status `UNAVAILABLE` on HTTP 200; such a response is logged regardless of `samplingRate` too, with `status` 200. A gRPC error status sent by a backend is sampled like any other HTTP 200. A request an `ExternalAuth` filter refused because its call failed (`external_auth` is `error`) answers 403, or `PERMISSION_DENIED` on HTTP 200 to a gRPC client, and is logged regardless of `samplingRate` as well.
 
 ## Privacy considerations
 

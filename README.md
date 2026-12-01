@@ -20,6 +20,7 @@ Expose in-cluster services through a Cloudflare Tunnel using standard Gateway AP
 - Request and response header modification, URL rewrite, request redirect, request mirror
 - Weighted traffic splitting across backends
 - HTTPRoute CORS filter
+- External authorization (`ExternalAuth`, HTTP) on HTTPRoute rules, failing closed
 - Cross-namespace backend references gated by ReferenceGrant
 - Backend TLS (`BackendTLSPolicy`) and backend WebSocket via `appProtocol`
 - Multi-tenant isolation: per-namespace hostname-ownership enforcement (admission policy + controller), route-collision detection, and optional per-Gateway data planes (a dedicated proxy and tunnel per Gateway, where Cloudflare must confirm a Gateway's connector token before its tunnel is written to, a Gateway claiming a tunnel another namespace already serves is refused, and an operator can cap how many dedicated data planes one namespace may run)
@@ -174,7 +175,7 @@ All matching and filter behavior is performed by the in-process L7 proxy that th
 | `spec.rules[].matches[].headers` | ✅ | Exact and RegularExpression |
 | `spec.rules[].matches[].queryParams` | ✅ | Exact and RegularExpression |
 | `spec.rules[].matches[].method` | ✅ | All HTTP methods |
-| `spec.rules[].filters` | ✅ | Header modifier, redirect, URL rewrite, mirror, CORS |
+| `spec.rules[].filters` | ✅ | Header modifier, redirect, URL rewrite, mirror, CORS, HTTP `ExternalAuth` |
 | `spec.rules[].backendRefs` | ✅ | Service name, namespace, port |
 | `spec.rules[].backendRefs[].namespace` | ✅ | Cross-namespace refs require ReferenceGrant |
 | `spec.rules[].backendRefs[].weight` | ✅ | True weighted traffic splitting across backends |

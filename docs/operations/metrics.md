@@ -118,6 +118,7 @@ The `hostname` label always carries the MATCHED route hostname pattern (exact ho
 | `cftunnel_proxy_request_bytes_total` | Counter | `hostname` | Request body bytes read. |
 | `cftunnel_proxy_handler_panics_total` | Counter | `site` | Panics the proxy recovered from instead of crashing: `request` (the request handler, tunnel mode), `websocket_copy` (a hijacked WebSocket session's copy goroutine), `mirror` (a RequestMirror dispatch). A contained panic leaves nothing else an operator would notice, so any increase is worth an alert. Client disconnects mid-response are routine and not counted. |
 | `cftunnel_proxy_mirror_dropped_total` | Counter | — | RequestMirror copies dropped because the filter already had its dispatch limit in flight (`proxy.mirror.maxInFlight`, default 64). The primary request is unaffected. |
+| `cftunnel_proxy_external_auth_total` | Counter | `outcome` | Calls an `ExternalAuth` filter made to its authorization service: `allowed` (a `200`), `denied` (an answer from `300` up, relayed to the client) or `error` (no usable answer, the client got `403`). All three series exist from startup. A rising `error` rate means requests are being refused because the service is unreachable, slow or misbehaving. A service that still answers but answers `5xx` counts under `denied`, so watch the `denied` rate as well; see [External Authorization](../guides/external-auth.md). |
 
 #### Scaling the proxy on concurrency
 
