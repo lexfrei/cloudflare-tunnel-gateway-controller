@@ -12,6 +12,7 @@ import (
 
 	appsv1 "k8s.io/api/apps/v1"
 	autoscalingv2 "k8s.io/api/autoscaling/v2"
+	certificatesv1 "k8s.io/api/certificates/v1"
 	corev1 "k8s.io/api/core/v1"
 	networkingv1 "k8s.io/api/networking/v1"
 	"k8s.io/apimachinery/pkg/runtime"
@@ -78,6 +79,10 @@ func TestMain(m *testing.M) {
 	}
 
 	if err := networkingv1.AddToScheme(envScheme); err != nil {
+		panic(err)
+	}
+
+	if err := certificatesv1.AddToScheme(envScheme); err != nil {
 		panic(err)
 	}
 

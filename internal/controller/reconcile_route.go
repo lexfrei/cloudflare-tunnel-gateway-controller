@@ -6,6 +6,7 @@ import (
 	"sync/atomic"
 
 	"github.com/cockroachdb/errors"
+	certificatesv1 "k8s.io/api/certificates/v1"
 	corev1 "k8s.io/api/core/v1"
 	discoveryv1 "k8s.io/api/discovery/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
@@ -113,6 +114,10 @@ type routeControllerSetupParams struct {
 	// Service), so both reconcilers flip this flag on. The Service watch is
 	// gated separately on findRoutesForService.
 	watchBackendTLS bool
+	// watchClusterTrustBundles adds a ClusterTrustBundle watch next to the
+	// CA ConfigMap one. Only set when the API server serves the kind: a
+	// watch on a kind it does not serve fails the controller's start.
+	watchClusterTrustBundles bool
 	// watchNamespaceLabels adds a Namespace watch keyed on LABEL changes:
 	// hostname-ownership binds a namespace to its allowed suffix via a label,
 	// and relabelling must re-converge the namespace's routes both ways
@@ -373,8 +378,30 @@ func proxyOnlyWatches(params *routeControllerSetupParams) []routeWatch {
 		},
 	)
 
-	return append(watches,
+	watches = append(watches,
 		routeWatch{object: &gatewayv1.BackendTLSPolicy{}, handler: enqueueAllRoutes, predicates: generationChanged},
 		routeWatch{object: &corev1.ConfigMap{}, handler: enqueueRoutesForCAConfigMap},
 	)
+
+	return append(watches, clusterTrustBundleRouteWatches(params)...)
+}
+
+// clusterTrustBundleRouteWatches re-syncs every relevant route when a
+// ClusterTrustBundle some BackendTLSPolicy references changes. None when the
+// API server does not serve the kind.
+func clusterTrustBundleRouteWatches(params *routeControllerSetupParams) []routeWatch {
+	if !params.watchClusterTrustBundles {
+		return nil
+	}
+
+	return []routeWatch{{
+		object: &certificatesv1.ClusterTrustBundle{},
+		handler: handler.EnqueueRequestsFromMapFunc(func(ctx context.Context, obj client.Object) []reconcile.Request {
+			if len(policiesReferencingClusterTrustBundle(ctx, params.k8sClient, obj.GetName())) == 0 {
+				return nil
+			}
+
+			return params.getAllRelevantRoutes(ctx)
+		}),
+	}}
 }

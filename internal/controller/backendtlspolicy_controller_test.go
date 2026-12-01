@@ -546,7 +546,7 @@ func TestBackendTLSResolver_UnknownSANType_ReturnsPoisonedConfig(t *testing.T) {
 		WithObjects(policy, configMap).
 		Build()
 
-	resolver := newBackendTLSResolver(fakeClient)
+	resolver := newBackendTLSResolver(fakeClient, false)
 
 	got, err := resolver(context.Background(), "ns", "svc", 443, true)
 	require.NoError(t, err)
@@ -1082,7 +1082,7 @@ func TestBackendTLSResolver_UnreadableCAConfigMapIsUnresolved(t *testing.T) {
 		caConfigMap("ns", "cm", generateSelfSignedCAPEM(t)),
 	)
 
-	got, err := newBackendTLSResolver(cli)(context.Background(), "ns", "svc", 443, true)
+	got, err := newBackendTLSResolver(cli, false)(context.Background(), "ns", "svc", 443, true)
 	require.ErrorIs(t, err, errBackendTLSUnresolved)
 	require.ErrorIs(t, err, errSimulatedCacheMiss)
 	assert.Nil(t, got)
@@ -1681,7 +1681,7 @@ func TestBackendTLSResolver_NoPolicyReturnsNil(t *testing.T) {
 	scheme := newBackendTLSPolicyScheme(t)
 	fakeClient := fake.NewClientBuilder().WithScheme(scheme).Build()
 
-	resolver := newBackendTLSResolver(fakeClient)
+	resolver := newBackendTLSResolver(fakeClient, false)
 
 	got, err := resolver(context.Background(), "ns", "svc", 443, true)
 	require.NoError(t, err)
@@ -1700,7 +1700,7 @@ func TestBackendTLSResolver_PolicyTargetsButCAMissing_ReturnsPoisonedConfig(t *t
 		WithObjects(policy).
 		Build()
 
-	resolver := newBackendTLSResolver(fakeClient)
+	resolver := newBackendTLSResolver(fakeClient, false)
 
 	got, err := resolver(context.Background(), "ns", "svc", 443, true)
 	require.NoError(t, err)
@@ -1724,7 +1724,7 @@ func TestBackendTLSResolver_PolicyTargetsButCAMalformed_ReturnsPoisonedConfig(t 
 		WithObjects(policy, configMap).
 		Build()
 
-	resolver := newBackendTLSResolver(fakeClient)
+	resolver := newBackendTLSResolver(fakeClient, false)
 
 	got, err := resolver(context.Background(), "ns", "svc", 443, true)
 	require.NoError(t, err)
@@ -1754,7 +1754,7 @@ func TestBackendTLSResolver_URISubjectAltName_ForwardsURIToProxy(t *testing.T) {
 		WithObjects(policy, configMap).
 		Build()
 
-	resolver := newBackendTLSResolver(fakeClient)
+	resolver := newBackendTLSResolver(fakeClient, false)
 
 	got, err := resolver(context.Background(), "ns", "svc", 443, true)
 	require.NoError(t, err)
@@ -1786,7 +1786,7 @@ func TestBackendTLSResolver_ListErrorIsUnresolved(t *testing.T) {
 		}).
 		Build()
 
-	resolver := newBackendTLSResolver(fakeClient)
+	resolver := newBackendTLSResolver(fakeClient, false)
 
 	got, err := resolver(context.Background(), "ns", "svc", 443, true)
 	require.ErrorIs(t, err, errBackendTLSUnresolved)
@@ -1818,7 +1818,7 @@ func TestBackendTLSResolver_UnknownKindMeansNoPolicy(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
 
-			got, err := newBackendTLSResolver(tt.client)(context.Background(), "ns", "svc", 443, true)
+			got, err := newBackendTLSResolver(tt.client, false)(context.Background(), "ns", "svc", 443, true)
 			require.NoError(t, err)
 			assert.Nil(t, got)
 		})
@@ -1879,7 +1879,7 @@ func TestBackendTLSResolver_SectionNamePortLookup(t *testing.T) {
 				}).
 				Build()
 
-			got, err := newBackendTLSResolver(fakeClient)(context.Background(), "ns", "svc", 443, !tt.notService)
+			got, err := newBackendTLSResolver(fakeClient, false)(context.Background(), "ns", "svc", 443, !tt.notService)
 			if tt.wantErr != nil {
 				require.ErrorIs(t, err, tt.wantErr)
 				assert.Nil(t, got)
@@ -1917,7 +1917,7 @@ func TestBackendTLSResolver_MultipleCARefs_Concatenates(t *testing.T) {
 		WithObjects(policy, cmOne, cmTwo).
 		Build()
 
-	resolver := newBackendTLSResolver(fakeClient)
+	resolver := newBackendTLSResolver(fakeClient, false)
 
 	got, err := resolver(context.Background(), "ns", "svc", 443, true)
 	require.NoError(t, err)
@@ -1944,7 +1944,7 @@ func TestBackendTLSResolver_HappyPath_ReturnsRealConfig(t *testing.T) {
 		WithObjects(policy, configMap).
 		Build()
 
-	resolver := newBackendTLSResolver(fakeClient)
+	resolver := newBackendTLSResolver(fakeClient, false)
 
 	got, err := resolver(context.Background(), "ns", "svc", 443, true)
 	require.NoError(t, err)

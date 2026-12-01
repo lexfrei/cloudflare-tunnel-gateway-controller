@@ -256,6 +256,7 @@ kubectl get grpcroute my-grpc-route --output jsonpath='{.status.parents[*].condi
 | Filters (`RequestMirror`, `ExtensionRef`) | Not served — fail closed (matching requests receive gRPC status `UNAVAILABLE`) |
 | Backend filters | Same as rule filters: header modifiers served, others fail closed |
 | BackendTLSPolicy / Gateway `clientCertificateRef` | Supported — see Backend TLS below |
+| Backend answers without gRPC (HTML error page, bare HTTP status) | Replaced with a gRPC status — see [A non-gRPC backend response to a gRPC request](limitations.md#a-non-grpc-backend-response-to-a-grpc-request) |
 
 ### Backend TLS
 
@@ -303,7 +304,7 @@ kubectl logs --selector app.kubernetes.io/component=proxy \
   --namespace cloudflare-tunnel-system
 ```
 
-2. Check that the backend service supports gRPC (HTTP/2):
+2. Check that the backend service supports gRPC (HTTP/2). A call that fails with a message such as `backend answered HTTP 404 instead of gRPC` reached a backend that is not a gRPC server on that port:
 
 ```bash
 kubectl describe service grpc-server

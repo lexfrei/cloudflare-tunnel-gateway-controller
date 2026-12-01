@@ -7,6 +7,7 @@ import (
 	"fmt"
 
 	"github.com/cockroachdb/errors"
+	certificatesv1 "k8s.io/api/certificates/v1"
 	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/api/meta"
@@ -43,10 +44,10 @@ const policyAncestorStatusMaxCount = 16
 
 // Sentinel errors for BackendTLSPolicy CA validation so wrappers can be matched.
 var (
-	errBackendTLSCARefUnreadable   = errors.New("BackendTLSPolicy CA ConfigMap could not be read")
+	errBackendTLSCARefUnreadable   = errors.New("BackendTLSPolicy CA reference could not be read")
 	errBackendTLSNoCARef           = errors.New("BackendTLSPolicy has no CACertificateRefs (WellKnownCACertificates not supported)")
-	errBackendTLSUnsupportedGroup  = errors.New("BackendTLSPolicy CACertificateRef group not supported (only core)")
-	errBackendTLSUnsupportedKind   = errors.New("BackendTLSPolicy CACertificateRef kind not supported (only ConfigMap)")
+	errBackendTLSUnsupportedGroup  = errors.New("BackendTLSPolicy CACertificateRef group not supported (only core ConfigMap or certificates.k8s.io ClusterTrustBundle)")
+	errBackendTLSUnsupportedKind   = errors.New("BackendTLSPolicy CACertificateRef kind not supported (only core ConfigMap or certificates.k8s.io ClusterTrustBundle)")
 	errBackendTLSCAKeyMissing      = errors.New("BackendTLSPolicy CA ConfigMap is missing the ca.crt key")
 	errBackendTLSCABundleMalformed = errors.New("BackendTLSPolicy CA bundle is not valid PEM")
 	errBackendTLSCABundleNoCerts   = errors.New("BackendTLSPolicy CA bundle contains no CERTIFICATE blocks")
@@ -139,6 +140,11 @@ type BackendTLSPolicyReconciler struct {
 	// Recorder emits the Events that tell a Gateway it was left out of a full
 	// Status.Ancestors. Nil is a no-op (unit tests).
 	Recorder events.EventRecorder
+
+	// ClusterTrustBundlesServed is whether the API server serves
+	// certificates.k8s.io/v1 ClusterTrustBundle; without it a reference to one
+	// is invalid and no bundle is read or watched.
+	ClusterTrustBundlesServed bool
 }
 
 // Reconcile validates a BackendTLSPolicy against the cluster's current state
@@ -466,12 +472,12 @@ func acceptedConditions(generation int64) []metav1.Condition {
 	}
 }
 
-// validateCARefs counts the CA references that resolve to a ConfigMap whose
-// "ca.crt" key holds at least one parseable PEM CERTIFICATE block, and returns
-// an error per invalid reference. Only same-namespace ConfigMap refs are
-// supported (Core). A ConfigMap that cannot be read for a reason other than
-// NotFound is returned as the last error (wrapping errBackendTLSCARefUnreadable), since
-// its validity is unknown.
+// validateCARefs counts the CA references whose bundle holds at least one
+// parseable PEM CERTIFICATE block, and returns an error per invalid reference.
+// Supported refs are a same-namespace ConfigMap's "ca.crt" (Core) and a
+// ClusterTrustBundle (Extended). An object that cannot be read for a reason
+// other than NotFound is returned as the last error (wrapping
+// errBackendTLSCARefUnreadable), since its validity is unknown.
 func (r *BackendTLSPolicyReconciler) validateCARefs(
 	ctx context.Context,
 	policy *gatewayv1.BackendTLSPolicy,
@@ -508,6 +514,10 @@ func (r *BackendTLSPolicyReconciler) validateCARef(
 	namespace string,
 	ref gatewayv1.LocalObjectReference,
 ) error {
+	if isClusterTrustBundleRef(ref) {
+		return r.validateClusterTrustBundleRef(ctx, string(ref.Name))
+	}
+
 	group := string(ref.Group)
 	if !coregroup.Is(group) {
 		return fmt.Errorf("%w: %q", errBackendTLSUnsupportedGroup, group)
@@ -536,6 +546,26 @@ func (r *BackendTLSPolicyReconciler) validateCARef(
 
 	if _, err := parseCABundle(bundle); err != nil {
 		return fmt.Errorf("ConfigMap %s/%s: %w", key.Namespace, key.Name, err)
+	}
+
+	return nil
+}
+
+// validateClusterTrustBundleRef applies validateCARef's rules to a
+// ClusterTrustBundle: missing or not served is an invalid reference, any other
+// read error leaves its validity unknown.
+func (r *BackendTLSPolicyReconciler) validateClusterTrustBundleRef(ctx context.Context, name string) error {
+	bundle, err := getClusterTrustBundlePEM(ctx, r.Client, r.ClusterTrustBundlesServed, name)
+	if err != nil {
+		if errors.Is(err, errClusterTrustBundleNotServed) || apierrors.IsNotFound(err) {
+			return err
+		}
+
+		return fmt.Errorf("%w: %w", errBackendTLSCARefUnreadable, err)
+	}
+
+	if _, err := parseCABundle(bundle); err != nil {
+		return fmt.Errorf("ClusterTrustBundle %s: %w", name, err)
 	}
 
 	return nil
@@ -749,7 +779,7 @@ func ancestorRefKey(ref gatewayv1.ParentReference, policyNamespace string) clien
 // for updating status conditions on Gateway API resources we don't otherwise
 // drive (GatewayClass acceptance, BackendTLSPolicy ancestry). Extracted from
 // the top-level Run() to keep its cyclomatic complexity within budget.
-func setupStatusReconcilers(mgr ctrl.Manager, controllerName string) error {
+func setupStatusReconcilers(mgr ctrl.Manager, controllerName string, clusterTrustBundlesServed bool) error {
 	gatewayClassReconciler := &GatewayClassReconciler{
 		Client:         mgr.GetClient(),
 		Scheme:         mgr.GetScheme(),
@@ -768,6 +798,8 @@ func setupStatusReconcilers(mgr ctrl.Manager, controllerName string) error {
 		Scheme:         mgr.GetScheme(),
 		ControllerName: controllerName,
 		Recorder:       mgr.GetEventRecorder("backendtlspolicy-controller"),
+
+		ClusterTrustBundlesServed: clusterTrustBundlesServed,
 	}
 
 	if err := backendTLSPolicyReconciler.SetupWithManager(mgr); err != nil {
@@ -793,7 +825,15 @@ func setupStatusReconcilers(mgr ctrl.Manager, controllerName string) error {
 // peer mapper, deleting the winner would leave the loser stuck on
 // Reason=Conflicted forever.
 func (r *BackendTLSPolicyReconciler) SetupWithManager(mgr ctrl.Manager) error {
-	err := ctrl.NewControllerManagedBy(mgr).
+	builder := ctrl.NewControllerManagedBy(mgr)
+	if r.ClusterTrustBundlesServed {
+		builder = builder.Watches(
+			&certificatesv1.ClusterTrustBundle{},
+			handler.EnqueueRequestsFromMapFunc(r.policiesForClusterTrustBundleChange),
+		)
+	}
+
+	err := builder.
 		For(&gatewayv1.BackendTLSPolicy{}).
 		Watches(
 			&gatewayv1.BackendTLSPolicy{},

@@ -506,10 +506,18 @@ const grpcStatusUnimplemented = "12"
 const grpcStatusUnavailable = "14"
 
 // isGRPCRequest reports whether req is a gRPC call, identified by its
-// application/grpc content type (RFC-style prefix match covers the
-// application/grpc+proto and +json variants).
+// content type; see isGRPCContentType.
 func isGRPCRequest(req *http.Request) bool {
-	return strings.HasPrefix(req.Header.Get("Content-Type"), "application/grpc")
+	return isGRPCContentType(req.Header.Get("Content-Type"))
+}
+
+// isGRPCContentType leaves out gRPC-Web ("application/grpc-web..."): its
+// status travels in the response body, and a browser client cannot read one
+// sent as an HTTP trailer.
+func isGRPCContentType(contentType string) bool {
+	rest, ok := strings.CutPrefix(contentType, "application/grpc")
+
+	return ok && (rest == "" || rest[0] == '+' || rest[0] == ';')
 }
 
 // writeGRPCStatus writes a trailers-only gRPC response: HTTP 200 with the status
@@ -652,6 +660,7 @@ func (h *Handler) instrumentRequest(
 	if h.accessLog != nil || h.tracingEnabled || h.metrics != nil {
 		counted = newCountingResponseWriter(writer)
 		writer = counted
+		req = req.WithContext(context.WithValue(req.Context(), countedWriterKey{}, counted))
 	}
 
 	var metricsState *metricsRequestState
@@ -885,6 +894,10 @@ func (h *Handler) createReverseProxy(backendURL *url.URL, protocol BackendProtoc
 			// and still answer 502.
 			if resp.StatusCode == http.StatusSwitchingProtocols {
 				return errUnrequestedSwitch
+			}
+
+			if isGRPCRequest(resp.Request) && !isGRPCResponse(resp) {
+				replaceWithGRPCStatus(resp)
 			}
 
 			ApplyResponseFilters(filters, resp)

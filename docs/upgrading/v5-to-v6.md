@@ -1,6 +1,6 @@
 # Upgrading from v5 to v6
 
-v6 matches each request to a listener by port and scheme as well as by hostname, as the Gateway API requires. The chart values, the CRDs, RBAC and the Kubernetes floor (1.31) are the same as in v5. v6 is built against Gateway API v1.7, so the Gateway API bundle moves from v1.6.x to v1.7.x ([below](#gateway-api-bundle-v17x)); otherwise the upgrade is a plain `helm upgrade`. What changes is which listener, and so which routes, a request reaches. v6 also drops the `--gateway-class-name` controller flag, which has done nothing since v2.
+v6 matches each request to a listener by port and scheme as well as by hostname, as the Gateway API requires. The chart values, the CRDs and the Kubernetes floor (1.31) are the same as in v5, and RBAC gains one read-only rule ([below](#behaviour-change-clustertrustbundle-ca-references-resolve)). v6 is built against Gateway API v1.7, so the Gateway API bundle moves from v1.6.x to v1.7.x ([below](#gateway-api-bundle-v17x)); otherwise the upgrade is a plain `helm upgrade`. What changes is which listener, and so which routes, a request reaches. v6 also drops the `--gateway-class-name` controller flag, which has done nothing since v2.
 
 Each section headed "Breaking" describes something that works on v5 and can serve differently, or stop, after the upgrade, names who it reaches, how to check, and what to change. Read them before running `helm upgrade`, then follow the [upgrade procedure](#upgrade-procedure) at the end.
 
@@ -91,9 +91,25 @@ Affected: controllers deployed from raw manifests or a patched Deployment whose 
 
 The controller's `--log-level` (`CF_LOG_LEVEL`, chart value `controller.logLevel`) accepts only `debug`, `info`, `warn` and `error`. Any other value, such as a typo, used to run the controller at `info` without a word; it now exits at start with an error that names the value and the accepted ones, for example `--log-level: "verbose", want one of debug, info, warn, error`. The chart's schema already rejected such a value, so this affects controllers deployed from raw manifests or a patched Deployment. The proxy's new `PROXY_LOG_LEVEL` (chart value `proxy.logLevel`) follows the same rule.
 
+## Breaking: a failure after the request was sent is not retried
+
+A rule with `retry` no longer retries a transport error that may follow a request the backend received: a connection closed or reset before the response, and an attempt that reached `timeouts.backendRequest`. On v5 both were retried, so a `POST` could run twice. Now the client gets `502`, or `504` for the timeout. A connection that could not be established, and a stream an HTTP/2 backend refused or left out of a `GOAWAY`, are still retried, and so is every status listed in `codes`.
+
+Affected: routes with `retry` whose backends reset connections or answer slower than `timeouts.backendRequest`, and that relied on a retry to hide it. `cftunnel_proxy_backend_retries_total{reason=~"timeout|other"}` approximates how often v5 retried such failures. On v6 that counter counts only failures the backend never received. Before upgrading, have such a backend answer a status listed in `codes`, such as `503`, instead of dropping the connection, or raise `timeouts.backendRequest` above its slowest answer. An HTTP/1 backend whose keep-alive idle timeout is shorter than the proxy's 90 seconds can close a connection just as a request goes out on it; raise that timeout above 90 seconds. A request that should run again after a timeout has to be retried by the client, which knows whether it is safe to repeat.
+
 ## Behaviour change: shadowed routes are reported per port and scheme
 
 Shadowing is computed per port and scheme. Two routes with the same match on listeners of different ports, or on an `HTTP` and an `HTTPS` listener, no longer shadow each other. A route that loses its match on one port it is reached on is reported `RouteShadowed` even while it still serves another, and the message names that port.
+
+## Behaviour change: ClusterTrustBundle CA references resolve
+
+A `BackendTLSPolicy` CA reference to a `ClusterTrustBundle` (`group: certificates.k8s.io`) now resolves on a cluster that serves `certificates.k8s.io/v1`, which Kubernetes does by default from 1.37. v5 reported it `InvalidKind` and failed the backend closed. On an older cluster it stays unresolved, now with `Reason=InvalidCACertificateRef` and a message naming the Kubernetes version ([details](../gateway-api/limitations.md#backend-mtls-backendtlspolicy)).
+
+The controller needs read access to `clustertrustbundles` for this. The chart adds the rule. With the raw manifests, re-apply `deploy/rbac/role.yaml` before the new image: on a cluster that serves the API, the controller does not start without it.
+
+## Behaviour change: a non-gRPC backend answer becomes a gRPC status
+
+When a backend answers a gRPC request with a response that is not gRPC, such as an HTML 404 page or a bare 503, the proxy now sends the client a gRPC status mapped from the backend's HTTP status, for example `UNIMPLEMENTED` for a 404 and `UNAVAILABLE` for a 503. On v5 it relayed the response as it was, without a `grpc-status`, so the client had to guess a code or saw a stream error. Genuine gRPC responses are not changed. Clients and alerts that matched on that stream error now see the mapped code, and the backend's body no longer reaches the client. The access log and the proxy metrics still record the backend's HTTP status. A gRPC-Web request now gets the plain HTTP status where v5 answered it with a gRPC status in a trailer, which a browser cannot read: for an unmatched route, for a backend that cannot be served, and for a backend the proxy cannot reach or that does not answer in time. [Details and the mapping table](../gateway-api/limitations.md#a-non-grpc-backend-response-to-a-grpc-request).
 
 ## Gateway API bundle v1.7.x
 
@@ -101,7 +117,7 @@ v6 is built against Gateway API v1.7. On a v1.6.x bundle it keeps running, but i
 
 What the v1.7.x bundle changes for routes this controller serves:
 
-- `spec.rules[].retry` is part of the Standard channel. A route whose manifest sets `retry` was stored without it on a v1.6.x Standard CRD, so it starts retrying the next time its manifest is applied after the bundle upgrade; [Retries](../gateway-api/limitations.md#retries) says what is retried, including requests the backend may already have processed.
+- `spec.rules[].retry` is part of the Standard channel. A route whose manifest sets `retry` was stored without it on a v1.6.x Standard CRD, so it starts retrying the next time its manifest is applied after the bundle upgrade; [Retries](../gateway-api/limitations.md#retries) says what is retried.
 - Duplicate `spec.rules[].name` values in one HTTPRoute or GRPCRoute are rejected at admission. An existing route with duplicates keeps serving; an edit to its rules can be refused until the names are unique.
 
 On the Experimental channel, a Gateway listener or ListenerSet entry that sets the new `filters` field is refused (`Accepted=False`, `UnsupportedValue`) and serves no route, since the proxy runs no listener filter ([details](../gateway-api/limitations.md#pre-routing-listener-filters-are-refused)). v5 ignored the field and served the listener without its filters. Its hostname now gets a 404, also on a wildcard or hostname-less sibling listener.
@@ -159,9 +175,10 @@ Each data plane converges once both sides run v6. Avoid route and Gateway change
 - 404s on HTTPS traffic for hostnames served before: a Gateway or a pinned route without an `HTTPS` listener.
 - 404s on a non-default port: a route attached to a listener on another port.
 - `RouteShadowed` conditions that cleared or appeared, and their messages naming a port.
+- More `502` and `504` answers on routes with `retry`: a reset or a backend timeout that v5 retried.
 
 ## What does not change
 
-- No CR migration, no chart value, chart CRD or RBAC change.
+- No CR migration, no chart value or chart CRD change. The only RBAC change is the read rule on `clustertrustbundles`.
 - The Kubernetes floor (1.31).
 - Hostname matching and listener isolation by hostname, which v5 introduced.

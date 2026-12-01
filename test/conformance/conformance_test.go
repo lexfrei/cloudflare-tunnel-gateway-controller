@@ -177,6 +177,11 @@ func claimedFeatures() []features.FeatureName {
 		// whose top-level test cannot run is not claimed even when the sibling
 		// tests pass, so the whole family is left out of SupportedFeatures. The
 		// feature itself works end to end; see docs/gateway-api/limitations.md.
+		// Splitting the Re-encrypt case out of that parent test is open
+		// upstream as kubernetes-sigs/gateway-api#5103. Claiming the family
+		// would still not run BackendTLSPolicyGRPCRoute through the edge: it
+		// passes a nil client to the gRPC request helpers, which then dial
+		// the Gateway address directly instead of using TunnelGRPCClient.
 		features.SupportHTTPRouteCORS,
 		features.SupportHTTPRouteNamedRouteRule,
 		// A backendRef's filters, URLRewrite included, are compiled per backend
@@ -228,6 +233,9 @@ func exemptFeatures() []features.FeatureName {
 		features.SupportGatewayFrontendClientCertificateValidation,
 		features.SupportGatewayFrontendClientCertificateValidationInsecureFallback,
 		features.SupportGatewayHTTPSListenerDetectMisdirectedRequests,
+		// Implemented for BackendTLSPolicy CA refs, but BackendTLSPolicy
+		// itself is not claimed (see claimedFeatures), so neither is this.
+		features.SupportClusterTrustBundle,
 
 		// Protocols not supported
 		features.SupportTLSRoute,

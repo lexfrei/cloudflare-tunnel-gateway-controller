@@ -46,6 +46,11 @@ type countingResponseWriter struct {
 	// never sets it.
 	proxyGRPCFailure atomic.Bool
 
+	// backendStatus is the backend's HTTP status when the proxy replaced its
+	// non-gRPC answer to a gRPC request; Status reports it in place of the
+	// 200 written to the client.
+	backendStatus atomic.Int32
+
 	// onHijack, when non-nil, runs once immediately after a SUCCESSFUL inner
 	// hijack (a failed hijack never fires it). The metrics middleware uses it
 	// to move the request's accounting from the in-flight gauge to the
@@ -105,6 +110,10 @@ func (c *countingResponseWriter) Write(p []byte) (int, error) {
 // "handler emitted no response" from "handler used the implicit 200"
 // (the latter shows up as 200 once Write has run).
 func (c *countingResponseWriter) Status() int {
+	if backend := c.backendStatus.Load(); backend != 0 {
+		return int(backend)
+	}
+
 	return int(c.status.Load())
 }
 

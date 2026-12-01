@@ -118,6 +118,11 @@ rules:
   - apiGroups: [""]
     resources: ["configmaps"]
     verbs: ["get", "list", "watch"]
+  # ClusterTrustBundles - read; a BackendTLSPolicy may name one as its CA
+  # source. Cluster-scoped, and readable by every ServiceAccount by default.
+  - apiGroups: ["certificates.k8s.io"]
+    resources: ["clustertrustbundles"]
+    verbs: ["get", "list", "watch"]
   # EndpointSlice - the proxy endpoint reconciler discovers proxy pods so a
   # newly-joined replica gets the cached config pushed immediately
   - apiGroups: ["discovery.k8s.io"]
@@ -176,7 +181,7 @@ rules:
 ```
 
 !!! note "RBAC scope"
-    The controller reads Secrets and ConfigMaps and writes status subresources. Its workload writes are scoped to the data planes it owns. On the shared proxy Deployment it records the tunnel-token revision in an annotation, and patches its pod-template annotation when that Secret rotates (a native rolling restart). For each Gateway opted into a per-Gateway data plane via `infrastructure.parametersRef` it renders a dedicated proxy Deployment, headless config Service, and optional HorizontalPodAutoscaler. Those rendered objects are controller-owned via ownerReferences, kept in sync against drift, and deleted only when actually owned — a name collision with a user resource can never turn into a deletion. Workload write access is cluster-wide because Gateways live in arbitrary namespaces.
+    The controller reads Secrets, ConfigMaps and ClusterTrustBundles and writes status subresources. Its workload writes are scoped to the data planes it owns. On the shared proxy Deployment it records the tunnel-token revision in an annotation, and patches its pod-template annotation when that Secret rotates (a native rolling restart). For each Gateway opted into a per-Gateway data plane via `infrastructure.parametersRef` it renders a dedicated proxy Deployment, headless config Service, and optional HorizontalPodAutoscaler. Those rendered objects are controller-owned via ownerReferences, kept in sync against drift, and deleted only when actually owned — a name collision with a user resource can never turn into a deletion. Workload write access is cluster-wide because Gateways live in arbitrary namespaces.
 
     Because the RBAC grant for these resources is broad (`delete` on Deployments, Services, and HorizontalPodAutoscalers cluster-wide), the **in-code ownership check is the security boundary, not the RBAC scope**. Every apply and create path for a *per-Gateway* rendered object — including that plane's generated config-API auth Secret — refuses to adopt, update, or GC an object at a rendered name unless it already carries this Gateway's controller ownerReference. A pre-existing object with a foreign owner (or none) is left untouched and the reconcile surfaces a `RenderFailed` event instead of overwriting it. The *shared* plane's generated auth Secret (below) has no Gateway to check ownership against, so it has no equivalent adoption check: it reuses whatever Secret already exists at its deterministic name unconditionally, by design. This is safe specifically because that Secret always lives in the controller's own release namespace — anyone able to create a Secret there could already replace the controller's Deployment, so an ownership check on this one Secret would not defend anything the namespace boundary doesn't already defend. The per-Gateway check above exists because that Secret lives in an arbitrary tenant namespace instead, where no such trust is implied. A per-Gateway config API certificate slot holding a Secret the Gateway does not own is skipped for the next slot rather than adopted. See [Config API Authentication](#config-api-authentication) and [Config API TLS](#config-api-tls).
 
