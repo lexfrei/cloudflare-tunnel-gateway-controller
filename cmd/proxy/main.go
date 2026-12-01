@@ -146,20 +146,91 @@ func configAPIAuthFor(tunnelToken string) configAPIAuth {
 }
 
 // errTunnelTokenEmpty is the sentinel resolveTunnelToken returns when
-// TUNNEL_TOKEN is set but empty.
+// TUNNEL_TOKEN is set but empty. A TUNNEL_TOKEN_FILE file that holds nothing
+// returns a *tunnelTokenFileEmptyError instead, which matches this sentinel
+// through errors.Is.
 var errTunnelTokenEmpty = errors.New("TUNNEL_TOKEN is set but empty")
 
-// resolveTunnelToken reads TUNNEL_TOKEN and reports whether tunnel mode was
-// asked for. Unset selects standalone mode, which is how it is requested.
+// errTunnelTokenFileEmpty is the sentinel for TUNNEL_TOKEN_FILE set to an
+// empty path.
+var errTunnelTokenFileEmpty = errors.New("TUNNEL_TOKEN_FILE is set but empty")
+
+// errTunnelTokenAmbiguous is the sentinel for TUNNEL_TOKEN and
+// TUNNEL_TOKEN_FILE both being set.
+var errTunnelTokenAmbiguous = errors.New("TUNNEL_TOKEN and TUNNEL_TOKEN_FILE are both set; configure exactly one")
+
+// tunnelTokenFileEmptyError reports a TUNNEL_TOKEN_FILE that names a file
+// holding no token. It is errTunnelTokenEmpty for errors.Is, but says what
+// is actually wrong: TUNNEL_TOKEN is not set in this case, so the sentinel's
+// own text would misdirect whoever reads the pod log.
+type tunnelTokenFileEmptyError struct {
+	path string
+}
+
+func (e *tunnelTokenFileEmptyError) Error() string {
+	return fmt.Sprintf("TUNNEL_TOKEN_FILE %s holds no token", e.path)
+}
+
+func (e *tunnelTokenFileEmptyError) Is(target error) bool {
+	return target == errTunnelTokenEmpty
+}
+
+// resolveTunnelToken reads the connector token and reports whether tunnel
+// mode was asked for. Neither variable set selects standalone mode, which is
+// how it is requested.
 //
-// Set but empty is refused. The run mode is chosen on the token being
-// non-empty, so an empty one does not merely fail — it selects standalone, the
-// mode that still starts without a config-API token. A tunnel deployment whose
-// token resolved to nothing would come up as an unauthenticated local proxy.
+// Two delivery paths, exactly one of which may be configured:
+//   - TUNNEL_TOKEN carries the value directly: what the chart and the
+//     per-Gateway renderer set by default, and what local runs use;
+//   - TUNNEL_TOKEN_FILE names a file holding the token, like upstream
+//     cloudflared's --token-file. The chart and the renderer opt into it
+//     with proxy.tunnelTokenFromFile / --proxy-token-from-file, and it also
+//     suits hand-built deployments: a mounted Secret keeps the token out of
+//     the process environment (readable via /proc/<pid>/environ).
+//
+// Set but empty — either variable, or an empty file — is refused. The run
+// mode is chosen on the token being non-empty, so an empty one does not
+// merely fail — it selects standalone, the mode that still starts without a
+// config-API token. A tunnel deployment whose token resolved to nothing would
+// come up as an unauthenticated local proxy. Both set is refused too:
+// silently preferring one source would keep a stale token serving after the
+// operator switched to the other.
 func resolveTunnelToken() (string, error) {
 	token, isSet := os.LookupEnv("TUNNEL_TOKEN")
+
+	path, pathIsSet := os.LookupEnv("TUNNEL_TOKEN_FILE")
+	if pathIsSet {
+		if isSet {
+			return "", errTunnelTokenAmbiguous
+		}
+
+		return readTunnelTokenFile(path)
+	}
+
 	if isSet && token == "" {
 		return "", errTunnelTokenEmpty
+	}
+
+	return token, nil
+}
+
+// readTunnelTokenFile reads the connector token from the file
+// TUNNEL_TOKEN_FILE names. Surrounding whitespace is trimmed: Secret files
+// written with `kubectl create secret --from-file` or heredocs routinely
+// carry a trailing newline that is not part of the token.
+func readTunnelTokenFile(path string) (string, error) {
+	if path == "" {
+		return "", errTunnelTokenFileEmpty
+	}
+
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return "", fmt.Errorf("reading TUNNEL_TOKEN_FILE: %w", err)
+	}
+
+	token := strings.TrimSpace(string(data))
+	if token == "" {
+		return "", &tunnelTokenFileEmptyError{path: path}
 	}
 
 	return token, nil

@@ -120,6 +120,7 @@ The `proxy` section configures the in-process L7 reverse proxy. The proxy embeds
 | --- | --- | --- | --- |
 | `proxy.tunnelTokenSecretRef.name` | string | `""` | Name of the Secret containing the tunnel token (REQUIRED) |
 | `proxy.tunnelTokenSecretRef.key` | string | `"tunnel-token"` | Key in the Secret containing the tunnel token |
+| `proxy.tunnelTokenFromFile` | bool | `false` | Deliver the token to the shared proxy and every per-Gateway data plane as a mounted Secret file named by `TUNNEL_TOKEN_FILE` instead of a `TUNNEL_TOKEN` env var, which keeps it out of `/proc/<pid>/environ` and environment captures (the proxy still holds it in memory, so a memory dump can contain it). Needs a proxy image that supports `TUNNEL_TOKEN_FILE`: an older one, such as one pinned through `proxy.image.*` or any `GatewayConfig.spec.image`, starts in standalone mode, Ready but without a tunnel. It also passes the controller `--proxy-token-from-file`, so a pinned controller `image.*` must know that flag (an older one exits on it). Turning it on rolls the shared proxy and every dedicated plane once ([Security reference](../reference/security.md#tunnel-token-delivery)) |
 
 ### Resources
 
@@ -255,7 +256,20 @@ hostnameOwnershipPolicy:
   admissionPolicy: true     # false keeps only the controller-side layer
 ```
 
-See the [Multi-Tenancy guide](../guides/multi-tenancy.md) for the namespace-label convention and fail-closed semantics, and the [Per-Gateway Isolation guide](../guides/per-gateway-isolation.md) for dedicated data planes (configured via the `GatewayConfig` CRD, not Helm values).
+See the [Multi-Tenancy guide](../guides/multi-tenancy.md) for the namespace-label convention and fail-closed semantics, and the [Per-Gateway Isolation guide](../guides/per-gateway-isolation.md) for dedicated data planes (configured per Gateway through the `GatewayConfig` CRD; the chart's `perGatewayDataPlanes` values below only decide what RBAC the controller gets to manage them).
+
+```yaml
+perGatewayDataPlanes:
+  enabled: true
+  extraSecretNamespaces: []
+```
+
+| Value | Type | Default | Description |
+|-------|------|---------|-------------|
+| `perGatewayDataPlanes.enabled` | bool | `true` | Grant the controller the cluster-wide Secret access and the write access to Deployments, Services, HorizontalPodAutoscalers and NetworkPolicies that dedicated data planes need; `false` for shared-plane-only installs, where Secret access becomes namespaced Roles and a Gateway requesting a dedicated plane is refused with `PerGatewayDataPlanesDisabled`. `false` passes new controller flags, so a pinned controller `image.*` must be from the same release or later (an older one exits on the unknown flag) |
+| `perGatewayDataPlanes.extraSecretNamespaces` | list | `[]` | Namespaces, beyond the release namespace, the controller may read Secrets in when `enabled` is `false`; ignored when `enabled` is `true` |
+
+See [RBAC Configuration](../reference/security.md#rbac-configuration) for what each mode grants and how a Secret reference outside the listed namespaces is reported.
 
 ## Upgrading
 

@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"fmt"
+	"log/slog"
 	"sort"
 	"strings"
 
@@ -76,6 +77,17 @@ type ProxySecretReconciler struct {
 	// `app.kubernetes.io/component=proxy`.
 	DeploymentLabelKey   string
 	DeploymentLabelValue string
+
+	// DeploymentName, when set, restricts the roll to the one Deployment of
+	// that name (--proxy-deployment-name; the chart passes its own proxy's when per-Gateway planes are off).
+	// The label selector alone matches EVERY release's proxy sharing the
+	// namespace, and under the namespace-scoped RBAC patching a
+	// foreign release's is Forbidden — identifying our own target by name
+	// means foreign Deployments are never touched at all, and every patch
+	// failure on the one that IS ours (including Forbidden, e.g. an admission
+	// denial) propagates for retry rather than being mistaken for someone
+	// else's. Empty keeps the label-only behaviour for hand-built installs.
+	DeploymentName string
 }
 
 // NewProxySecretReconciler parses the controller config's
@@ -151,19 +163,15 @@ func (r *ProxySecretReconciler) Reconcile(ctx context.Context, req ctrl.Request)
 		return ctrl.Result{}, errors.Wrap(err, "list proxy Deployments")
 	}
 
-	patched := 0
+	patched, foundTarget, err := r.rollDeployments(ctx, logger, deployments.Items, revision)
+	if err != nil {
+		return ctrl.Result{}, err
+	}
 
-	for idx := range deployments.Items {
-		dep := &deployments.Items[idx]
-		if controlledByGateway(dep) {
-			continue
-		}
-
-		if err := r.patchRevision(ctx, dep, revision); err != nil {
-			return ctrl.Result{}, errors.Wrapf(err, "patch Deployment %s/%s", dep.Namespace, dep.Name)
-		}
-
-		patched++
+	if r.DeploymentName != "" && !foundTarget {
+		logger.Warn("no proxy Deployment matches --proxy-deployment-name; the rotated tunnel token will not reach the proxy",
+			"deployment", secret.Namespace+"/"+r.DeploymentName,
+			"label", r.DeploymentLabelKey+"="+r.DeploymentLabelValue)
 	}
 
 	logger.Info("proxy tunnel-token Secret reconciled",
@@ -173,6 +181,50 @@ func (r *ProxySecretReconciler) Reconcile(ctx context.Context, req ctrl.Request)
 	)
 
 	return ctrl.Result{}, nil
+}
+
+// rollDeployments records revision on each of this release's proxy
+// Deployments among items and reports how many it patched and whether the
+// --proxy-deployment-name target (any Deployment, when unset) was among them.
+func (r *ProxySecretReconciler) rollDeployments(
+	ctx context.Context,
+	logger *slog.Logger,
+	items []appsv1.Deployment,
+	revision string,
+) (int, bool, error) {
+	patched := 0
+	foundTarget := false
+
+	for idx := range items {
+		dep := &items[idx]
+		if controlledByGateway(dep) {
+			continue
+		}
+
+		// Another release's proxy in the same namespace matches the generic
+		// label too; when our own target is named, foreign Deployments are
+		// not ours to roll — their release's controller does that — and under
+		// the namespace-scoped RBAC patching them is Forbidden
+		// anyway. Skipping BY NAME (not by swallowing Forbidden) keeps every
+		// patch failure on our own Deployment — an admission denial or a
+		// temporarily lost permission included — propagating for retry.
+		if r.DeploymentName != "" && dep.Name != r.DeploymentName {
+			logger.Debug("skipping a proxy Deployment that is not this release's --proxy-deployment-name target",
+				"deployment", dep.Namespace+"/"+dep.Name)
+
+			continue
+		}
+
+		foundTarget = true
+
+		if err := r.patchRevision(ctx, dep, revision); err != nil {
+			return patched, foundTarget, errors.Wrapf(err, "patch Deployment %s/%s", dep.Namespace, dep.Name)
+		}
+
+		patched++
+	}
+
+	return patched, foundTarget, nil
 }
 
 // patchRevision records revision on the Deployment metadata and, when

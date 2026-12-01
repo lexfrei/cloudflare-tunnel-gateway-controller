@@ -149,8 +149,8 @@ func (r *GatewayClassConfigReconciler) validateCredentialsSecret(
 	if credErr != nil {
 		var errs []string
 		if apierrors.IsNotFound(credErr) {
-			errs = append(errs, fmt.Sprintf("credentials secret '%s' not found in namespace '%s'",
-				credRef.Name, credNamespace))
+			errs = append(errs, secretNotFoundMessage(credErr,
+				fmt.Sprintf("credentials secret '%s' not found in namespace '%s'", credRef.Name, credNamespace)))
 		} else {
 			errs = append(errs, "failed to get credentials secret: "+credErr.Error())
 		}
