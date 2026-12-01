@@ -164,6 +164,11 @@ func TestProxyDeployment_CoreShape(t *testing.T) {
 	assert.Equal(t, "edge-token", tokenEnv.ValueFrom.SecretKeyRef.Name)
 	assert.Equal(t, "tunnel-token", tokenEnv.ValueFrom.SecretKeyRef.Key)
 
+	// The default renders no token volume, exactly as before the opt-in
+	// existed: nothing else needs a volume without config API TLS.
+	assert.Empty(t, deployment.Spec.Template.Spec.Volumes)
+	assert.Empty(t, container.VolumeMounts)
+
 	require.NotNil(t, deployment.Spec.Template.Spec.TerminationGracePeriodSeconds)
 	assert.Equal(t, int64(45), *deployment.Spec.Template.Spec.TerminationGracePeriodSeconds,
 		"drain window (30s) + 15s headroom so kubelet never SIGKILLs mid-drain")
@@ -186,6 +191,72 @@ func TestProxyDeployment_CoreShape(t *testing.T) {
 	assert.Equal(t, "edge", deployment.Spec.Selector.MatchLabels["cf.k8s.lex.la/gateway"])
 	assert.Equal(t, deployment.Spec.Selector.MatchLabels, filterKeys(
 		deployment.Spec.Template.Labels, deployment.Spec.Selector.MatchLabels))
+}
+
+// TestProxyDeployment_TokenDelivery pins both settings of Defaults.TokenFromFile.
+// Off (the default) the connector token is a TUNNEL_TOKEN secretKeyRef env and
+// no token volume exists, so the pod template stays what older proxy images
+// expect. On, the token is a mounted Secret file named by TUNNEL_TOKEN_FILE
+// and never an env: an env token is readable via /proc/<pid>/environ and
+// routinely captured by crash dumps and debug tooling.
+func TestProxyDeployment_TokenDelivery(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name          string
+		tokenFromFile bool
+	}{
+		{name: "default is the env var", tokenFromFile: false},
+		{name: "opt-in is the mounted file", tokenFromFile: true},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			input := testInput("edge")
+			input.Defaults.TokenFromFile = tt.tokenFromFile
+
+			deployment := render.ProxyDeployment(input)
+			container := deployment.Spec.Template.Spec.Containers[0]
+
+			envNames := map[string]corev1.EnvVar{}
+			for _, env := range container.Env {
+				envNames[env.Name] = env
+			}
+
+			if !tt.tokenFromFile {
+				env, ok := envNames["TUNNEL_TOKEN"]
+				require.True(t, ok, "TUNNEL_TOKEN env must be present")
+				require.NotNil(t, env.ValueFrom)
+				require.NotNil(t, env.ValueFrom.SecretKeyRef)
+				assert.Equal(t, "edge-token", env.ValueFrom.SecretKeyRef.Name)
+				assert.Equal(t, "tunnel-token", env.ValueFrom.SecretKeyRef.Key)
+				assert.NotContains(t, envNames, "TUNNEL_TOKEN_FILE")
+				assert.Empty(t, deployment.Spec.Template.Spec.Volumes)
+				assert.Empty(t, container.VolumeMounts)
+
+				return
+			}
+
+			assert.NotContains(t, envNames, "TUNNEL_TOKEN", "the token must not be wired through the env")
+			assert.Equal(t, "/etc/cf-proxy/tunnel-token/tunnel-token", envNames["TUNNEL_TOKEN_FILE"].Value)
+
+			require.Len(t, container.VolumeMounts, 1)
+			assert.Equal(t, "tunnel-token", container.VolumeMounts[0].Name)
+			assert.Equal(t, "/etc/cf-proxy/tunnel-token", container.VolumeMounts[0].MountPath)
+			assert.True(t, container.VolumeMounts[0].ReadOnly)
+
+			require.Len(t, deployment.Spec.Template.Spec.Volumes, 1)
+			volume := deployment.Spec.Template.Spec.Volumes[0]
+			require.NotNil(t, volume.Secret)
+			assert.Equal(t, "edge-token", volume.Secret.SecretName)
+			require.Len(t, volume.Secret.Items, 1,
+				"only the token key is projected, so unrelated keys in the Secret never land on disk")
+			assert.Equal(t, "tunnel-token", volume.Secret.Items[0].Key)
+			assert.Equal(t, "tunnel-token", volume.Secret.Items[0].Path)
+		})
+	}
 }
 
 // TestProxyDeployment_LongGatewayNameLabelTruncated pins label-value validity
