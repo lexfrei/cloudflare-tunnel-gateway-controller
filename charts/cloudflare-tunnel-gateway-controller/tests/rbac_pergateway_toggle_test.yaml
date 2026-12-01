@@ -230,6 +230,6 @@ tests:
       - notContains:
           path: spec.template.spec.containers[0].args
           content: "--per-gateway-data-planes=false"
-      - notContains:
-          path: spec.template.spec.containers[0].args
-          content: "--secret-namespaces=NAMESPACE"
+      - notMatchRegex:
+          path: spec.template.spec.containers[0].args[*]
+          pattern: ^--secret-namespaces=
