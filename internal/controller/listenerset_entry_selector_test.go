@@ -142,7 +142,7 @@ func TestListenerSetEntriesAccepted_SkipsInvalidSelector(t *testing.T) {
 
 	cli := buildGatewayFakeClient(t, ls)
 
-	accepted, err := listenerSetEntriesAccepted(context.Background(), cli, ls, nil)
+	accepted, err := listenerSetEntriesAccepted(context.Background(), cli, nil, ls, nil)
 	require.NoError(t, err)
 	assert.False(t, accepted)
 }
@@ -195,7 +195,7 @@ func TestListenerSetAggregate_UnsupportedProtocolEntry(t *testing.T) {
 				ObjectMeta: metav1.ObjectMeta{Name: "ls", Namespace: "infra"},
 				Spec:       gatewayv1.ListenerSetSpec{Listeners: tt.entries},
 			}
-			entriesAccepted, err := listenerSetEntriesAccepted(context.Background(), buildGatewayFakeClient(t, spec), spec, nil)
+			entriesAccepted, err := listenerSetEntriesAccepted(context.Background(), buildGatewayFakeClient(t, spec), nil, spec, nil)
 			require.NoError(t, err)
 			assert.Equal(t, tt.accepted == metav1.ConditionTrue, entriesAccepted,
 				"the Gateway's attachedListenerSets follows the ListenerSet's own verdict")

@@ -34,6 +34,7 @@ import (
 
 	"github.com/lexfrei/cloudflare-tunnel-gateway-controller/api/v1alpha1"
 	"github.com/lexfrei/cloudflare-tunnel-gateway-controller/internal/config"
+	"github.com/lexfrei/cloudflare-tunnel-gateway-controller/internal/hostnameownership"
 	"github.com/lexfrei/cloudflare-tunnel-gateway-controller/internal/listenermerge"
 	"github.com/lexfrei/cloudflare-tunnel-gateway-controller/internal/logging"
 	"github.com/lexfrei/cloudflare-tunnel-gateway-controller/internal/parentref"
@@ -149,6 +150,10 @@ type GatewayReconciler struct {
 	// ViewStore caches the per-Gateway ListenerSet merge view across reconciles.
 	// Shared with the route and ListenerSet reconcilers (issue #332). May be nil.
 	ViewStore *mergeViewStore
+
+	// HostnameOwnership, when set, refuses a listener whose hostname the
+	// policy does not allow in the Gateway's namespace.
+	HostnameOwnership *hostnameownership.Policy
 }
 
 func (r *GatewayReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl.Result, error) {
@@ -806,7 +811,7 @@ func (r *GatewayReconciler) updateStatus(
 			return errors.Wrap(err, "building the merged listener view")
 		}
 
-		mergeErr = applyAttachedListenerSets(ctx, r.Client, &freshGateway, views)
+		mergeErr = applyAttachedListenerSets(ctx, r.Client, r.HostnameOwnership, &freshGateway, views)
 
 		tunnelHostname := cfg.TunnelID + cfArgotunnelSuffix
 		freshGateway.Status.Addresses = []gatewayv1.GatewayStatusAddress{
@@ -847,7 +852,12 @@ func (r *GatewayReconciler) applyTopLevelGatewayConditions(
 ) error {
 	_, _, clientCertErr := loadGatewayClientCertPEM(ctx, r.Client, gateway, r.checkSecretReferenceGrant)
 
-	accepted := gatewayAcceptedCondition(gwView, gateway, now)
+	hostnameRefused, refusalErr := gatewayHostnameRefusals(ctx, r.Client, r.HostnameOwnership, gateway)
+	if refusalErr != nil {
+		return refusalErr
+	}
+
+	accepted := gatewayAcceptedCondition(gwView, gateway, hostnameRefused, now)
 
 	programmed := metav1.Condition{
 		Type:               string(gatewayv1.GatewayConditionProgrammed),
@@ -914,10 +924,11 @@ func transientClientCertError(err error) error {
 func applyAttachedListenerSets(
 	ctx context.Context,
 	cli client.Client,
+	policy *hostnameownership.Policy,
 	gateway *gatewayv1.Gateway,
 	views *listenerViewCache,
 ) error {
-	count, err := summariseAttachedListenerSets(ctx, cli, gateway, views)
+	count, err := summariseAttachedListenerSets(ctx, cli, policy, gateway, views)
 	if err != nil {
 		return err
 	}
@@ -1074,9 +1085,11 @@ func (r *GatewayReconciler) buildOneListenerStatus(
 		supportedKinds = []gatewayv1.RouteGroupKind{}
 	}
 
-	acceptedCondition := buildListenerAcceptedCondition(listener.Protocol, gateway.Generation, now)
-	refuseInvalidNamespaceSelector(&acceptedCondition, listener.AllowedRoutes)
-	refuseListenerFilters(&acceptedCondition, listener.Filters)
+	acceptedCondition, err := r.listenerAcceptedCondition(ctx, gateway, listener, now)
+	if err != nil {
+		return gatewayv1.ListenerStatus{}, err
+	}
+
 	programmedCondition := buildListenerProgrammedCondition(gateway.Generation, now, &resolvedRefsCondition, &acceptedCondition)
 
 	conditions := []metav1.Condition{acceptedCondition, programmedCondition, resolvedRefsCondition}
@@ -1536,8 +1549,8 @@ func (r *GatewayReconciler) SetupWithManager(mgr ctrl.Manager) error {
 	}
 
 	//nolint:wrapcheck // controller-runtime builder pattern
-	return ctrl.NewControllerManagedBy(mgr).
-		For(&gatewayv1.Gateway{}).
+	return r.watchNamespaceLabels(ctrl.NewControllerManagedBy(mgr).
+		For(&gatewayv1.Gateway{})).
 		// Watch GatewayClass for parametersRef changes
 		Watches(
 			&gatewayv1.GatewayClass{},
@@ -2073,32 +2086,33 @@ func servableListenerProtocol(protocol gatewayv1.ProtocolType) bool {
 func gatewayInvalidListeners(
 	listeners []gatewayv1.Listener,
 	conflicted map[gatewayv1.SectionName]bool,
+	hostnameRefused map[gatewayv1.SectionName]bool,
 ) (bool, bool, string) {
 	if len(listeners) == 0 {
 		return false, false, ""
 	}
 
-	invalid, unsupported, badSelector, filtered := 0, 0, 0, 0
+	invalid := 0
+	present := make(map[string]bool)
 
 	var conflictedNames, acceptedNames []string
 
 	for i := range listeners {
-		switch {
-		case conflicted[listeners[i].Name]:
+		if conflicted[listeners[i].Name] {
 			conflictedNames = append(conflictedNames, string(listeners[i].Name))
 			invalid++
-		case !servableListenerProtocol(listeners[i].Protocol):
-			unsupported++
-			invalid++
-		case routebinding.NamespaceSelectorInvalid(listeners[i].AllowedRoutes):
-			badSelector++
-			invalid++
-		case routebinding.ListenerFiltersSet(listeners[i].Filters):
-			filtered++
-			invalid++
-		default:
-			acceptedNames = append(acceptedNames, string(listeners[i].Name))
+
+			continue
 		}
+
+		if cause := listenerInvalidCause(&listeners[i], hostnameRefused); cause != "" {
+			present[cause] = true
+			invalid++
+
+			continue
+		}
+
+		acceptedNames = append(acceptedNames, string(listeners[i].Name))
 	}
 
 	var causes []string
@@ -2107,17 +2121,12 @@ func gatewayInvalidListeners(
 		causes = append(causes, "Gateway has conflicted listeners: "+strings.Join(conflictedNames, ", "))
 	}
 
-	if unsupported > 0 {
-		causes = append(causes, "one or more listeners use a protocol this controller does not serve "+
-			"(only HTTP and HTTPS are supported)")
-	}
-
-	if badSelector > 0 {
-		causes = append(causes, "one or more listeners have an invalid allowedRoutes.namespaces.selector")
-	}
-
-	if filtered > 0 {
-		causes = append(causes, "one or more listeners set filters, which this controller does not support")
+	for _, cause := range []string{
+		listenerCauseUnsupported, listenerCauseSelector, listenerCauseFilters, listenerCauseOutsideSuffix,
+	} {
+		if present[cause] {
+			causes = append(causes, cause)
+		}
 	}
 
 	if invalid > 0 && len(acceptedNames) > 0 {
@@ -2125,6 +2134,32 @@ func gatewayInvalidListeners(
 	}
 
 	return invalid > 0, invalid == len(listeners), strings.Join(causes, "; ")
+}
+
+// The causes gatewayInvalidListeners reports, in the order it reports them.
+const (
+	listenerCauseUnsupported = "one or more listeners use a protocol this controller does not serve " +
+		"(only HTTP and HTTPS are supported)"
+	listenerCauseSelector      = "one or more listeners have an invalid allowedRoutes.namespaces.selector"
+	listenerCauseFilters       = "one or more listeners set filters, which this controller does not support"
+	listenerCauseOutsideSuffix = "one or more listeners have a hostname outside the namespace's allowed hostname suffix"
+)
+
+// listenerInvalidCause names why a non-conflicted listener is invalid, or ""
+// when it is valid.
+func listenerInvalidCause(listener *gatewayv1.Listener, hostnameRefused map[gatewayv1.SectionName]bool) string {
+	switch {
+	case !servableListenerProtocol(listener.Protocol):
+		return listenerCauseUnsupported
+	case routebinding.NamespaceSelectorInvalid(listener.AllowedRoutes):
+		return listenerCauseSelector
+	case routebinding.ListenerFiltersSet(listener.Filters):
+		return listenerCauseFilters
+	case hostnameRefused[listener.Name]:
+		return listenerCauseOutsideSuffix
+	default:
+		return ""
+	}
 }
 
 // gatewayAcceptedCondition builds the Gateway-level Accepted condition. The
@@ -2136,6 +2171,7 @@ func gatewayInvalidListeners(
 func gatewayAcceptedCondition(
 	gwView *gatewayListenerView,
 	gateway *gatewayv1.Gateway,
+	hostnameRefused map[gatewayv1.SectionName]bool,
 	now metav1.Time,
 ) metav1.Condition {
 	accepted := metav1.Condition{
@@ -2151,7 +2187,7 @@ func gatewayAcceptedCondition(
 	// contributed by an attached ListenerSet carries its verdict on the
 	// ListenerSet's own status, not on the parent Gateway's Accepted condition.
 	conflicted := gatewayConflictedListeners(gwView)
-	if anyInvalid, allInvalid, message := gatewayInvalidListeners(gateway.Spec.Listeners, conflicted); anyInvalid {
+	if anyInvalid, allInvalid, message := gatewayInvalidListeners(gateway.Spec.Listeners, conflicted, hostnameRefused); anyInvalid {
 		accepted.Reason = string(gatewayv1.GatewayReasonListenersNotValid)
 		accepted.Message = message
 

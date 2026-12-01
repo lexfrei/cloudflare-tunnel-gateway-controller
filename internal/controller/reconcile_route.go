@@ -247,7 +247,7 @@ func routeWatches(params *routeControllerSetupParams) []routeWatch {
 	if params.watchNamespaceLabels {
 		watches = append(watches, routeWatch{
 			object:     &corev1.Namespace{},
-			handler:    handler.EnqueueRequestsFromMapFunc(namespaceScopedRequests(params.getAllRelevantRoutes)),
+			handler:    handler.EnqueueRequestsFromMapFunc(namespaceOwnershipRequests(params.k8sClient, params.getAllRelevantRoutes)),
 			predicates: []predicate.Predicate{predicate.LabelChangedPredicate{}},
 		})
 	}

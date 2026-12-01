@@ -38,7 +38,7 @@ func TestSummariseListenerSet_ConflictFreeButUnresolvedRefsRejected(t *testing.T
 		"https": {Status: metav1.ConditionFalse, Reason: string(gatewayv1.ListenerReasonRefNotPermitted)},
 	}
 
-	accepted, reason, _ := summariseListenerSet(merged, ls, refChecks)
+	accepted, reason, _ := summariseListenerSet(merged, ls, refChecks, nil)
 	assert.False(t, accepted, "a conflict-free entry with unresolved refs must not accept the ListenerSet")
 	assert.Equal(t, gatewayv1.ListenerSetReasonListenersNotValid, reason)
 }
@@ -65,7 +65,7 @@ func TestSummariseListenerSet_AcceptedWhenConflictFreeAndRefsResolved(t *testing
 		"https": {Status: metav1.ConditionTrue, Reason: string(gatewayv1.ListenerReasonResolvedRefs)},
 	}
 
-	accepted, reason, _ := summariseListenerSet(merged, ls, refChecks)
+	accepted, reason, _ := summariseListenerSet(merged, ls, refChecks, nil)
 	assert.True(t, accepted)
 	assert.Equal(t, gatewayv1.ListenerSetReasonAccepted, reason)
 }
@@ -105,7 +105,7 @@ func TestSummariseAttachedListenerSets_BrokenTLSRefNotCounted(t *testing.T) {
 
 	cli := buildTLSFakeClient(t, ls, gw)
 
-	count, err := summariseAttachedListenerSets(context.Background(), cli, gw, nil)
+	count, err := summariseAttachedListenerSets(context.Background(), cli, nil, gw, nil)
 	require.NoError(t, err)
 	assert.Equal(t, 0, count, "a ListenerSet with an unresolved TLS cert ref must not be counted as attached")
 }
@@ -139,7 +139,7 @@ func TestSummariseAttachedListenerSets_HealthyCounted(t *testing.T) {
 
 	cli := buildTLSFakeClient(t, ls, gw)
 
-	count, err := summariseAttachedListenerSets(context.Background(), cli, gw, nil)
+	count, err := summariseAttachedListenerSets(context.Background(), cli, nil, gw, nil)
 	require.NoError(t, err)
 	assert.Equal(t, 1, count)
 }

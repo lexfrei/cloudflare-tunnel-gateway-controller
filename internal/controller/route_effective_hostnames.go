@@ -12,6 +12,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	gatewayv1 "sigs.k8s.io/gateway-api/apis/v1"
 
+	"github.com/lexfrei/cloudflare-tunnel-gateway-controller/internal/hostnameownership"
 	"github.com/lexfrei/cloudflare-tunnel-gateway-controller/internal/listenermerge"
 	"github.com/lexfrei/cloudflare-tunnel-gateway-controller/internal/logging"
 	"github.com/lexfrei/cloudflare-tunnel-gateway-controller/internal/parentref"
@@ -97,6 +98,7 @@ func withEffectiveHostnames(
 	ctx context.Context,
 	cli client.Client,
 	controllerName string,
+	policy *hostnameownership.Policy,
 	routes []*gatewayv1.HTTPRoute,
 	views *listenerViewCache,
 	parents map[string]map[string]bool,
@@ -106,7 +108,7 @@ func withEffectiveHostnames(
 	}
 
 	views = views.orNew(cli)
-	validator := routebinding.NewValidator(cli)
+	validator := routebinding.NewValidator(cli).WithListenerHostnamePolicy(policy)
 	out := make([]*gatewayv1.HTTPRoute, 0, len(routes))
 	attached := make(routeListeners, len(routes))
 
@@ -172,6 +174,7 @@ func withEffectiveHostnamesGRPC(
 	ctx context.Context,
 	cli client.Client,
 	controllerName string,
+	policy *hostnameownership.Policy,
 	routes []*gatewayv1.GRPCRoute,
 	views *listenerViewCache,
 	parents map[string]map[string]bool,
@@ -181,7 +184,7 @@ func withEffectiveHostnamesGRPC(
 	}
 
 	views = views.orNew(cli)
-	validator := routebinding.NewValidator(cli)
+	validator := routebinding.NewValidator(cli).WithListenerHostnamePolicy(policy)
 	out := make([]*gatewayv1.GRPCRoute, 0, len(routes))
 	attached := make(routeListeners, len(routes))
 

@@ -2,6 +2,7 @@ package controller
 
 import (
 	"context"
+	"maps"
 	"slices"
 	"strconv"
 	"strings"
@@ -11,6 +12,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	gatewayv1 "sigs.k8s.io/gateway-api/apis/v1"
 
+	"github.com/lexfrei/cloudflare-tunnel-gateway-controller/internal/hostnameownership"
 	"github.com/lexfrei/cloudflare-tunnel-gateway-controller/internal/listenermerge"
 	"github.com/lexfrei/cloudflare-tunnel-gateway-controller/internal/routebinding"
 )
@@ -135,24 +137,87 @@ func buildGatewayListenerView(
 		return nil, err
 	}
 
-	return viewFromCandidates(ctx, cli, gateway, candidates)
+	return viewFromCandidates(ctx, cli, gateway, candidates, nil)
 }
 
 // viewFromCandidates builds the view from an already-listed candidate set,
 // letting the store reuse the List it performed for fingerprinting.
+// refused names the listeners the hostname-ownership policy refuses (see
+// listenerRefusals); nil refuses none.
 func viewFromCandidates(
 	ctx context.Context,
 	cli client.Client,
 	gateway *gatewayv1.Gateway,
 	candidates []*gatewayv1.ListenerSet,
+	refused map[string]bool,
 ) (*gatewayListenerView, error) {
 	accepted, undecided := acceptedFromCandidates(ctx, routebinding.NewValidator(cli), gateway, candidates)
 
 	return &gatewayListenerView{
 		acceptedSets: accepted,
-		merged:       listenermerge.Merge(gateway, accepted),
-		undecided:    undecided,
+		merged: listenermerge.MergeRefusing(gateway, accepted, func(listener *listenermerge.MergedListener) bool {
+			return refused[mergedListenerKey(listener)]
+		}),
+		undecided: undecided,
 	}, nil
+}
+
+// listenerRefusals names, by listenerKey, the listeners of gateway and of
+// listenerSets the policy refuses. A listener whose namespace cannot be read
+// is not refused here: it keeps its claim in the merged view, so a later
+// listener cannot take its hostname while the read fails, and it serves
+// nothing, since isolation and route binding treat the same error as
+// undecided. Nil without a policy.
+func listenerRefusals(
+	ctx context.Context,
+	cli client.Client,
+	policy *hostnameownership.Policy,
+	gateway *gatewayv1.Gateway,
+	listenerSets []*gatewayv1.ListenerSet,
+) map[string]bool {
+	if policy == nil {
+		return nil
+	}
+
+	judge := routebinding.NewValidator(cli).WithListenerHostnamePolicy(policy)
+	refused := make(map[string]bool)
+
+	mark := func(key, namespace string, hostname *gatewayv1.Hostname) {
+		verdict, err := judge.ListenerHostnameVerdict(ctx, namespace, hostname)
+		if err == nil && !verdict.Allowed {
+			refused[key] = true
+		}
+	}
+
+	for i := range gateway.Spec.Listeners {
+		mark(listenerKey(nil, i), gateway.Namespace, gateway.Spec.Listeners[i].Hostname)
+	}
+
+	for _, listenerSet := range listenerSets {
+		for i := range listenerSet.Spec.Listeners {
+			mark(listenerKey(listenerSet, i), listenerSet.Namespace, listenerSet.Spec.Listeners[i].Hostname)
+		}
+	}
+
+	return refused
+}
+
+// listenerKey identifies a Gateway listener (listenerSet nil) or a
+// ListenerSet entry by its position.
+func listenerKey(listenerSet *gatewayv1.ListenerSet, index int) string {
+	if listenerSet == nil {
+		return "gateway/" + strconv.Itoa(index)
+	}
+
+	return listenerSet.Namespace + "/" + listenerSet.Name + "/" + strconv.Itoa(index)
+}
+
+func mergedListenerKey(listener *listenermerge.MergedListener) string {
+	if listener.ParentKind == listenermerge.ParentKindListenerSet {
+		return listenerKey(listener.ListenerSet, listener.Index)
+	}
+
+	return listenerKey(nil, listener.Index)
 }
 
 // listenerViewCache memoizes gatewayListenerView for the duration of a single
@@ -245,6 +310,10 @@ type storeEntry struct {
 type mergeViewStore struct {
 	mu      sync.Mutex
 	entries map[client.ObjectKey]storeEntry
+
+	// policy, when set, is the hostname-ownership policy views are merged
+	// under: a listener it refuses claims nothing.
+	policy *hostnameownership.Policy
 }
 
 // newMergeViewStore creates an empty shared store.
@@ -283,14 +352,17 @@ func (s *mergeViewStore) resolve(
 		return nil, err
 	}
 
+	refused := listenerRefusals(ctx, cli, s.policy, gateway, candidates)
+
 	// Selector mode depends on Namespace labels outside the fingerprint —
 	// build fresh and do not cache.
 	if gatewayUsesNamespaceSelector(gateway) {
-		return viewFromCandidates(ctx, cli, gateway, candidates)
+		return viewFromCandidates(ctx, cli, gateway, candidates, refused)
 	}
 
 	key := client.ObjectKeyFromObject(gateway)
-	fingerprint := mergeViewFingerprint(gateway, candidates)
+	// The refused set follows namespace labels, so it is part of the inputs.
+	fingerprint := mergeViewFingerprint(gateway, candidates) + ";refused:" + strings.Join(slices.Sorted(maps.Keys(refused)), ",")
 
 	s.mu.Lock()
 	if entry, ok := s.entries[key]; ok && entry.fingerprint == fingerprint {
@@ -304,7 +376,7 @@ func (s *mergeViewStore) resolve(
 	// observe different informer-cache snapshots, so last-writer-wins can store
 	// the older view; this self-corrects because the update that produced the
 	// newer state also enqueued a reconcile that recomputes the fingerprint.
-	view, err := viewFromCandidates(ctx, cli, gateway, candidates)
+	view, err := viewFromCandidates(ctx, cli, gateway, candidates, refused)
 	if err != nil {
 		return nil, err
 	}

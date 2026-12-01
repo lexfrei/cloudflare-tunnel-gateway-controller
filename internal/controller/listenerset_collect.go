@@ -8,6 +8,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	gatewayv1 "sigs.k8s.io/gateway-api/apis/v1"
 
+	"github.com/lexfrei/cloudflare-tunnel-gateway-controller/internal/hostnameownership"
 	"github.com/lexfrei/cloudflare-tunnel-gateway-controller/internal/listenermerge"
 	"github.com/lexfrei/cloudflare-tunnel-gateway-controller/internal/routebinding"
 )
@@ -106,6 +107,7 @@ func acceptedFromCandidates(
 func summariseAttachedListenerSets(
 	ctx context.Context,
 	cli client.Client,
+	policy *hostnameownership.Policy,
 	gateway *gatewayv1.Gateway,
 	views *listenerViewCache,
 ) (int, error) {
@@ -121,7 +123,7 @@ func summariseAttachedListenerSets(
 	accepted := 0
 
 	for _, listenerSet := range view.acceptedSets {
-		ok, err := listenerSetEntriesAccepted(ctx, cli, listenerSet, view.merged)
+		ok, err := listenerSetEntriesAccepted(ctx, cli, policy, listenerSet, view.merged)
 		if err != nil {
 			return 0, err
 		}
@@ -142,14 +144,20 @@ func summariseAttachedListenerSets(
 func listenerSetEntriesAccepted(
 	ctx context.Context,
 	cli client.Client,
+	policy *hostnameownership.Policy,
 	listenerSet *gatewayv1.ListenerSet,
 	merged *listenermerge.MergeResult,
 ) (bool, error) {
+	refusals, err := entryHostnameRefusals(ctx, cli, policy, listenerSet)
+	if err != nil {
+		return false, errors.Wrapf(err, "judging the hostnames of ListenerSet %s/%s", listenerSet.Namespace, listenerSet.Name)
+	}
+
 	for i := range listenerSet.Spec.Listeners {
 		entry := &listenerSet.Spec.Listeners[i]
 
 		// Refs are resolved only for an entry that passes the other checks.
-		if listenerSetEntryProblem(merged, listenerSet, entry, nil) != "" {
+		if listenerSetEntryProblem(merged, listenerSet, entry, nil, refusals) != "" {
 			continue
 		}
 

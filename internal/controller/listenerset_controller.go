@@ -21,6 +21,7 @@ import (
 	gatewayv1 "sigs.k8s.io/gateway-api/apis/v1"
 	gatewayv1beta1 "sigs.k8s.io/gateway-api/apis/v1beta1"
 
+	"github.com/lexfrei/cloudflare-tunnel-gateway-controller/internal/hostnameownership"
 	"github.com/lexfrei/cloudflare-tunnel-gateway-controller/internal/listenermerge"
 	"github.com/lexfrei/cloudflare-tunnel-gateway-controller/internal/logging"
 	"github.com/lexfrei/cloudflare-tunnel-gateway-controller/internal/parentref"
@@ -42,6 +43,8 @@ const (
 		"allowedRoutes.namespaces.selector"
 	listenerSetMsgFilters = "One or more listeners in this ListenerSet set filters, " +
 		"which this controller does not support"
+	listenerSetMsgHostnameNotPermitted = "One or more listeners in this ListenerSet have a hostname " +
+		"outside the namespace's allowed hostname suffix"
 )
 
 // ListenerSetReconciler reconciles ListenerSet resources that target Gateways
@@ -58,6 +61,10 @@ type ListenerSetReconciler struct {
 	// ViewStore caches the per-Gateway ListenerSet merge view across reconciles
 	// (issue #332). Shared with the other reconcilers. May be nil.
 	ViewStore *mergeViewStore
+
+	// HostnameOwnership, when set, refuses an entry whose hostname the policy
+	// does not allow in the ListenerSet's namespace.
+	HostnameOwnership *hostnameownership.Policy
 }
 
 // Reconcile is the main entrypoint. It is safe to call against non-existent
@@ -247,6 +254,9 @@ type listenerSetAcceptanceResult struct {
 	// ResolvedRefs=False counts as invalid) and to surface per-entry
 	// ResolvedRefs condition.
 	RefChecks map[gatewayv1.SectionName]listenerEntryRefsCheck
+	// HostnameRefusals maps each entry the hostname-ownership policy refuses
+	// to the reason.
+	HostnameRefusals map[gatewayv1.SectionName]string
 	// AttachedRoutes maps entry name to the number of routes whose
 	// parentRef targets this ListenerSet AND whose binding to that entry was
 	// Accepted. Populated only when the ListenerSet itself is accepted by
@@ -332,7 +342,16 @@ func (r *ListenerSetReconciler) computeAcceptance(
 		}, refErr
 	}
 
-	accepted, summaryReason, summaryMessage := summariseListenerSet(merged, listenerSet, refChecks)
+	hostnameRefusals, refusalErr := entryHostnameRefusals(ctx, r.Client, r.HostnameOwnership, listenerSet)
+	if refusalErr != nil {
+		return listenerSetAcceptanceResult{
+			Accepted: false,
+			Reason:   gatewayv1.ListenerSetReasonPending,
+			Message:  "Failed to read the ListenerSet's namespace for its hostname-ownership label; the controller log names the error",
+		}, refusalErr
+	}
+
+	accepted, summaryReason, summaryMessage := summariseListenerSet(merged, listenerSet, refChecks, hostnameRefusals)
 
 	// A count that could not be finished keeps the counts already written and
 	// leaves the acceptance as computed; the error makes the reconcile count again.
@@ -345,12 +364,13 @@ func (r *ListenerSetReconciler) computeAcceptance(
 	}
 
 	return listenerSetAcceptanceResult{
-		Accepted:       accepted,
-		Reason:         summaryReason,
-		Message:        summaryMessage,
-		MergeResult:    merged,
-		RefChecks:      refChecks,
-		AttachedRoutes: attached,
+		Accepted:         accepted,
+		Reason:           summaryReason,
+		Message:          summaryMessage,
+		MergeResult:      merged,
+		RefChecks:        refChecks,
+		HostnameRefusals: hostnameRefusals,
+		AttachedRoutes:   attached,
 	}, errors.Wrap(errors.CombineErrors(view.undecided, attachErr), "completing listenerset status")
 }
 
@@ -529,13 +549,14 @@ func summariseListenerSet(
 	merged *listenermerge.MergeResult,
 	listenerSet *gatewayv1.ListenerSet,
 	refChecks map[gatewayv1.SectionName]listenerEntryRefsCheck,
+	hostnameRefusals map[gatewayv1.SectionName]string,
 ) (bool, gatewayv1.ListenerSetConditionReason, string) {
 	usable := false
 
 	var causes []string
 
 	for i := range listenerSet.Spec.Listeners {
-		problem := listenerSetEntryProblem(merged, listenerSet, &listenerSet.Spec.Listeners[i], refChecks)
+		problem := listenerSetEntryProblem(merged, listenerSet, &listenerSet.Spec.Listeners[i], refChecks, hostnameRefusals)
 		if problem == "" {
 			usable = true
 
@@ -565,6 +586,7 @@ func listenerSetEntryProblem(
 	listenerSet *gatewayv1.ListenerSet,
 	entry *gatewayv1.ListenerEntry,
 	refChecks map[gatewayv1.SectionName]listenerEntryRefsCheck,
+	hostnameRefusals map[gatewayv1.SectionName]string,
 ) string {
 	if mergedEntry := findMergedEntry(merged, listenerSet, entry.Name); mergedEntry != nil && mergedEntry.ConflictReason != "" {
 		return listenerSetMsgConflicted
@@ -584,6 +606,10 @@ func listenerSetEntryProblem(
 
 	if routebinding.ListenerFiltersSet(entry.Filters) {
 		return listenerSetMsgFilters
+	}
+
+	if hostnameRefusals[entry.Name] != "" {
+		return listenerSetMsgHostnameNotPermitted
 	}
 
 	return ""
@@ -705,6 +731,7 @@ func buildListenerSetEntryStatuses(
 
 		conditions := listenerEntryConditions(
 			generation, now, merge, entry, hasValidKind, hasInvalidKind, refCheck, hasRefCheck,
+			acceptance.HostnameRefusals[entry.Name],
 		)
 
 		// Advisory (#476): a tenant-authored ListenerSet entry with the
@@ -920,6 +947,7 @@ func listenerEntryConditions(
 	hasValidKind, hasInvalidKind bool,
 	refCheck listenerEntryRefsCheck,
 	hasRefCheck bool,
+	hostnameRefusal string,
 ) []metav1.Condition {
 	resolvedRefsCondition := listenerEntryResolvedRefsCondition(generation, now, hasValidKind, hasInvalidKind)
 
@@ -938,7 +966,7 @@ func listenerEntryConditions(
 		return conflictedEntryConditions(generation, now, merge, &resolvedRefsCondition)
 	}
 
-	return acceptedEntryConditions(generation, now, entry, &resolvedRefsCondition)
+	return acceptedEntryConditions(generation, now, entry, &resolvedRefsCondition, hostnameRefusal)
 }
 
 func conflictedEntryConditions(
@@ -983,18 +1011,21 @@ func acceptedEntryConditions(
 	now metav1.Time,
 	entry *gatewayv1.ListenerEntry,
 	resolvedRefs *metav1.Condition,
+	hostnameRefusal string,
 ) []metav1.Condition {
 	acceptedCondition := buildListenerAcceptedCondition(entry.Protocol, generation, now)
 	refuseInvalidNamespaceSelector(&acceptedCondition, entry.AllowedRoutes)
 	refuseListenerFilters(&acceptedCondition, entry.Filters)
+	refuseListenerHostname(&acceptedCondition, hostnameRefusal)
 
 	programmedStatus := metav1.ConditionTrue
 	programmedReason := string(gatewayv1.ListenerReasonProgrammed)
 	programmedMessage := listenerMsgProgrammed
 
-	// An unservable protocol, an invalid allowedRoutes selector, filters or an
-	// unresolved ref each mean the entry is not programmed; an Accepted=False
-	// verdict is more fundamental than the ref.
+	// An unservable protocol, an invalid allowedRoutes selector, filters, a
+	// hostname the ownership policy refuses or an unresolved ref each mean the
+	// entry is not programmed; an Accepted=False verdict is more fundamental
+	// than the ref.
 	switch {
 	case acceptedCondition.Status == metav1.ConditionFalse:
 		programmedStatus = metav1.ConditionFalse
@@ -1076,8 +1107,8 @@ func listenerEntryResolvedRefsCondition(
 //   - ReferenceGrant changes (cross-namespace cert refs).
 func (r *ListenerSetReconciler) SetupWithManager(mgr ctrl.Manager) error {
 	//nolint:wrapcheck // controller-runtime builder pattern
-	return ctrl.NewControllerManagedBy(mgr).
-		For(&gatewayv1.ListenerSet{}).
+	return r.watchNamespaceLabels(ctrl.NewControllerManagedBy(mgr).
+		For(&gatewayv1.ListenerSet{})).
 		Watches(
 			&gatewayv1.Gateway{},
 			handler.EnqueueRequestsFromMapFunc(r.gatewayToListenerSets),

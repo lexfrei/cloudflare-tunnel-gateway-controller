@@ -28,6 +28,7 @@ import (
 
 	"github.com/lexfrei/cloudflare-tunnel-gateway-controller/internal/configtls"
 	"github.com/lexfrei/cloudflare-tunnel-gateway-controller/internal/coregroup"
+	"github.com/lexfrei/cloudflare-tunnel-gateway-controller/internal/hostnameownership"
 	"github.com/lexfrei/cloudflare-tunnel-gateway-controller/internal/ingress"
 	"github.com/lexfrei/cloudflare-tunnel-gateway-controller/internal/logging"
 	"github.com/lexfrei/cloudflare-tunnel-gateway-controller/internal/proxy"
@@ -90,6 +91,10 @@ type ProxySyncer struct {
 	// (issue #332). Set by the manager after construction and shared with the
 	// other reconcilers. nil disables cross-reconcile reuse.
 	ViewStore *mergeViewStore
+
+	// HostnameOwnership, when set, keeps a listener whose hostname the policy
+	// does not allow in its namespace from owning any host for isolation.
+	HostnameOwnership *hostnameownership.Policy
 
 	// controllerName keeps another implementation's Gateways out of what this
 	// syncer serves. A route may also be attached to such a Gateway, and its
@@ -1501,7 +1506,7 @@ func (s *ProxySyncer) buildProxyConfig(
 	// bound listener covers is dropped (→ 404), and a route with no hostnames
 	// inherits the listener's hostname instead of becoming a catch-all. Rewrite
 	// in-memory before handing to the converter; the input routes are untouched.
-	routes, undecided, httpListeners := withEffectiveHostnames(ctx, s.k8sClient, s.controllerName, routes, views, certParents.http)
+	routes, undecided, httpListeners := withEffectiveHostnames(ctx, s.k8sClient, s.controllerName, s.HostnameOwnership, routes, views, certParents.http)
 
 	// Convert to proxy config with cross-namespace validation, backend
 	// protocol resolution (e.g. h2c from Service appProtocol), and
@@ -1531,7 +1536,7 @@ func (s *ProxySyncer) buildProxyConfig(
 		// is dropped, and a route with no hostnames inherits the listener's
 		// hostname instead of becoming a catch-all answering every Host
 		// (including hostnames owned by other routes).
-		grpcRoutes, undecided, grpcListeners = withEffectiveHostnamesGRPC(ctx, s.k8sClient, s.controllerName, grpcRoutes, views,
+		grpcRoutes, undecided, grpcListeners = withEffectiveHostnamesGRPC(ctx, s.k8sClient, s.controllerName, s.HostnameOwnership, grpcRoutes, views,
 			certParents.grpc)
 
 		grpcCfg := proxy.ConvertGRPCRoutes(ctx, grpcRoutes, s.clusterDomain, s.grpcBackendValidator, s.protocolResolver, s.tlsResolver,
@@ -1580,7 +1585,7 @@ func (s *ProxySyncer) buildProxyConfig(
 	// attached to the most specific listener matching its host, port and
 	// scheme, so it needs every attached Gateway's listeners next to the
 	// per-rule attachments.
-	cfg.GatewayListeners = gatewayListeners(ctx, s.k8sClient, views, cfg.Rules)
+	cfg.GatewayListeners = gatewayListeners(ctx, s.k8sClient, views, s.HostnameOwnership, cfg.Rules)
 
 	// Cross-route shadow detection (#474) runs LAST, over the exact rule
 	// stream the router will serve — after hostname-intersection narrowing and

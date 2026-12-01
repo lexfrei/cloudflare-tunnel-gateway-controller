@@ -139,7 +139,7 @@ func TestListenerSetEntriesAccepted_SkipsFilteredEntry(t *testing.T) {
 		}},
 	}
 
-	accepted, err := listenerSetEntriesAccepted(context.Background(), buildGatewayFakeClient(t, ls), ls, nil)
+	accepted, err := listenerSetEntriesAccepted(context.Background(), buildGatewayFakeClient(t, ls), nil, ls, nil)
 	require.NoError(t, err)
 	assert.False(t, accepted)
 }
@@ -240,7 +240,7 @@ func TestWithEffectiveHostnames_FilteredListenerLendsNothing(t *testing.T) {
 		}},
 	}
 
-	out, _, _ := withEffectiveHostnames(context.Background(), buildGatewayFakeClient(t, gw), "",
+	out, _, _ := withEffectiveHostnames(context.Background(), buildGatewayFakeClient(t, gw), "", nil,
 		[]*gatewayv1.HTTPRoute{route}, nil, nil)
 	require.Len(t, out, 1)
 	assert.Equal(t, []gatewayv1.Hostname{open}, out[0].Spec.Hostnames)

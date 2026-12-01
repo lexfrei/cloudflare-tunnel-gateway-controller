@@ -349,14 +349,24 @@ func Run(ctx context.Context, cfg *Config) error {
 	// a burst of reconciles from one event reuses a single computation.
 	viewStore := newMergeViewStore()
 
+	var ownershipPolicy *hostnameownership.Policy
+	if cfg.HostnameOwnershipEnforce {
+		if ownershipPolicy, err = newHostnameOwnershipPolicy(cfg, logger); err != nil {
+			return err
+		}
+	}
+
+	viewStore.policy = ownershipPolicy
+
 	gatewayReconciler := &GatewayReconciler{
-		Client:         mgr.GetClient(),
-		Scheme:         mgr.GetScheme(),
-		ControllerName: cfg.ControllerName,
-		ConfigResolver: configResolver,
-		ProxyImage:     cfg.ProxyImage,
-		ViewStore:      viewStore,
-		Recorder:       mgr.GetEventRecorder("gateway-controller"),
+		Client:            mgr.GetClient(),
+		Scheme:            mgr.GetScheme(),
+		ControllerName:    cfg.ControllerName,
+		ConfigResolver:    configResolver,
+		ProxyImage:        cfg.ProxyImage,
+		ViewStore:         viewStore,
+		HostnameOwnership: ownershipPolicy,
+		Recorder:          mgr.GetEventRecorder("gateway-controller"),
 	}
 
 	if err := gatewayReconciler.SetupWithManager(mgr); err != nil {
@@ -420,25 +430,12 @@ func Run(ctx context.Context, cfg *Config) error {
 	routeSyncer.Recorder = mgr.GetEventRecorder("route-syncer")
 	routeSyncer.ProxyConfigAPIPort = cfg.ProxyConfigAPIPort
 
-	if cfg.HostnameOwnershipEnforce {
-		ownershipPolicy, ownershipErr := hostnameownership.New(
-			cfg.HostnameOwnershipLabelKey, cfg.HostnameOwnershipNamespaceSelector)
-		if ownershipErr != nil {
-			// Fail loud at startup: a malformed policy must not silently run
-			// with enforcement off.
-			return errors.Wrap(ownershipErr, "failed to compile hostname-ownership policy")
-		}
-
-		routeSyncer.HostnameOwnership = ownershipPolicy
-
-		logger.Info("hostname-ownership enforcement enabled",
-			"labelKey", cfg.HostnameOwnershipLabelKey,
-			"namespaceSelector", cfg.HostnameOwnershipNamespaceSelector)
-	}
+	routeSyncer.HostnameOwnership = ownershipPolicy
 
 	// Create proxy syncer for L7 proxy config push (mandatory in v3)
 	proxySyncer := initProxySyncer(cfg, proxyEndpoints, configTLS, clusterTrustBundlesServed, mgr.GetClient(), baseLogger, logger)
 	proxySyncer.ViewStore = viewStore
+	proxySyncer.HostnameOwnership = ownershipPolicy
 
 	if err := addSharedLeafIssuer(mgr, configTLS, baseLogger); err != nil {
 		return err
@@ -495,7 +492,7 @@ func Run(ctx context.Context, cfg *Config) error {
 		return errors.Wrap(err, "failed to setup grpcroute controller")
 	}
 
-	if err := setupListenerSetReconciler(mgr, cfg.ControllerName, viewStore); err != nil {
+	if err := setupListenerSetReconciler(mgr, cfg.ControllerName, viewStore, ownershipPolicy); err != nil {
 		return err
 	}
 
@@ -539,15 +536,36 @@ func Run(ctx context.Context, cfg *Config) error {
 	return nil
 }
 
+// newHostnameOwnershipPolicy compiles the hostname-ownership policy. A
+// malformed policy fails the start instead of running with enforcement off.
+func newHostnameOwnershipPolicy(cfg *Config, logger logr.Logger) (*hostnameownership.Policy, error) {
+	policy, err := hostnameownership.New(cfg.HostnameOwnershipLabelKey, cfg.HostnameOwnershipNamespaceSelector)
+	if err != nil {
+		return nil, errors.Wrap(err, "failed to compile hostname-ownership policy")
+	}
+
+	logger.Info("hostname-ownership enforcement enabled",
+		"labelKey", cfg.HostnameOwnershipLabelKey,
+		"namespaceSelector", cfg.HostnameOwnershipNamespaceSelector)
+
+	return policy, nil
+}
+
 // setupListenerSetReconciler wires the ListenerSet controller. Extracted
 // from Run so the per-reconciler setup chain in Run stays under the
 // cyclomatic-complexity gate.
-func setupListenerSetReconciler(mgr ctrl.Manager, controllerName string, viewStore *mergeViewStore) error {
+func setupListenerSetReconciler(
+	mgr ctrl.Manager,
+	controllerName string,
+	viewStore *mergeViewStore,
+	ownershipPolicy *hostnameownership.Policy,
+) error {
 	reconciler := &ListenerSetReconciler{
-		Client:         mgr.GetClient(),
-		Scheme:         mgr.GetScheme(),
-		ControllerName: controllerName,
-		ViewStore:      viewStore,
+		Client:            mgr.GetClient(),
+		Scheme:            mgr.GetScheme(),
+		ControllerName:    controllerName,
+		ViewStore:         viewStore,
+		HostnameOwnership: ownershipPolicy,
 	}
 
 	if err := reconciler.SetupWithManager(mgr); err != nil {

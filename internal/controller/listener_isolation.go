@@ -9,6 +9,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	gatewayv1 "sigs.k8s.io/gateway-api/apis/v1"
 
+	"github.com/lexfrei/cloudflare-tunnel-gateway-controller/internal/hostnameownership"
 	"github.com/lexfrei/cloudflare-tunnel-gateway-controller/internal/listenermerge"
 	"github.com/lexfrei/cloudflare-tunnel-gateway-controller/internal/logging"
 	"github.com/lexfrei/cloudflare-tunnel-gateway-controller/internal/proxy"
@@ -39,6 +40,7 @@ func gatewayListeners(
 	ctx context.Context,
 	cli client.Client,
 	views *listenerViewCache,
+	policy *hostnameownership.Policy,
 	rules []proxy.RouteRule,
 ) map[string][]proxy.Listener {
 	out := make(map[string][]proxy.Listener)
@@ -50,7 +52,7 @@ func gatewayListeners(
 				continue
 			}
 
-			listeners, ok := programmedListeners(ctx, cli, views, key)
+			listeners, ok := programmedListeners(ctx, cli, views, policy, key)
 			if !ok {
 				unreadable[key] = true
 
@@ -68,6 +70,7 @@ func programmedListeners(
 	ctx context.Context,
 	cli client.Client,
 	views *listenerViewCache,
+	policy *hostnameownership.Policy,
 	key string,
 ) ([]proxy.Listener, bool) {
 	namespace, name, _ := strings.Cut(key, "/")
@@ -90,13 +93,32 @@ func programmedListeners(
 		return nil, false
 	}
 
+	ownership := routebinding.NewValidator(cli).WithListenerHostnamePolicy(policy)
+
 	var listeners []proxy.Listener
 
 	for idx := range view.merged.Listeners {
 		listener := &view.merged.Listeners[idx]
 		value := proxyListener(listener.Hostname, listener.Port, listener.Protocol)
 
-		if ownsHosts(listener) && !slices.Contains(listeners, value) {
+		if !ownsHosts(listener) || slices.Contains(listeners, value) {
+			continue
+		}
+
+		// A listener the hostname-ownership policy refuses owns no host, and
+		// so does one whose namespace cannot be read to judge it. Unlike the
+		// unreadable-ListenerSets case above, dropping one listener is enough:
+		// the routes attached through it are undecided and left out anyway,
+		// and the Gateway's other listeners keep their isolation.
+		verdict, err := ownership.ListenerHostnameVerdict(ctx, declaringNamespace(listener, &gateway), listener.Hostname)
+		if err != nil {
+			logging.FromContext(ctx).Debug("listener namespace unreadable, the listener owns no host in this config",
+				"gateway", key, "listener", listener.Name, "error", err)
+
+			continue
+		}
+
+		if verdict.Allowed {
 			listeners = append(listeners, value)
 		}
 	}
@@ -113,4 +135,14 @@ func ownsHosts(listener *listenermerge.MergedListener) bool {
 	return listener.ConflictReason == "" &&
 		listenermerge.ServableProtocol(listener.Protocol) &&
 		!routebinding.NamespaceSelectorInvalid(listener.AllowedRoutes)
+}
+
+// declaringNamespace is the namespace of the object that declares a merged
+// listener: its ListenerSet's for an entry, the Gateway's otherwise.
+func declaringNamespace(listener *listenermerge.MergedListener, gateway *gatewayv1.Gateway) string {
+	if listener.ParentKind == listenermerge.ParentKindListenerSet && listener.ListenerSet != nil {
+		return listener.ListenerSet.Namespace
+	}
+
+	return gateway.Namespace
 }

@@ -107,6 +107,20 @@ type MergeResult struct {
 // (Accepted=False / NotAllowed), but they don't contribute listeners to the
 // merged view.
 func Merge(gateway *gatewayv1.Gateway, listenerSets []*gatewayv1.ListenerSet) *MergeResult {
+	return MergeRefusing(gateway, listenerSets, nil)
+}
+
+// MergeRefusing is Merge where refused, when not nil, names listeners refused
+// for a property of their own, such as a hostname the hostname-ownership
+// policy does not allow. A refused listener is treated like one whose
+// protocol is not served: a Gateway listener takes no part in conflict
+// detection, and a ListenerSet entry still loses to an earlier claimant but
+// claims nothing.
+func MergeRefusing(
+	gateway *gatewayv1.Gateway,
+	listenerSets []*gatewayv1.ListenerSet,
+	refused func(*MergedListener) bool,
+) *MergeResult {
 	sorted := sortListenerSets(listenerSets)
 
 	merged := make([]MergedListener, 0, estimateCapacity(gateway, sorted))
@@ -116,7 +130,11 @@ func Merge(gateway *gatewayv1.Gateway, listenerSets []*gatewayv1.ListenerSet) *M
 		merged = appendListenerSetEntries(merged, ls)
 	}
 
-	annotateConflicts(merged)
+	claims := func(listener *MergedListener) bool {
+		return ServableProtocol(listener.Protocol) && (refused == nil || !refused(listener))
+	}
+
+	annotateConflicts(merged, claims)
 	annotateOverlappingTLS(merged)
 
 	return &MergeResult{Listeners: merged}
@@ -198,7 +216,10 @@ func sortListenerSets(in []*gatewayv1.ListenerSet) []*gatewayv1.ListenerSet {
 // listener with a conflict reason if an earlier listener has already claimed
 // the same (port, hostname) tuple (HostnameConflict) or used a different
 // protocol on the same port (ProtocolConflict).
-func annotateConflicts(merged []MergedListener) {
+//
+// claims reports whether a listener may claim its port and hostname; one that
+// may not is handled as described on MergeRefusing.
+func annotateConflicts(merged []MergedListener, claims func(*MergedListener) bool) {
 	// Protocols claimed on each port, each with its first claimant (index into
 	// merged). The Gateway's own listeners all claim theirs up front: they
 	// precede every ListenerSet entry, and no conflict among them has a winner,
@@ -216,7 +237,7 @@ func annotateConflicts(merged []MergedListener) {
 	}
 
 	for i := range merged {
-		if merged[i].ParentKind == ParentKindGateway && ServableProtocol(merged[i].Protocol) {
+		if merged[i].ParentKind == ParentKindGateway && claims(&merged[i]) {
 			claimProtocol(i)
 		}
 	}
@@ -230,7 +251,7 @@ func annotateConflicts(merged []MergedListener) {
 		// A Gateway listener whose protocol is not served is refused as
 		// unsupported. The spec exempts it from the conflict rule, so it claims
 		// nothing and refuses nothing.
-		if entry.ParentKind == ParentKindGateway && !ServableProtocol(entry.Protocol) {
+		if entry.ParentKind == ParentKindGateway && !claims(entry) {
 			continue
 		}
 
@@ -251,7 +272,7 @@ func annotateConflicts(merged []MergedListener) {
 
 		// An unservable ListenerSet entry is refused as unsupported, so it
 		// must not make a later servable entry on its port lose.
-		if !ServableProtocol(entry.Protocol) {
+		if !claims(entry) {
 			continue
 		}
 
