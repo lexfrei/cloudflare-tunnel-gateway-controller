@@ -33,7 +33,9 @@ gatewayClassConfig:
     name: "cloudflare-credentials"
 
 # The L7 proxy embeds cloudflared transport in-process. Supply the tunnel
-# token here; the chart wires it into the proxy pod via the TUNNEL_TOKEN env var.
+# token here; the chart wires it into the proxy pod via the TUNNEL_TOKEN env var
+# (set proxy.tunnelTokenFromFile: true to mount it as a file named by
+# TUNNEL_TOKEN_FILE instead; that needs a proxy image that supports it).
 proxy:
   tunnelTokenSecretRef:
     name: "cloudflare-tunnel-token"
