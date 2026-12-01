@@ -6,8 +6,8 @@ This guide describes how to run multiple tenants (teams, namespaces) behind one 
 
 | Threat | Fail-fast layer | Authoritative layer |
 | --- | --- | --- |
-| A tenant claims another tenant's hostname | `ValidatingAdmissionPolicy` rejects the write at admission | The controller refuses to program the route into the proxy and the tunnel |
-| A route is silently shadowed by a higher-precedence route | `cf.k8s.lex.la/RouteShadowed` condition + Warning Event | Hostname ownership makes cross-tenant shadowing impossible |
+| A tenant claims another tenant's hostname | `ValidatingAdmissionPolicy` rejects the route, Gateway or ListenerSet write at admission | The controller refuses the route or listener, programs nothing for it, and a refused listener owns no host |
+| A route is silently shadowed by a higher-precedence route | `cf.k8s.lex.la/RouteShadowed` condition + Warning Event | With hostname ownership enforced, route and listener hostnames stay inside each namespace's suffix, so tenants whose suffixes do not overlap cannot shadow each other |
 | Tenant listeners escape operator control | `allowedListeners` / `allowedRoutes` admission status | The same filters are enforced in the data path (merge view) |
 | Tenants share one process and one tunnel | Listener scoping (this page) | A dedicated proxy and tunnel per Gateway — see [Per-Gateway Isolation](per-gateway-isolation.md) |
 | A tenant claims another tenant's Cloudflare Tunnel | None: a connector token is unverified, so this is caught at reconcile, not admission | The Gateway is refused, its routes are programmed nowhere, and its data plane is not rendered — see [Per-Gateway Isolation](per-gateway-isolation.md) |
@@ -68,7 +68,7 @@ Note the TLS boundary: per-ListenerSet TLS certificate references are validated 
 
 ## Enforcing hostname ownership
 
-The `hostnameOwnershipPolicy` Helm value binds each namespace to ONE allowed hostname suffix via a namespace label and enforces it twice:
+The `hostnameOwnershipPolicy` Helm value binds each namespace to ONE allowed hostname suffix via a namespace label and enforces it twice, for route hostnames and for listener hostnames:
 
 ```yaml
 # values.yaml
@@ -92,12 +92,14 @@ metadata:
 
 With this in place:
 
-1. **Admission layer**: a `ValidatingAdmissionPolicy` denies `HTTPRoute`/`GRPCRoute` writes whose hostnames fall outside the namespace suffix. Setting `hostnameOwnershipPolicy.admissionPolicy: false` skips this layer, for example on a cluster where other Gateway implementations' routes live in the policed namespaces.
-2. **Controller layer**: independent of admission, the controller rejects violating routes at binding time (`Accepted=False`, reason `HostnameNotPermitted`) and never programs them into the proxy config or the Cloudflare ingress document.
+1. **Admission layer**: one `ValidatingAdmissionPolicy` denies `HTTPRoute`/`GRPCRoute` writes whose hostnames fall outside the namespace suffix, and a second denies `Gateway`/`ListenerSet` writes whose listener hostnames do. Setting `hostnameOwnershipPolicy.admissionPolicy: false` skips this layer, for example on a cluster where other Gateway implementations' objects live in the policed namespaces.
+2. **Controller layer**: independent of admission, the controller rejects violating routes at binding time (`Accepted=False`, reason `HostnameNotPermitted`) and never programs them into the proxy config or the Cloudflare ingress document. A Gateway listener or ListenerSet entry whose hostname falls outside the suffix of its own namespace is `Accepted=False` with the same reason, or with the conflict reason when it also loses a conflict to an earlier listener, and `Programmed=False` with reason `Invalid`: it admits no route and owns no host for [listener isolation](../gateway-api/limitations.md#listener-isolation), so the Gateway's other listeners keep the hosts they match.
+
+A listener hostname is judged by the namespace of the object that declares it: a Gateway's listeners by the Gateway's namespace, a ListenerSet's entries by the ListenerSet's namespace, also when that is the Gateway's namespace. A listener without a hostname is not judged: it takes only the hosts no other listener of its Gateway matches, and the routes behind it are bounded by the route rule.
 
 Both layers are fail-closed within the policed scope:
 
-- A policed namespace without the suffix label cannot program any route.
+- A policed namespace without the suffix label cannot program any route, and none of its listeners may set a hostname.
 - A route without explicit `spec.hostnames` is rejected — an empty list would inherit the listener hostname, which is exactly the capture vector.
 - `evil<suffix>` does not pass: a hostname must equal the suffix or be a subdomain of it (`.`-boundary).
 
@@ -107,7 +109,7 @@ Model constraints: label values cannot contain `*` or `,` and cap at 63 characte
     The allowed hostname suffix is the namespace's own label value. A tenant who can patch labels on their own Namespace can rewrite that suffix and authorize any hostname — the entire ownership boundary collapses. This policy assumes tenants cannot write their Namespace object: grant `update`/`patch` on `namespaces` (and the suffix label specifically) to cluster operators only, never to tenant ServiceAccounts. The same applies to who may set the suffix label at namespace-creation time.
 
 !!! warning "Scope difference between the two layers"
-    The admission policy matches **every** `HTTPRoute`/`GRPCRoute` written in a policed namespace, regardless of which Gateway implementation the route targets — admission cannot resolve parentRefs. The controller layer polices only routes binding to THIS controller's Gateways. On a cluster running multiple Gateway API implementations (Istio, Envoy Gateway, …), enabling the admission layer will also constrain routes meant for those implementations; scope `namespaceSelector` to namespaces that only use this controller, or run with `admissionPolicy: false` and rely on the controller layer alone.
+    The admission policies match **every** `HTTPRoute`/`GRPCRoute`, `Gateway` and `ListenerSet` written in a policed namespace, regardless of which Gateway implementation it belongs to — admission cannot resolve parentRefs or GatewayClasses. The controller layer polices only routes and listeners of THIS controller's Gateways. On a cluster running multiple Gateway API implementations (Istio, Envoy Gateway, …), enabling the admission layer will also constrain the routes, Gateways and ListenerSets meant for those implementations; scope `namespaceSelector` to namespaces that only use this controller, or run with `admissionPolicy: false` and rely on the controller layer alone.
 
 ## Detecting collisions
 
