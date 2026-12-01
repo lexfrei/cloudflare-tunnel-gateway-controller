@@ -211,14 +211,14 @@ var (
 	errFakeReset      = errors.New("connection reset by peer")
 )
 
-// probeThenFail is a transport whose first attempt fails while a read of the
-// body it started is still waiting, as the HTTP/1 transport does when writing
-// the head to a stale keep-alive connection fails during its body probe.
-type probeThenFail struct {
+// probeThenAnswer is a transport whose first attempt answers a listed status
+// while a read of the body it started is still waiting, as the HTTP/1
+// transport does when the backend answers during its body probe.
+type probeThenAnswer struct {
 	calls atomic.Int32
 }
 
-func (p *probeThenFail) RoundTrip(req *http.Request) (*http.Response, error) {
+func (p *probeThenAnswer) RoundTrip(req *http.Request) (*http.Response, error) {
 	if p.calls.Add(1) > 1 {
 		_, err := io.ReadAll(req.Body)
 		if err != nil {
@@ -241,7 +241,7 @@ func (p *probeThenFail) RoundTrip(req *http.Request) (*http.Response, error) {
 		body.body.mu.Unlock()
 
 		if reading > 0 {
-			return nil, errFakeReset
+			return &http.Response{StatusCode: http.StatusServiceUnavailable, Body: http.NoBody, Request: req}, nil
 		}
 
 		time.Sleep(time.Millisecond)
@@ -257,8 +257,8 @@ func TestRetryTransport_RetriesOnceAProbeReadEndsEmpty(t *testing.T) {
 	req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "http://backend.example.com/", src)
 	req.ContentLength = -1
 
-	next := &probeThenFail{}
-	transport := &retryTransport{next: next, policy: &RouteRetry{Attempts: 1}}
+	next := &probeThenAnswer{}
+	transport := &retryTransport{next: next, policy: &RouteRetry{Attempts: 1, Codes: []int{http.StatusServiceUnavailable}}}
 
 	go func() {
 		time.Sleep(50 * time.Millisecond)

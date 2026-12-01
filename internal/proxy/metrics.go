@@ -415,8 +415,7 @@ func classifyBackendError(err error) string {
 		return backendErrReasonCanceled
 	}
 
-	var opErr *net.OpError
-	if errors.As(err, &opErr) && opErr.Op == "dial" {
+	if isDialError(err) {
 		return backendErrReasonDial
 	}
 
@@ -431,6 +430,12 @@ func classifyBackendError(err error) string {
 	}
 
 	return backendErrReasonOther
+}
+
+func isDialError(err error) bool {
+	var opErr *net.OpError
+
+	return errors.As(err, &opErr) && opErr.Op == "dial"
 }
 
 // isTLSBackendError reports whether the error chain carries a TLS handshake /

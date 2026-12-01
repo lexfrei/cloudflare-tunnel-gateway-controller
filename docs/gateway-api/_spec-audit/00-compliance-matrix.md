@@ -10,14 +10,14 @@ Clause-by-clause audit of the implementation against the normative (RFC-2119) su
 4. Ran the official conformance suite (Gateway HTTP + gRPC profiles) against a fresh kind cluster + real Cloudflare test tunnel as pass/fail ground truth.
 5. Adversarially re-verified every GAP — a skeptic tried to refute each (CRD enforcement, N/A, conditional-satisfied, documented-deviation) before it was allowed to stand. 18 of 25 first-pass GAPs did not survive.
 
-## Dashboard (419 clauses: 376 from the v1.5.1 first-pass classification, 2 added by the v1.6.0 refresh — GW-106 MET, RG-06 NA — 2 covering the tunnel-ownership refusal — GW-107 MET, SH-78 GAP — SH-48 MET, 16 added by the v1.6.2 sync — classified 11 MET, GW-112 PARTIAL, 4 NA — and 22 added by the v1.7.0 refresh — classified 5 MET, HR-79 PARTIAL, HR-77 DOWNGRADE-DOCUMENTED, 15 NA)
+## Dashboard (419 clauses: 376 from the v1.5.1 first-pass classification, 2 added by the v1.6.0 refresh — GW-106 MET, RG-06 NA — 2 covering the tunnel-ownership refusal — GW-107 MET, SH-78 GAP — SH-48 MET, 16 added by the v1.6.2 sync — classified 11 MET, GW-112 PARTIAL, 4 NA — and 22 added by the v1.7.0 refresh — classified 5 MET, HR-79 PARTIAL, HR-77 DOWNGRADE-DOCUMENTED (since moved), 15 NA)
 
 Counts are the current `rows-*.md` verdicts (`cat rows-*.md | grep -E '^\| [A-Z]+-[0-9]+ \|' | awk -F'|' '{print $5}' | sort | uniq -c`); rows move as fixes land, so the table drifts from the first-pass split of 221 MET / 31 PARTIAL / 25 GAP / 99 N/A that this table carried when the matrix was first published. The 25 first-pass GAPs are traced under "Adversarial verification".
 
 | Status | Count |
 | --- | --- |
-| MET | 292 |
-| PARTIAL | 17 |
+| MET | 291 |
+| PARTIAL | 18 |
 | REFUTED | 1 |
 | DOWNGRADE-NA | 1 |
 | DOWNGRADE-MET | 2 |
@@ -25,7 +25,7 @@ Counts are the current `rows-*.md` verdicts (`cat rows-*.md | grep -E '^\| [A-Z]
 | DOWNGRADE-DOCUMENTED | 4 |
 | N/A (tunnel architecture / exempt / MAY not taken) | 101 |
 
-DOWNGRADE-DOCUMENTED marks a recommendation the controller does not follow on purpose, with the reason in limitations.md: OR-03 (ExternalName Services), since the v1.6.2 sync BTLS-04 (a policy may list several targetRefs), SH-78 (Pending with Accepted=False for a permanent refusal), and since the v1.7.0 refresh HR-77 (retrying a request the backend may already have processed). It is the rows' spelling of DEVIATED-DOCUMENTED in the `shouldmay-*.md` tables.
+DOWNGRADE-DOCUMENTED marks a recommendation the controller does not follow on purpose, with the reason in limitations.md: OR-03 (ExternalName Services), since the v1.6.2 sync BTLS-04 (a policy may list several targetRefs), SH-78 (Pending with Accepted=False for a permanent refusal), since the v1.7.0 refresh HR-77 (since moved), and since retries were narrowed HR-81 (no retry after a backendRequest timeout, which HR-77 asks for). It is the rows' spelling of DEVIATED-DOCUMENTED in the `shouldmay-*.md` tables.
 
 Conformance ground truth (v1.5.1 run): 76 top-level subtests PASS, 54 SKIP (documented TLS/TCP/UDP/Mesh/WebSocket/GRPCRouteWeight/HTTPS-listener), **0 FAIL** (`go test ... ok 293s`). GRPCRouteWeight and HTTPRouteBackendProtocolWebSocket were among the SKIPs at that run; both are de-skipped in the current suite configuration (`test/conformance/conformance_test.go`, pinned by `TestStaleSkipsStayLifted`) now that gateway-api v1.6.0 added the injectable `suite.GRPCClient` / `suite.WebSocketDialer` hooks those tests needed, so the current skip categories are TLS/TCP/UDP/Mesh/HTTPS-listener plus the BackendTLSPolicy-gated tests. Conformance ground truth (v1.6.1 run): 77 top-level subtests PASS, 76 SKIP, **0 FAIL** (`go test ... ok 487s`, kind + real Cloudflare Tunnel). Both runs were green; the audit's value is the normative surface the suite does not exercise.
 
@@ -134,6 +134,8 @@ The v1.6.0 baseline bump was audited against the verified upstream tag diff; v1.
 ## SHOULD / MAY tiers (verified)
 
 The SHOULD and MAY tiers were re-verified in a second pass after the MUST audit — per-type adversarial review for SHOULD, catalogue for MAY. Per-clause detail in `shouldmay-<TYPE>.md`.
+
+Since the refresh, retries were narrowed to requests the backend cannot have received. HR-77 moved DOWNGRADE-DOCUMENTED → PARTIAL: the retry policy no longer retries a failure after the request was sent, and the residue is net/http's own replay of an idempotent bodyless request (HR-79). HR-81 moved MET → DOWNGRADE-DOCUMENTED: an attempt that reaches backendRequest is not retried, since HR-77 and HR-81 ask opposite things of it. HR-26 and HR-34 keep their verdicts with new evidence.
 
 ### SHOULD / SHOULD NOT (53 clauses)
 
