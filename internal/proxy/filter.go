@@ -540,6 +540,17 @@ const (
 	headerXFF        = "X-Forwarded-For"
 	headerXFHost     = "X-Forwarded-Host"
 	headerXFProto    = "X-Forwarded-Proto"
+
+	headerHost               = "Host"
+	headerContentLength      = "Content-Length"
+	headerContentType        = "Content-Type"
+	headerContentEncoding    = "Content-Encoding"
+	headerTransferEncoding   = "Transfer-Encoding"
+	headerTrailer            = "Trailer"
+	headerKeepAlive          = "Keep-Alive"
+	headerProxyConnection    = "Proxy-Connection"
+	headerProxyAuthenticate  = "Proxy-Authenticate"
+	headerProxyAuthorization = "Proxy-Authorization"
 )
 
 // removeHopByHopHeaders deletes the headers the Connection header names and
@@ -558,13 +569,13 @@ func removeHopByHopHeaders(header http.Header) {
 
 	for _, name := range [...]string{
 		headerConnection,
-		"Proxy-Connection",
-		"Keep-Alive",
-		"Proxy-Authenticate",
-		"Proxy-Authorization",
+		headerProxyConnection,
+		headerKeepAlive,
+		headerProxyAuthenticate,
+		headerProxyAuthorization,
 		headerTE,
-		"Trailer",
-		"Transfer-Encoding",
+		headerTrailer,
+		headerTransferEncoding,
 		headerUpgrade,
 	} {
 		header.Del(name)
@@ -815,6 +826,15 @@ func compileFilter(filter RouteFilter, env filterEnv) (Filter, error) {
 		return compileMirror(filter.RequestMirror, env), nil
 	case FilterCORS:
 		return NewCORSFilter(filter.CORS), nil
+	case FilterExternalAuth:
+		auth, err := newExternalAuthFilter(filter.ExternalAuth, env.factory, externalAuthTimeout)
+		if err != nil {
+			return nil, err
+		}
+
+		auth.metrics = env.metrics
+
+		return auth, nil
 	default:
 		return nil, errors.Wrapf(errUnknownFilterType, "%q", filter.Type)
 	}

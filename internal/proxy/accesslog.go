@@ -254,14 +254,21 @@ func newAccessLogSnapshot(req *http.Request, stripQuery bool) (*accessLogSnapsho
 //
 // Fields: method, host, path, query, user_agent (from the pre-filter
 // snapshot; URL rewrites do not alter what gets logged), plus status,
-// bytes_written, duration_ms (response outcome).
+// bytes_written, duration_ms (response outcome), and external_auth (the
+// deciding ExternalAuth outcome) when an ExternalAuth filter ran.
 //
 // Route binding (matched hostname, backend URL) is intentionally not
 // added here because router.Route runs inside ServeHTTP and the
 // result isn't visible to this defer; the per-request context is
 // rich enough for triage. A follow-up can add route_id once the
 // router exposes a stable identifier.
-func (h *Handler) maybeEmitAccessLog(counted *countingResponseWriter, req *http.Request, snapshot *accessLogSnapshot, start time.Time) {
+func (h *Handler) maybeEmitAccessLog(
+	counted *countingResponseWriter,
+	req *http.Request,
+	snapshot *accessLogSnapshot,
+	start time.Time,
+	auth *externalAuthOutcome,
+) {
 	if h.accessLog == nil {
 		return
 	}
@@ -286,11 +293,15 @@ func (h *Handler) maybeEmitAccessLog(counted *countingResponseWriter, req *http.
 		return
 	}
 
-	if !counted.serverFailure() && !shouldSampleAccessLog(h.accessLogSamplingRate, status, h.accessLogRandFn) {
+	// A failed authorization call answers 403, which sampling could drop,
+	// so it is logged like a server failure.
+	authFailed := auth != nil && auth.value == externalAuthError
+
+	if !counted.serverFailure() && !authFailed && !shouldSampleAccessLog(h.accessLogSamplingRate, status, h.accessLogRandFn) {
 		return
 	}
 
-	h.accessLog.LogAttrs(req.Context(), slog.LevelInfo, accessLogMsg,
+	attrs := []slog.Attr{
 		slog.String("method", snapshot.method),
 		slog.String("host", snapshot.host),
 		slog.String("path", snapshot.path),
@@ -299,7 +310,13 @@ func (h *Handler) maybeEmitAccessLog(counted *countingResponseWriter, req *http.
 		slog.Int64("bytes_written", counted.BytesWritten()),
 		slog.Int64("duration_ms", time.Since(start).Milliseconds()),
 		slog.String("user_agent", snapshot.userAgent),
-	)
+	}
+
+	if auth != nil && auth.value != "" {
+		attrs = append(attrs, slog.String("external_auth", auth.value))
+	}
+
+	h.accessLog.LogAttrs(req.Context(), slog.LevelInfo, accessLogMsg, attrs...)
 }
 
 // shouldSampleAccessLog decides whether a given response should emit

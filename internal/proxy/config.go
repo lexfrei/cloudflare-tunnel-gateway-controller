@@ -188,17 +188,35 @@ const (
 	FilterURLRewrite             RouteFilterType = "URLRewrite"
 	FilterRequestMirror          RouteFilterType = "RequestMirror"
 	FilterCORS                   RouteFilterType = "CORS"
+	FilterExternalAuth           RouteFilterType = "ExternalAuth"
 )
 
 // RouteFilter defines a transformation to apply to matching requests.
 type RouteFilter struct {
-	Type                   RouteFilterType   `json:"type"`
-	RequestHeaderModifier  *HeaderModifier   `json:"requestHeaderModifier,omitempty"`
-	ResponseHeaderModifier *HeaderModifier   `json:"responseHeaderModifier,omitempty"`
-	RequestRedirect        *RedirectConfig   `json:"requestRedirect,omitempty"`
-	URLRewrite             *URLRewriteConfig `json:"urlRewrite,omitempty"`
-	RequestMirror          *MirrorConfig     `json:"requestMirror,omitempty"`
-	CORS                   *CORSConfig       `json:"cors,omitempty"`
+	Type                   RouteFilterType     `json:"type"`
+	RequestHeaderModifier  *HeaderModifier     `json:"requestHeaderModifier,omitempty"`
+	ResponseHeaderModifier *HeaderModifier     `json:"responseHeaderModifier,omitempty"`
+	RequestRedirect        *RedirectConfig     `json:"requestRedirect,omitempty"`
+	URLRewrite             *URLRewriteConfig   `json:"urlRewrite,omitempty"`
+	RequestMirror          *MirrorConfig       `json:"requestMirror,omitempty"`
+	CORS                   *CORSConfig         `json:"cors,omitempty"`
+	ExternalAuth           *ExternalAuthConfig `json:"externalAuth,omitempty"`
+}
+
+// ExternalAuthConfig is an ExternalAuth filter with the HTTP protocol: every
+// request is sent to an authorization service first, and only a 200 answer
+// lets it continue.
+type ExternalAuthConfig struct {
+	// URL is the authorization service as scheme://host:port.
+	URL string `json:"url"`
+	// Path is prefixed to the request path on the authorization request.
+	Path string `json:"path,omitempty"`
+	// AllowedRequestHeaders are sent to the service besides Authorization.
+	AllowedRequestHeaders []string `json:"allowedRequestHeaders,omitempty"`
+	// AllowedResponseHeaders are copied from an allowing answer onto the
+	// request; empty copies every header the proxy does not own.
+	AllowedResponseHeaders []string          `json:"allowedResponseHeaders,omitempty"`
+	TLS                    *BackendTLSConfig `json:"tls,omitempty"`
 }
 
 // HeaderModifier describes modifications to HTTP headers.
@@ -689,6 +707,12 @@ func (f *RouteFilter) validate() error {
 		return validateMirrorFilter(f.RequestMirror)
 	case FilterCORS:
 		return validateCORSFilter(f.CORS)
+	case FilterExternalAuth:
+		// Checked when the filter is built instead, like an unknown type:
+		// the values are tenant-authored, and refusing the document over one
+		// of them would hold every rule on this data plane at the previous
+		// config. A filter that does not build fails its own rule closed.
+		return nil
 	default:
 		// Not refused here: an unknown type means a controller newer than
 		// this proxy, and refusing the document would hold every rule at the
