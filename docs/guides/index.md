@@ -22,6 +22,14 @@ This section contains step-by-step guides for common integration scenarios and a
 
     [:octicons-arrow-right-24: Cross-Namespace](cross-namespace.md)
 
+-   :material-shield-lock:{ .lg .middle } **External Authorization**
+
+    ---
+
+    Ask an authorization service about every request a route rule matches with the `ExternalAuth` filter.
+
+    [:octicons-arrow-right-24: External Authorization](external-auth.md)
+
 -   :material-server-network:{ .lg .middle } **L7 Proxy**
 
     ---

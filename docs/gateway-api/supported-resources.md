@@ -104,6 +104,7 @@ The following HTTPRoute filters are supported:
 | `RequestRedirect` | Yes | Redirect with scheme, hostname, port, path, status code |
 | `URLRewrite` | Yes | Rewrite hostname and/or path |
 | `RequestMirror` | Yes | Mirror traffic to one or more secondary backends. Per Gateway API only one of `percent` or `fraction` may be set on a filter; `percent` takes precedence if both appear. |
+| `ExternalAuth` | Yes | HTTP protocol, on a rule; see [External Authorization](../guides/external-auth.md) |
 | `ExtensionRef` | No | Not implemented |
 
 ### Supported Service Types
