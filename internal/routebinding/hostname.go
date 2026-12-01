@@ -153,3 +153,51 @@ func matchesWildcard(wildcardHost, specificHost string) bool {
 
 	return true
 }
+
+// DeclaredHostnameFor returns the hostname a route declared that a served
+// hostname was narrowed from: the most specific declared hostname covering
+// served, "" when the route declares none, and served itself when none
+// covers it.
+func DeclaredHostnameFor(served gatewayv1.Hostname, declared []gatewayv1.Hostname) gatewayv1.Hostname {
+	if len(declared) == 0 {
+		return ""
+	}
+
+	best, found := served, false
+
+	for _, candidate := range declared {
+		if !hostnameCovers(string(candidate), string(served)) {
+			continue
+		}
+
+		// Every covering hostname is a wildcard except one equal to served,
+		// so an exact candidate always wins and wildcards rank by length.
+		if !found || !strings.HasPrefix(string(candidate), "*.") || len(candidate) > len(best) {
+			best, found = candidate, true
+		}
+	}
+
+	return best
+}
+
+// hostnameCovers reports whether every host matching inner also matches
+// outer. Unlike hostnameMatches it is directional: a nested wildcard does
+// not cover its parent.
+func hostnameCovers(outer, inner string) bool {
+	outer = strings.ToLower(outer)
+	inner = strings.ToLower(inner)
+
+	if outer == inner {
+		return true
+	}
+
+	if !strings.HasPrefix(outer, "*.") {
+		return false
+	}
+
+	if strings.HasPrefix(inner, "*.") {
+		return strings.HasSuffix(inner[1:], outer[1:])
+	}
+
+	return matchesWildcard(outer, inner)
+}

@@ -142,6 +142,9 @@ func claimedFeatures() []features.FeatureName {
 		// Extended Gateway: a request is answered only through routes attached
 		// to the most specific listener matching its host and port.
 		features.SupportGatewayHTTPListenerIsolation,
+		// Extended Gateway: routes on one listener that narrow to the same
+		// hostname are ranked by the hostnames they declared.
+		features.SupportGatewayRouteHostnameIntersectionPrecedence,
 		// GatewayPort8080 and HTTPRouteParentRefPort are not claimed. Their
 		// traffic tests reach plain-HTTP listeners on 8080 and 8090, which the
 		// test zone redirects to HTTPS on 443 before the tunnel or does not
@@ -333,6 +336,7 @@ func TestGRPCConformanceTestsRunThroughTunnelClient(t *testing.T) {
 		"GRPCRouteHeaderMatching",
 		"GRPCRouteNamedRule",
 		"GRPCRouteListenerHostnameMatching",
+		"GRPCRouteMultipleRoutesAttachmentSameHostnameIntersection",
 		// GRPCRouteWeight: as of gateway-api v1.6.0 (upstream #4937/#5004) the
 		// distribution sampler routes through the injectable suite.GRPCClient
 		// instead of constructing its own grpc.DefaultClient, so TunnelGRPCClient
