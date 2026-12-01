@@ -332,6 +332,7 @@ func extractActiveTransportKeys(cfg *Config) map[string]bool {
 		}
 
 		collectMirrorTransportKeys(keys, rule.Filters)
+		collectExternalAuthTransportKeys(keys, rule.Filters)
 	}
 
 	return keys

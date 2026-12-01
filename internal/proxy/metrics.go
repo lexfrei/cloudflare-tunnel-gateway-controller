@@ -110,6 +110,8 @@ type Metrics struct {
 	// mirrorDrops counts mirror copies refused because the filter already had
 	// its limit of dispatches in flight.
 	mirrorDrops prometheus.Counter
+	// externalAuth counts authorization calls by outcome.
+	externalAuth *prometheus.CounterVec
 }
 
 // requestDurationBuckets extends the Prometheus defaults (5ms..10s) with a
@@ -163,24 +165,33 @@ func NewMetrics(reg prometheus.Registerer) *Metrics {
 			Name: "cftunnel_proxy_mirror_dropped_total",
 			Help: "Mirror copies dropped because the filter's dispatch limit was reached.",
 		}),
+		externalAuth: prometheus.NewCounterVec(prometheus.CounterOpts{
+			Name: "cftunnel_proxy_external_auth_total",
+			Help: "Authorization calls made by ExternalAuth filters, by outcome (allowed, denied, error).",
+		}, []string{"outcome"}),
 	}
 
-	reg.MustRegister(
-		metrics.requestsInFlight,
-		metrics.wsActiveSessions,
-		metrics.requestDuration,
-		metrics.requestsTotal,
-		metrics.backendErrors,
-		metrics.backendRetries,
-		metrics.responseBytes,
-		metrics.requestBytes,
-		metrics.handlerPanics,
-		metrics.mirrorDrops,
-	)
-
+	metrics.register(reg)
 	metrics.initPanicSites()
+	metrics.initExternalAuthOutcomes()
 
 	return metrics
+}
+
+func (m *Metrics) register(reg prometheus.Registerer) {
+	reg.MustRegister(
+		m.requestsInFlight,
+		m.wsActiveSessions,
+		m.requestDuration,
+		m.requestsTotal,
+		m.backendErrors,
+		m.backendRetries,
+		m.responseBytes,
+		m.requestBytes,
+		m.handlerPanics,
+		m.mirrorDrops,
+		m.externalAuth,
+	)
 }
 
 // initPanicSites creates every site's series at 0. A series born at 1 on the
@@ -208,6 +219,22 @@ func (m *Metrics) backendRetried(hostname, reason string) {
 	}
 
 	m.backendRetries.WithLabelValues(hostname, reason).Inc()
+}
+
+// initExternalAuthOutcomes creates every outcome series at zero, so a rate
+// query works before the first call.
+func (m *Metrics) initExternalAuthOutcomes() {
+	for _, outcome := range []string{externalAuthAllowed, externalAuthDenied, externalAuthError} {
+		m.externalAuth.WithLabelValues(outcome)
+	}
+}
+
+func (m *Metrics) externalAuthDecided(outcome string) {
+	if m == nil {
+		return
+	}
+
+	m.externalAuth.WithLabelValues(outcome).Inc()
 }
 
 // mirrorDropped counts a mirror copy refused at the dispatch limit. Nil-safe.

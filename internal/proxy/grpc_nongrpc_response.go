@@ -27,6 +27,9 @@ func grpcCodeForHTTPStatus(status int) codes.Code {
 	}
 }
 
+// grpcContentType is the Content-Type of a response the proxy answers as gRPC.
+const grpcContentType = "application/grpc"
+
 // countedWriterKey carries the request's *countingResponseWriter to
 // ModifyResponse, which has no access to the writer.
 type countedWriterKey struct{}
@@ -55,7 +58,7 @@ func replaceWithGRPCStatus(resp *http.Response) {
 
 	resp.StatusCode = http.StatusOK
 	resp.Status = "200 OK"
-	resp.Header = http.Header{"Content-Type": {"application/grpc"}}
+	resp.Header = http.Header{"Content-Type": {grpcContentType}}
 	resp.Body = http.NoBody
 	resp.ContentLength = 0
 	resp.Trailer = http.Header{

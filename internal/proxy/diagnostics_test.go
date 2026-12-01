@@ -16,7 +16,7 @@ import (
 
 // TestConvertHTTPRoutes_UnsupportedRuleFilter_FailsClosedWithDiagnostic pins
 // the spec-mandated behaviour for an unsupported rule-level filter
-// (ExtensionRef / ExternalAuth / unknown): the rule fails closed (HTTP 500 for
+// (ExtensionRef / unknown): the rule fails closed (HTTP 500 for
 // matched requests) and the converter records an Accepted-target diagnostic
 // carrying UnsupportedValue with an actionable message. Per the Gateway API
 // spec such a filter MUST NOT be silently dropped.
