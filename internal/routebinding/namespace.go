@@ -6,17 +6,22 @@ import (
 
 	"github.com/cockroachdb/errors"
 	corev1 "k8s.io/api/core/v1"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/labels"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	gatewayv1 "sigs.k8s.io/gateway-api/apis/v1"
 
+	"github.com/lexfrei/cloudflare-tunnel-gateway-controller/internal/hostnameownership"
 	"github.com/lexfrei/cloudflare-tunnel-gateway-controller/internal/logging"
 )
 
 // Validator performs route binding validation against Gateway listeners.
 type Validator struct {
 	client client.Client
+	// listenerPolicy, when set, refuses a listener whose hostname the
+	// hostname-ownership policy does not allow in its namespace.
+	listenerPolicy *hostnameownership.Policy
 	// unevaluatedLevel is the level listeners whose allowedRoutes cannot be
 	// evaluated are logged at. Several passes of one sync evaluate the same
 	// listeners, so only the route binding pass warns.
@@ -35,6 +40,42 @@ func NewValidator(cli client.Client) *Validator {
 // which repeats lowers to debug.
 func NewReportingValidator(cli client.Client, repeats *logging.Repeats) *Validator {
 	return &Validator{client: cli, unevaluatedLevel: slog.LevelWarn, repeats: repeats}
+}
+
+// WithListenerHostnamePolicy returns a copy of v that judges every listener
+// hostname by the hostname-ownership policy as well; nil judges none. v is
+// left as it was, so a shared Validator can be specialised per call.
+func (v *Validator) WithListenerHostnamePolicy(policy *hostnameownership.Policy) *Validator {
+	if v == nil {
+		return nil
+	}
+
+	judged := *v
+	judged.listenerPolicy = policy
+
+	return &judged
+}
+
+// ListenerHostnameVerdict judges a listener hostname declared in namespace.
+// It allows everything when no policy is set.
+func (v *Validator) ListenerHostnameVerdict(
+	ctx context.Context,
+	namespace string,
+	hostname *gatewayv1.Hostname,
+) (hostnameownership.Verdict, error) {
+	if v == nil || v.listenerPolicy == nil || hostname == nil {
+		return hostnameownership.Verdict{Allowed: true}, nil
+	}
+
+	var declaring corev1.Namespace
+
+	// A namespace that is gone carries no label, so a hostname in it is refused.
+	err := v.client.Get(ctx, client.ObjectKey{Name: namespace}, &declaring)
+	if err != nil && !apierrors.IsNotFound(err) {
+		return hostnameownership.Verdict{}, errors.Wrapf(err, "reading namespace %s for its hostname-ownership label", namespace)
+	}
+
+	return v.listenerPolicy.EvaluateListener(declaring.Labels, hostname), nil
 }
 
 // IsNamespaceAllowed checks if a route from routeNamespace is allowed to attach
