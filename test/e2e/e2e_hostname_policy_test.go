@@ -48,7 +48,7 @@ func TestHostnameOwnershipPolicyEndToEnd(t *testing.T) {
 	k8sClient := newK8sClient(t, cfg.KubeContext)
 	ctx := context.Background()
 
-	applyHostnamePolicyFromChart(t, k8sClient)
+	applyHostnamePolicyFromChart(t, k8sClient, "validatingadmissionpolicy-hostname-ownership.yaml")
 
 	policedNamespace := func(suffix string) *corev1.Namespace {
 		labels := map[string]string{hostnamePolicyMarkerLabel: "enforced"}
@@ -295,7 +295,7 @@ func waitForRouteAcceptedReason(
 // applyHostnamePolicyFromChart renders the policy + binding via helm template
 // with the binding scoped to the e2e marker label, applies both, and removes
 // them on cleanup (policy LAST so no Fail-closed window opens).
-func applyHostnamePolicyFromChart(t *testing.T, k8sClient client.Client) {
+func applyHostnamePolicyFromChart(t *testing.T, k8sClient client.Client, template string) {
 	t.Helper()
 
 	ctx := context.Background()
@@ -310,7 +310,7 @@ func applyHostnamePolicyFromChart(t *testing.T, k8sClient client.Client) {
 		"--set", "proxy.tunnelTokenSecretRef.name=unused",
 		"--set", "hostnameOwnershipPolicy.enabled=true",
 		"--set-json", "hostnameOwnershipPolicy.namespaceSelector="+selector,
-		"--show-only", "templates/validatingadmissionpolicy-hostname-ownership.yaml",
+		"--show-only", "templates/"+template,
 	).Output()
 	require.NoError(t, err, "helm template failed")
 
