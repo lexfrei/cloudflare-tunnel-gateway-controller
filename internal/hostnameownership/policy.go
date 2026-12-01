@@ -2,7 +2,8 @@
 // of the per-namespace hostname-ownership policy (issue #475).
 //
 // The policy binds a namespace to one allowed hostname suffix via a namespace
-// label and rejects routes whose hostnames fall outside it. It ships in TWO
+// label and rejects routes and listeners whose hostnames fall outside it
+// (Evaluate, EvaluateListener). It ships in TWO
 // independent layers — defence in depth ("make it impossible twice"):
 //
 //  1. A CEL ValidatingAdmissionPolicy (Helm-rendered, fail-fast at admission).
@@ -19,12 +20,13 @@
 // ValidatingAdmissionPolicy. Change the semantics in one place only by changing
 // the vectors first.
 //
-// The layers deliberately differ in WHICH routes they evaluate (the matched
-// set, not the decision): the admission policy polices every HTTPRoute and
-// GRPCRoute in a policed namespace regardless of parentRef, while this layer
-// only rejects routes binding to THIS controller's Gateways. On a
-// multi-implementation cluster a route targeting a foreign GatewayClass is
-// denied at admission but never reaches Evaluate. This scope difference is
+// The layers deliberately differ in WHICH objects they evaluate (the matched
+// set, not the decision): the admission policies police every HTTPRoute,
+// GRPCRoute, Gateway and ListenerSet in a policed namespace regardless of
+// parentRef or GatewayClass, while this layer only rejects routes binding to,
+// and listeners of, THIS controller's Gateways. On a multi-implementation
+// cluster a route or Gateway of a foreign GatewayClass is denied at admission
+// but never reaches Evaluate or EvaluateListener. This scope difference is
 // intentional and documented in the chart values; it is not a contract drift.
 package hostnameownership
 
@@ -42,6 +44,11 @@ import (
 // the Gateway API defines no route-to-route hostname ownership; condition
 // reasons are open for implementations.
 const RouteReasonHostnameNotPermitted gatewayv1.RouteConditionReason = "HostnameNotPermitted"
+
+// ListenerReasonHostnameNotPermitted is the Accepted=False listener condition
+// reason for a Gateway listener or ListenerSet entry refused by the policy.
+// The Listener Accepted condition allows implementation-specific reasons.
+const ListenerReasonHostnameNotPermitted gatewayv1.ListenerConditionReason = "HostnameNotPermitted"
 
 var errEmptyLabelKey = errors.New("hostname ownership: label key must not be empty")
 
@@ -143,4 +150,28 @@ func hostnameWithinSuffix(hostname, suffix string) bool {
 	candidate = strings.TrimPrefix(candidate, "*.")
 
 	return candidate == suffix || strings.HasSuffix(candidate, "."+suffix)
+}
+
+// EvaluateListener applies the policy to one listener hostname, judged by the
+// labels of the namespace that declares the listener. The comparison is
+// Evaluate's; ListenerVectors is the shared contract.
+func (p *Policy) EvaluateListener(nsLabels map[string]string, hostname *gatewayv1.Hostname) Verdict {
+	if hostname == nil || (p.selector != nil && !p.selector.Matches(labels.Set(nsLabels))) {
+		return Verdict{Allowed: true}
+	}
+
+	suffix := strings.ToLower(nsLabels[p.labelKey])
+	if suffix == "" {
+		return Verdict{Allowed: false, Message: fmt.Sprintf(
+			"listener hostname %q is set in a namespace policed by the hostname-ownership policy that carries no %q label; "+
+				"label the namespace with its allowed hostname suffix or exclude it from the policy scope", string(*hostname), p.labelKey)}
+	}
+
+	if !hostnameWithinSuffix(string(*hostname), suffix) {
+		return Verdict{Allowed: false, Message: fmt.Sprintf(
+			"listener hostname %q is outside the namespace's allowed suffix %q; "+
+				"a listener hostname must equal the suffix or be a subdomain of it", string(*hostname), suffix)}
+	}
+
+	return Verdict{Allowed: true}
 }
