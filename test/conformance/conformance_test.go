@@ -233,6 +233,9 @@ func exemptFeatures() []features.FeatureName {
 		features.SupportGatewayFrontendClientCertificateValidation,
 		features.SupportGatewayFrontendClientCertificateValidationInsecureFallback,
 		features.SupportGatewayHTTPSListenerDetectMisdirectedRequests,
+		// Implemented for BackendTLSPolicy CA refs, but BackendTLSPolicy
+		// itself is not claimed (see claimedFeatures), so neither is this.
+		features.SupportClusterTrustBundle,
 
 		// Protocols not supported
 		features.SupportTLSRoute,

@@ -1,6 +1,6 @@
 # Upgrading from v5 to v6
 
-v6 matches each request to a listener by port and scheme as well as by hostname, as the Gateway API requires. The chart values, the CRDs, RBAC and the Kubernetes floor (1.31) are the same as in v5. v6 is built against Gateway API v1.7, so the Gateway API bundle moves from v1.6.x to v1.7.x ([below](#gateway-api-bundle-v17x)); otherwise the upgrade is a plain `helm upgrade`. What changes is which listener, and so which routes, a request reaches. v6 also drops the `--gateway-class-name` controller flag, which has done nothing since v2.
+v6 matches each request to a listener by port and scheme as well as by hostname, as the Gateway API requires. The chart values, the CRDs and the Kubernetes floor (1.31) are the same as in v5, and RBAC gains one read-only rule ([below](#behaviour-change-clustertrustbundle-ca-references-resolve)). v6 is built against Gateway API v1.7, so the Gateway API bundle moves from v1.6.x to v1.7.x ([below](#gateway-api-bundle-v17x)); otherwise the upgrade is a plain `helm upgrade`. What changes is which listener, and so which routes, a request reaches. v6 also drops the `--gateway-class-name` controller flag, which has done nothing since v2.
 
 Each section headed "Breaking" describes something that works on v5 and can serve differently, or stop, after the upgrade, names who it reaches, how to check, and what to change. Read them before running `helm upgrade`, then follow the [upgrade procedure](#upgrade-procedure) at the end.
 
@@ -101,6 +101,12 @@ Affected: routes with `retry` whose backends reset connections or answer slower 
 
 Shadowing is computed per port and scheme. Two routes with the same match on listeners of different ports, or on an `HTTP` and an `HTTPS` listener, no longer shadow each other. A route that loses its match on one port it is reached on is reported `RouteShadowed` even while it still serves another, and the message names that port.
 
+## Behaviour change: ClusterTrustBundle CA references resolve
+
+A `BackendTLSPolicy` CA reference to a `ClusterTrustBundle` (`group: certificates.k8s.io`) now resolves on a cluster that serves `certificates.k8s.io/v1`, which Kubernetes does by default from 1.37. v5 reported it `InvalidKind` and failed the backend closed. On an older cluster it stays unresolved, now with `Reason=InvalidCACertificateRef` and a message naming the Kubernetes version ([details](../gateway-api/limitations.md#backend-mtls-backendtlspolicy)).
+
+The controller needs read access to `clustertrustbundles` for this. The chart adds the rule. With the raw manifests, re-apply `deploy/rbac/role.yaml` before the new image: on a cluster that serves the API, the controller does not start without it.
+
 ## Gateway API bundle v1.7.x
 
 v6 is built against Gateway API v1.7. On a v1.6.x bundle it keeps running, but its GatewayClass reports `SupportedVersion=False` with reason `UnsupportedVersion`. Apply the v1.7.x bundle on the channel you run, as [Prerequisites](../getting-started/prerequisites.md#gateway-api-crds) shows, right before or after `helm upgrade`. Between the two steps the GatewayClass reports `UnsupportedVersion`, which changes nothing that is served.
@@ -169,6 +175,6 @@ Each data plane converges once both sides run v6. Avoid route and Gateway change
 
 ## What does not change
 
-- No CR migration, no chart value, chart CRD or RBAC change.
+- No CR migration, no chart value or chart CRD change. The only RBAC change is the read rule on `clustertrustbundles`.
 - The Kubernetes floor (1.31).
 - Hostname matching and listener isolation by hostname, which v5 introduced.

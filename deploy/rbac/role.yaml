@@ -112,6 +112,13 @@ rules:
   - apiGroups: [""]
     resources: ["configmaps"]
     verbs: ["get", "list", "watch"]
+  # ClusterTrustBundles: a BackendTLSPolicy can also reference one as its CA
+  # source. Cluster-scoped, so read access is cluster-wide; the bundles hold
+  # only public trust anchors, which Kubernetes already lets every
+  # ServiceAccount read. Harmless on a cluster that does not serve the API.
+  - apiGroups: ["certificates.k8s.io"]
+    resources: ["clustertrustbundles"]
+    verbs: ["get", "list", "watch"]
   # Events: the route reconcilers emit Kubernetes Events for benign config
   # overrides via controller-runtime's EventRecorder. The new (events.k8s.io)
   # recorder writes to events.k8s.io/v1; the legacy broadcaster that
