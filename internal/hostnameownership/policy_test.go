@@ -52,6 +52,51 @@ func TestPolicy_Evaluate_SharedVectors(t *testing.T) {
 	}
 }
 
+// TestPolicy_EvaluateListener_SharedVectors runs the shared listener table,
+// the one the admission-policy test runs against the rendered CEL.
+func TestPolicy_EvaluateListener_SharedVectors(t *testing.T) {
+	t.Parallel()
+
+	policy, err := hostnameownership.New(testLabelKey, "")
+	require.NoError(t, err)
+
+	for _, vector := range hostnameownership.ListenerVectors() {
+		t.Run(vector.Name, func(t *testing.T) {
+			t.Parallel()
+
+			nsLabels := map[string]string{}
+			if vector.Suffix != "" {
+				nsLabels[testLabelKey] = vector.Suffix
+			}
+
+			var hostname *gatewayv1.Hostname
+			if vector.Hostname != "" {
+				hostname = new(gatewayv1.Hostname(vector.Hostname))
+			}
+
+			verdict := policy.EvaluateListener(nsLabels, hostname)
+
+			assert.Equal(t, vector.WantAllowed, verdict.Allowed, "verdict mismatch: %s", verdict.Message)
+
+			if !vector.WantAllowed {
+				assert.NotEmpty(t, verdict.Message, "denials must carry an actionable message")
+			}
+		})
+	}
+}
+
+// TestPolicy_EvaluateListener_OutsideSelectorAllowed pins that a namespace the
+// selector does not police is not judged, as for routes.
+func TestPolicy_EvaluateListener_OutsideSelectorAllowed(t *testing.T) {
+	t.Parallel()
+
+	policy, err := hostnameownership.New(testLabelKey, "tenant=true")
+	require.NoError(t, err)
+
+	verdict := policy.EvaluateListener(map[string]string{testLabelKey: "team-a.example.com"}, new(gatewayv1.Hostname("app.team-b.example.com")))
+	assert.True(t, verdict.Allowed)
+}
+
 // TestPolicy_UppercaseHostnameNormalised is a Go-layer-only case (NOT a
 // shared vector): the Gateway API CRD pattern already rejects uppercase
 // hostnames at admission, so the CEL layer can never see one — but the
