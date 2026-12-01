@@ -18,6 +18,7 @@ All matching and filter behavior is performed by the in-process L7 proxy that th
 | ResponseHeaderModifier filter | ✅ | Of `set` or `add` entries whose names differ only in case, the first is used |
 | RequestRedirect filter | ✅ | A `ReplacePrefixMatch` path is built the same way as in URLRewrite |
 | URLRewrite filter | ✅ | Replaces the matched prefix and leaves the remaining segments unchanged |
+| Filters on a `backendRef` | ✅ | Applied only to requests sent to that backend, after the rule's filters; a URLRewrite on one weighted backend leaves the others unchanged |
 | RequestMirror filter | ✅ | |
 | Per-route timeouts | ✅ | |
 | Retries | ✅ | Needs Gateway API CRDs v1.7.0 or newer, or the Experimental channel; see [Retries](limitations.md#retries) |
