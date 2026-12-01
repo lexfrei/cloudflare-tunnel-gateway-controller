@@ -8,6 +8,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"io"
 	"log/slog"
 	"math/rand/v2"
 	"net"
@@ -617,9 +618,9 @@ func (h *Handler) PruneTransports(activeKeys map[string]bool) {
 // TransportFactory hands out RoundTrippers from the Handler's shared
 // per-cert pool. Used by filters that need their own dial leg with the
 // same TLS / protocol / header-timeout semantics as the main backend
-// dial — chiefly the RequestMirror filter, which would otherwise dial
-// cleartext through the global mirrorClient and silently bypass any
-// BackendTLSPolicy attached to its destination.
+// dial: the RequestMirror filter, which would otherwise dial cleartext
+// through the global mirrorClient and silently bypass any BackendTLSPolicy
+// attached to its destination, and the ExternalAuth filter.
 type TransportFactory func(host string, protocol BackendProtocol, backendTLS *BackendTLSConfig, headerTimeout time.Duration) http.RoundTripper
 
 // TransportFactory returns a closure over Handler.getTransport so
@@ -676,15 +677,17 @@ func (h *Handler) instrumentRequest(
 	var (
 		snapshot *accessLogSnapshot
 		start    time.Time
+		auth     *externalAuthOutcome
 	)
 
 	if h.accessLog != nil {
 		snapshot, start = newAccessLogSnapshot(req, h.accessLogStripQuery)
+		req, auth = withExternalAuthOutcome(req)
 	}
 
 	finish := func() {
 		if h.accessLog != nil {
-			h.maybeEmitAccessLog(counted, req, snapshot, start)
+			h.maybeEmitAccessLog(counted, req, snapshot, start, auth)
 		}
 
 		if h.tracingEnabled {
@@ -1422,10 +1425,14 @@ func isHTTPUpgradeRequest(req *http.Request) bool {
 	return httpguts.HeaderValuesContainsToken(req.Header.Values("Connection"), "upgrade")
 }
 
-// writeRedirectResponse writes a short-circuit redirect response.
+// writeRedirectResponse writes a response a filter short-circuited with.
 func writeRedirectResponse(writer http.ResponseWriter, resp *http.Response) {
 	copyHeaderValues(writer.Header(), resp.Header)
 	writer.WriteHeader(resp.StatusCode)
+
+	if resp.Body != nil {
+		_, _ = io.Copy(writer, resp.Body)
+	}
 }
 
 // copyHeaderValues performs a shallow copy of src into dst, preserving

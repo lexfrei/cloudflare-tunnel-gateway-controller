@@ -57,6 +57,7 @@ func TestNewMetrics_RegistersAllFamilies(t *testing.T) {
 		"cftunnel_proxy_request_bytes_total",
 		"cftunnel_proxy_handler_panics_total",
 		"cftunnel_proxy_mirror_dropped_total",
+		"cftunnel_proxy_external_auth_total",
 	}
 	for _, name := range want {
 		assert.True(t, got[name], "missing metric family %s", name)

@@ -262,7 +262,7 @@ func convertHTTPRouteRule(
 
 	for filterIdx := range rule.Filters {
 		converted, failClosed := convertFilter(
-			ctx, &rule.Filters[filterIdx], namespace, clusterDomain, validator, tlsResolver, clientCert, sink, filterScopeRule,
+			ctx, &rule.Filters[filterIdx], namespace, clusterDomain, validator, resolver, tlsResolver, clientCert, sink, filterScopeRule,
 		)
 		if failClosed {
 			proxyRule.UnavailableStatus = http.StatusInternalServerError
@@ -553,6 +553,7 @@ func convertFilter(
 	filter *gatewayv1.HTTPRouteFilter,
 	namespace, clusterDomain string,
 	validator BackendRefValidator,
+	protocols BackendProtocolResolver,
 	tlsResolver BackendTLSResolver,
 	clientCert *ClientCertConfig,
 	sink *diagSink,
@@ -571,15 +572,21 @@ func convertFilter(
 		return convertMirrorFilter(ctx, filter.RequestMirror, namespace, clusterDomain, validator, tlsResolver, clientCert, sink), false
 	case gatewayv1.HTTPRouteFilterCORS:
 		return convertCORSFilter(filter.CORS), false
-	case gatewayv1.HTTPRouteFilterExtensionRef, gatewayv1.HTTPRouteFilterExternalAuth:
+	case gatewayv1.HTTPRouteFilterExternalAuth:
+		// The spec defines ExternalAuth for HTTPRouteRule only; on a backendRef
+		// it falls through to the fail-closed path below.
+		if scope == filterScopeRule {
+			return convertExternalAuthRuleFilter(ctx, filter.ExternalAuth, namespace, clusterDomain, validator, protocols, tlsResolver, clientCert, sink)
+		}
+	case gatewayv1.HTTPRouteFilterExtensionRef:
 		// Unsupported: handled by the fail-closed path below. Listed explicitly so
 		// the exhaustive linter confirms every enum value is accounted for.
 	}
 
-	// ExtensionRef, ExternalAuth, and any unknown type are unsupported: fail the
-	// rule (or backend) closed and surface it on the route status. A rule-scoped
-	// filter takes the whole rule down; a backend-scoped one only the backend's
-	// traffic fraction.
+	// ExtensionRef, a backend-level ExternalAuth, and any unknown type are
+	// unsupported: fail the rule (or backend) closed and surface it on the
+	// route status. A rule-scoped filter takes the whole rule down; a
+	// backend-scoped one only the backend's traffic fraction.
 	sink.add(
 		DiagnosticAccepted,
 		string(gatewayv1.RouteReasonUnsupportedValue),
@@ -591,6 +598,76 @@ func convertFilter(
 	return nil, true
 }
 
+// convertExternalAuthRuleFilter converts a rule-level ExternalAuth filter, or
+// fails the rule closed with a diagnostic when the proxy cannot run it as
+// written: a protocol or body forwarding it does not implement, a backendRef
+// that is not a Service with a port, or a cross-namespace reference no
+// ReferenceGrant permits. A missing Service is not detected here; the call
+// then fails at request time, which denies.
+func convertExternalAuthRuleFilter(
+	ctx context.Context,
+	auth *gatewayv1.HTTPExternalAuthFilter,
+	namespace, clusterDomain string,
+	validator BackendRefValidator,
+	protocols BackendProtocolResolver,
+	tlsResolver BackendTLSResolver,
+	clientCert *ClientCertConfig,
+	sink *diagSink,
+) (*RouteFilter, bool) {
+	failClosed := func(target DiagnosticTarget, reason gatewayv1.RouteConditionReason, detail string) (*RouteFilter, bool) {
+		sink.add(target, string(reason), "rule filter ExternalAuth "+detail+"; matching requests receive HTTP 500.", true)
+
+		return nil, true
+	}
+
+	switch {
+	case auth == nil:
+		return failClosed(DiagnosticAccepted, gatewayv1.RouteReasonUnsupportedValue, "has no externalAuth configuration")
+	case auth.ExternalAuthProtocol != gatewayv1.HTTPRouteExternalAuthHTTPProtocol:
+		return failClosed(DiagnosticAccepted, gatewayv1.RouteReasonUnsupportedValue,
+			"protocol "+string(auth.ExternalAuthProtocol)+" is not supported; use HTTP")
+	case auth.ForwardBody != nil && auth.ForwardBody.MaxSize > 0:
+		// Gateway API v1.7.0 contradicts itself on an oversize body:
+		// HTTPExternalAuthFilter.ForwardBody says reject it with a 4xx,
+		// ForwardBodyConfig.MaxSize says truncate it. Neither is picked.
+		return failClosed(DiagnosticAccepted, gatewayv1.RouteReasonUnsupportedValue,
+			"forwardBody is not supported; omit it or set maxSize to 0")
+	case !IsServiceBackendRef(auth.BackendRef):
+		return failClosed(DiagnosticResolvedRefs, gatewayv1.RouteReasonInvalidKind, "backendRef must be a core Service")
+	case auth.BackendRef.Port == nil || !validatePort(*auth.BackendRef.Port):
+		return failClosed(DiagnosticResolvedRefs, gatewayv1.RouteReasonUnsupportedValue, "backendRef must set a valid port")
+	case auth.HTTPAuthConfig != nil && auth.HTTPAuthConfig.Path != "" && !validExternalAuthPath(auth.HTTPAuthConfig.Path):
+		return failClosed(DiagnosticAccepted, gatewayv1.RouteReasonUnsupportedValue,
+			"http.path is not a usable path prefix: it may not contain a dot segment, an encoded '?' or '#'")
+	}
+
+	authNamespace := namespace
+	if auth.BackendRef.Namespace != nil {
+		authNamespace = string(*auth.BackendRef.Namespace)
+	}
+
+	if !validateCrossNamespace(ctx, authNamespace, namespace, string(auth.BackendRef.Name), auth.BackendRef, validator) {
+		return failClosed(DiagnosticResolvedRefs, gatewayv1.RouteReasonRefNotPermitted,
+			"backendRef to namespace "+authNamespace+" is not permitted by a ReferenceGrant")
+	}
+
+	filter := ExternalAuthFilter(ctx, auth, namespace, clusterDomain, tlsResolver)
+
+	if appProtocol, cleartext := unpolicedTLSAuthService(ctx, protocols, authNamespace, auth.BackendRef, filter.ExternalAuth.TLS); cleartext {
+		return failClosed(DiagnosticResolvedRefs, gatewayv1.RouteReasonUnsupportedProtocol, fmt.Sprintf(
+			"backendRef Service %q declares appProtocol %q but no BackendTLSPolicy targets it, "+
+				"so the call would send the client's credentials in cleartext; attach a BackendTLSPolicy",
+			auth.BackendRef.Name, appProtocol))
+	}
+
+	if filter.ExternalAuth.TLS != nil {
+		reportUnenforceableTLS(sink, filter.ExternalAuth.TLS, "Authorization calls to it fail, so matching requests are denied.")
+		filter.ExternalAuth.TLS = attachGatewayClientCert(filter.ExternalAuth.TLS, clientCert)
+	}
+
+	return &filter, false
+}
+
 // unsupportedFilterMessage builds the actionable status message for a filter
 // type the proxy cannot serve. It names the offending type, the consequence
 // (HTTP 500 for matched requests), and the supported alternatives.
@@ -598,7 +675,8 @@ func unsupportedFilterMessage(scope, filterType string) string {
 	return fmt.Sprintf(
 		"%s filter type %q is not supported; matching requests receive HTTP 500. "+
 			"Remove the filter or replace it with a supported type "+
-			"(RequestHeaderModifier, ResponseHeaderModifier, RequestRedirect, URLRewrite, RequestMirror, CORS).",
+			"(RequestHeaderModifier, ResponseHeaderModifier, RequestRedirect, URLRewrite, RequestMirror, CORS, "+
+			"and ExternalAuth on a rule).",
 		scope, filterType,
 	)
 }
@@ -1425,6 +1503,21 @@ func lookupAppProtocol(ctx context.Context, resolver BackendProtocolResolver, na
 	return resolver(ctx, namespace, serviceName, port)
 }
 
+// unpolicedTLSAuthService reports whether an authorization Service port
+// declares a TLS appProtocol that no BackendTLSPolicy covers. Such a call is
+// refused rather than made in cleartext, as a backend in that state is.
+func unpolicedTLSAuthService(
+	ctx context.Context,
+	protocols BackendProtocolResolver,
+	namespace string,
+	ref gatewayv1.BackendObjectReference,
+	tlsCfg *BackendTLSConfig,
+) (string, bool) {
+	appProtocol := lookupAppProtocol(ctx, protocols, namespace, string(ref.Name), *ref.Port)
+
+	return appProtocol, tlsCfg == nil && isTLSAppProtocol(appProtocol)
+}
+
 // unpolicedTLSAppProtocol handles a TLS-bearing appProtocol (https, wss). When a
 // BackendTLSPolicy is attached the hint is honoured silently. Without one the
 // proxy has no CA to verify against, so per the Gateway API spec this is an
@@ -1536,7 +1629,7 @@ func convertBackendFilters(
 
 	for filterIdx := range filters {
 		converted, filterFailClosed := convertFilter(
-			ctx, &filters[filterIdx], namespace, clusterDomain, validator, tlsResolver, clientCert, sink, filterScopeBackend,
+			ctx, &filters[filterIdx], namespace, clusterDomain, validator, nil, tlsResolver, clientCert, sink, filterScopeBackend,
 		)
 		if filterFailClosed {
 			failClosed = true

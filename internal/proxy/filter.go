@@ -540,6 +540,17 @@ const (
 	headerXFF        = "X-Forwarded-For"
 	headerXFHost     = "X-Forwarded-Host"
 	headerXFProto    = "X-Forwarded-Proto"
+
+	headerHost               = "Host"
+	headerContentLength      = "Content-Length"
+	headerContentType        = "Content-Type"
+	headerContentEncoding    = "Content-Encoding"
+	headerTransferEncoding   = "Transfer-Encoding"
+	headerTrailer            = "Trailer"
+	headerKeepAlive          = "Keep-Alive"
+	headerProxyConnection    = "Proxy-Connection"
+	headerProxyAuthenticate  = "Proxy-Authenticate"
+	headerProxyAuthorization = "Proxy-Authorization"
 )
 
 // removeHopByHopHeaders deletes the headers the Connection header names and
@@ -558,13 +569,13 @@ func removeHopByHopHeaders(header http.Header) {
 
 	for _, name := range [...]string{
 		headerConnection,
-		"Proxy-Connection",
-		"Keep-Alive",
-		"Proxy-Authenticate",
-		"Proxy-Authorization",
+		headerProxyConnection,
+		headerKeepAlive,
+		headerProxyAuthenticate,
+		headerProxyAuthorization,
 		headerTE,
-		"Trailer",
-		"Transfer-Encoding",
+		headerTrailer,
+		headerTransferEncoding,
 		headerUpgrade,
 	} {
 		header.Del(name)
@@ -770,11 +781,10 @@ func dispatchMirrorOnce(client *http.Client, tmpl *http.Request, bodyBuf []byte)
 }
 
 // CompileFilters converts RouteFilter specs into executable Filter instances.
-// factory is consulted only by the RequestMirror filter so it can borrow a
-// per-cert RoundTripper from the Handler's shared transport pool when a
-// BackendTLSPolicy targets the mirror destination. A nil factory falls every
-// mirror back to the global cleartext mirrorClient — fine for tests and
-// preserved for any call site that has not yet threaded the factory through.
+// factory lends the RequestMirror and ExternalAuth filters a RoundTripper
+// from the Handler's shared transport pool. A nil factory falls every mirror
+// back to the global cleartext mirrorClient, and makes an ExternalAuth filter
+// fail to compile, which fails its rule closed.
 func CompileFilters(filters []RouteFilter, factory TransportFactory) ([]Filter, error) {
 	return compileFilters(filters, filterEnv{factory: factory})
 }
@@ -815,6 +825,15 @@ func compileFilter(filter RouteFilter, env filterEnv) (Filter, error) {
 		return compileMirror(filter.RequestMirror, env), nil
 	case FilterCORS:
 		return NewCORSFilter(filter.CORS), nil
+	case FilterExternalAuth:
+		auth, err := newExternalAuthFilter(filter.ExternalAuth, env.factory, externalAuthTimeout)
+		if err != nil {
+			return nil, err
+		}
+
+		auth.metrics = env.metrics
+
+		return auth, nil
 	default:
 		return nil, errors.Wrapf(errUnknownFilterType, "%q", filter.Type)
 	}

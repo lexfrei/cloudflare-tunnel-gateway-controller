@@ -132,7 +132,7 @@ func MaybeEmitAccessLogForTest(h *Handler, counted *CountingResponseWriterForTes
 		path:      req.URL.Path,
 		query:     req.URL.RawQuery,
 		userAgent: req.UserAgent(),
-	}, start)
+	}, start, nil)
 }
 
 // ErrorHandlerForTest exposes errorHandler so unit tests can pin its
