@@ -41,7 +41,7 @@ The Gateway resource is fully processed. Listeners are used for route binding, s
 | `spec.listeners[].filters` | No | Experimental channel; a listener with any pre-routing filter is refused (`Accepted=False`, `UnsupportedValue`) and serves no route, see [limitations](limitations.md#pre-routing-listener-filters-are-refused) |
 | `spec.tls.backend.clientCertificateRef` | Yes | `kubernetes.io/tls` Secret only; same-namespace or via ReferenceGrant; presented during backend TLS handshake **only** when the target Service has a BackendTLSPolicy (no client cert is sent over plaintext) |
 | `spec.tls.frontend` | No | Refused: a Gateway that sets it is `Accepted=False, Reason=Invalid` and none of its routes is served, because clients complete TLS with the Cloudflare edge ([client certificate validation](limitations.md#client-certificate-validation-spectlsfrontend-is-refused)) |
-| `spec.addresses` | Partial | Only the tunnel CNAME; other hostnames report `AddressNotUsable`, other types `UnsupportedAddress` |
+| `spec.addresses` | Partial | Only the tunnel CNAME with the default routability; other entries are reported through `AddressesAssigned`, other types refuse the Gateway (`UnsupportedAddress`) ([details](limitations.md#specaddresses-accepts-only-the-tunnel-hostname)) |
 | `spec.infrastructure.parametersRef` | Yes | Opts the Gateway into a dedicated data plane (`GatewayConfig`, group `cf.k8s.lex.la`): its own proxy and tunnel. A GatewayClassConfig can name a default GatewayConfig for Gateways without one; an explicit ref replaces it |
 | `spec.infrastructure.labels` / `.annotations` | Yes | Propagated to the rendered per-Gateway resources, generated Secrets and pod template |
 
@@ -216,10 +216,13 @@ True weighted traffic splitting across multiple backends is performed by the in-
 | `Accepted` | `False` | `DataPlaneQuotaExceeded` | The namespace is at its cap of dedicated data planes (`Programmed=False, NoResources`) |
 | `Accepted` | `False` | `UnsupportedAddress` | `spec.addresses` holds an address type other than `Hostname` |
 | `Accepted` | `False` | `Invalid` | `spec.tls.frontend` is set ([client certificate validation](limitations.md#client-certificate-validation-spectlsfrontend-is-refused)) |
-| `Programmed` | `True` | `Programmed` | Gateway configured. On the shared plane it is set whenever the Gateway is accepted, or has no valid listener of its own but an attached ListenerSet, and `spec.addresses` asks for no other hostname; a dedicated plane also needs a ready proxy replica ([details](limitations.md#programmed-on-the-shared-plane-does-not-track-the-proxy)) |
+| `Programmed` | `True` | `Programmed` | Gateway configured. On the shared plane it is set whenever the Gateway is accepted, or has no valid listener of its own but an attached ListenerSet, and the tunnel serves at least one `spec.addresses` entry if there are any; a dedicated plane also needs a ready proxy replica ([details](limitations.md#programmed-on-the-shared-plane-does-not-track-the-proxy)) |
 | `Programmed` | `False` | `Pending` | The dedicated data plane has no ready proxy replica yet |
-| `Programmed` | `False` | `AddressNotUsable` | `spec.addresses` requests a hostname other than the tunnel CNAME; the Gateway stays `Accepted` and is served at the CNAME |
+| `Programmed` | `False` | `AddressNotUsable` | No `spec.addresses` entry is served and one requests a hostname other than the tunnel CNAME; the Gateway stays `Accepted` and is served at the CNAME |
+| `Programmed` | `False` | `AddressNotAssigned` | No `spec.addresses` entry is served, because each asks for a `routability` the tunnel lacks |
 | `Programmed` | `False` | `Invalid` / `NoResources` | The Gateway is `Accepted=False` for any of the reasons above (`NoResources` for the data-plane cap); with `ListenersNotValid` only while no ListenerSet is attached |
+| `AddressesAssigned` | `True` | `AddressesAssigned` | The Gateway has the tunnel CNAME, and every `spec.addresses` entry, if any, is served by it |
+| `AddressesAssigned` | `False` | `PartiallyAssigned` / `NotAssigned` | Some or all `spec.addresses` entries cannot be served; the message names them. `NotAssigned` whenever the Gateway is refused, also when it keeps its address, unless it serves an attached ListenerSet |
 | `ResolvedRefs` | `False` | `InvalidClientCertificateRef` / `RefNotPermitted` | `spec.tls.backend.clientCertificateRef` cannot be used, or crosses namespaces without a ReferenceGrant |
 
 ### Gateway Listener Conditions

@@ -150,22 +150,29 @@ func gatewayClientCertRef(gateway *gatewayv1.Gateway) *gatewayv1.SecretObjectRef
 }
 
 // applyGatewayConditions merges the controller-owned Gateway-level conditions
-// (Accepted, Programmed, and the optional client-cert ResolvedRefs) into the
-// existing condition slice via meta.SetStatusCondition. Merging by type — rather
-// than reassigning the whole slice — preserves condition types this controller
-// does not own, as the Gateway API spec requires: "Implementations MUST NOT
-// remove or reorder Conditions that they are not directly responsible for"
-// (gateway_types.go:994-997). meta.SetStatusCondition also manages
-// LastTransitionTime, so a condition's timestamp only moves on an actual
-// status change.
+// (Accepted, Programmed, AddressesAssigned, and the optional client-cert
+// ResolvedRefs) into the existing condition slice via meta.SetStatusCondition.
+// Merging by type — rather than reassigning the whole slice — preserves
+// condition types this controller does not own, as the Gateway API spec
+// requires: "Implementations MUST NOT remove or reorder Conditions that they
+// are not directly responsible for" (gateway_types.go:994-997).
+// meta.SetStatusCondition also manages LastTransitionTime, so a condition's
+// timestamp only moves on an actual status change.
 //
 // A nil clientCertCond means the client-cert outcome was transient: the
 // previous ResolvedRefs condition is left untouched (not overwritten), since
 // SetStatusCondition is simply not called for it.
-func applyGatewayConditions(conditions *[]metav1.Condition, owned []metav1.Condition, clientCertCond *metav1.Condition) {
+func applyGatewayConditions(
+	conditions *[]metav1.Condition,
+	owned []metav1.Condition,
+	addressesAssigned *metav1.Condition,
+	clientCertCond *metav1.Condition,
+) {
 	for i := range owned {
 		meta.SetStatusCondition(conditions, owned[i])
 	}
+
+	meta.SetStatusCondition(conditions, *addressesAssigned)
 
 	if clientCertCond != nil {
 		meta.SetStatusCondition(conditions, *clientCertCond)

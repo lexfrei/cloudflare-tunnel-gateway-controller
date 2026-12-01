@@ -834,9 +834,9 @@ func (r *GatewayReconciler) updateStatus(
 }
 
 // applyTopLevelGatewayConditions computes and writes the Gateway-level
-// Accepted, Programmed, and ResolvedRefs (client cert) conditions for the
-// happy path. A client certificate that could not be read keeps its previous
-// ResolvedRefs condition and is returned as an error.
+// Accepted, Programmed, AddressesAssigned and ResolvedRefs (client cert)
+// conditions for the happy path. A client certificate that could not be read
+// keeps its previous ResolvedRefs condition and is returned as an error.
 func (r *GatewayReconciler) applyTopLevelGatewayConditions(
 	ctx context.Context,
 	gateway *gatewayv1.Gateway,
@@ -866,46 +866,36 @@ func (r *GatewayReconciler) applyTopLevelGatewayConditions(
 		programmed = r.perGatewayProgrammedCondition(ctx, gateway, now)
 	}
 
-	if requested, unusable := unusableHostnameAddress(gateway, tunnelHostname); unusable {
+	// Only a Gateway none of whose entries is served goes unprogrammed: GEP-5093
+	// (gateway-api v1.7.0, "Full and Partially Accepted Address Entry
+	// Semantics") asks for a partly served one to be programmed with the
+	// addresses it has, and AddressesAssigned reports the rest.
+	assignment := assignSpecAddresses(gateway, tunnelHostname)
+	if assignment.noneServed() {
 		programmed.Status = metav1.ConditionFalse
-		programmed.Reason = string(gatewayv1.GatewayReasonAddressNotUsable)
-		programmed.Message = truncateMessage(fmt.Sprintf("spec.addresses requests hostname %q, "+
-			"but this Gateway is reachable only at %s; request that hostname, or leave the value empty",
-			requested, tunnelHostname))
+		programmed.Reason = assignment.programmedReason()
+		programmed.Message = assignment.unservedMessage(tunnelHostname)
 	}
 
 	// Accepted judges only the Gateway's own listeners, while an attached
 	// ListenerSet's entries are served as listeners of this Gateway; the
 	// count was written earlier in the same status pass.
-	if accepted.Status == metav1.ConditionFalse && !hasAttachedListenerSets(gateway) {
+	refused := accepted.Status == metav1.ConditionFalse && !hasAttachedListenerSets(gateway)
+	if refused {
 		programmed.Status = metav1.ConditionFalse
 		programmed.Reason = string(gatewayv1.GatewayReasonInvalid)
 		programmed.Message = accepted.Message
 	}
 
-	applyGatewayConditions(&gateway.Status.Conditions, []metav1.Condition{
-		accepted,
-		programmed,
-	}, buildClientCertResolvedRefsCondition(gateway.Generation, now, clientCertErr))
+	applyGatewayConditions(&gateway.Status.Conditions, []metav1.Condition{accepted, programmed},
+		gatewayAddressesAssigned(gateway, refused, accepted.Message, tunnelHostname, now),
+		buildClientCertResolvedRefsCondition(gateway.Generation, now, clientCertErr))
 
 	return transientClientCertError(clientCertErr)
 }
 
 func hasAttachedListenerSets(gateway *gatewayv1.Gateway) bool {
 	return gateway.Status.AttachedListenerSets != nil && *gateway.Status.AttachedListenerSets > 0
-}
-
-// unusableHostnameAddress returns the first Hostname value in spec.addresses
-// other than the tunnel hostname. An empty value asks the implementation to
-// assign one, and the tunnel hostname is what it assigns.
-func unusableHostnameAddress(gateway *gatewayv1.Gateway, tunnelHostname string) (string, bool) {
-	for _, address := range gateway.Spec.Addresses {
-		if address.Value != "" && address.Value != tunnelHostname {
-			return address.Value, true
-		}
-	}
-
-	return "", false
 }
 
 // transientClientCertError returns err when it is a client certificate read
@@ -1176,6 +1166,7 @@ func gatewayStatusStale(reconciledGen int64, gateway *gatewayv1.Gateway) bool {
 		string(gatewayv1.GatewayConditionAccepted),
 		string(gatewayv1.GatewayConditionProgrammed),
 		string(gatewayv1.GatewayConditionResolvedRefs),
+		string(gatewayv1.GatewayConditionAddressesAssigned),
 	) {
 		return true
 	}
@@ -1252,6 +1243,7 @@ func (r *GatewayReconciler) setConfigErrorStatus(
 
 		applyGatewayConditions(&freshGateway.Status.Conditions,
 			configErrorGatewayConditions(freshGateway.Generation, now, errMsg, reasons),
+			gatewayAddressesAssigned(&freshGateway, true, errMsg, "", now),
 			buildClientCertResolvedRefsCondition(freshGateway.Generation, now, clientCertErr))
 
 		if err := r.applyConfigErrorListenerStatuses(ctx, &freshGateway, now, errMsg, reasons.listener); err != nil {

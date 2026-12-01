@@ -461,7 +461,7 @@ func TestApplyGatewayConditions_TransientPreservesPreviousAndForeign(t *testing.
 		Reason: string(gatewayv1.GatewayReasonAccepted),
 	}}
 
-	applyGatewayConditions(&conditions, owned, nil)
+	applyGatewayConditions(&conditions, owned, testAddressesAssigned(), nil)
 
 	assert.NotNil(t, meta.FindStatusCondition(conditions, "special.io/SomeField"),
 		"foreign condition must be preserved")
@@ -484,12 +484,20 @@ func TestApplyGatewayConditions_TransientNoPrevious_AddsNothingExtra(t *testing.
 		Reason: string(gatewayv1.GatewayReasonAccepted),
 	}}
 
-	applyGatewayConditions(&conditions, owned, nil)
+	applyGatewayConditions(&conditions, owned, testAddressesAssigned(), nil)
 
-	require.Len(t, conditions, 1)
+	require.Len(t, conditions, 2)
 	assert.Equal(t, string(gatewayv1.GatewayConditionAccepted), conditions[0].Type)
 	assert.Nil(t, meta.FindStatusCondition(conditions, string(gatewayv1.GatewayConditionResolvedRefs)),
 		"no previous ResolvedRefs to preserve and a nil clientCertCond means none is invented")
+}
+
+func testAddressesAssigned() *metav1.Condition {
+	return &metav1.Condition{
+		Type:   string(gatewayv1.GatewayConditionAddressesAssigned),
+		Status: metav1.ConditionTrue,
+		Reason: string(gatewayv1.GatewayReasonAddressesAssigned),
+	}
 }
 
 // failingListClient wraps a fake client so List calls always fail. Used to

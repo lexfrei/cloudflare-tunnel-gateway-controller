@@ -194,7 +194,7 @@ Only a core `Secret` is supported. A listener `certificateRefs` entry, or a `cli
 
 ### `Programmed` on the shared plane does not track the proxy
 
-A Gateway on the shared data plane reports `Programmed=True` unless it is not accepted or its `spec.addresses` asks for another hostname ([`AddressNotUsable`](#specaddresses-accepts-only-the-tunnel-hostname)). A Gateway that is not accepted reports `Programmed=False` on either plane, with `Reason=Invalid` when every listener of its own is invalid (`Accepted=False, Reason=ListenersNotValid`). The exception is such a Gateway with an attached ListenerSet (counted in `status.attachedListenerSets`): the ListenerSet's listeners are served as the Gateway's, so it stays `Programmed=True`. The condition does not follow the readiness of the chart-managed proxy or its tunnel connection, so a Gateway can show `Programmed=True` while no proxy replica is ready. A Gateway with a dedicated data plane reports `Programmed=True` only once its proxy Deployment has a ready replica. For the shared plane's health, watch the ready replicas of the proxy Deployment the chart installs.
+A Gateway on the shared data plane reports `Programmed=True` unless it is not accepted or the tunnel can serve none of its `spec.addresses` entries ([`AddressNotUsable` or `AddressNotAssigned`](#specaddresses-accepts-only-the-tunnel-hostname)). A Gateway that is not accepted reports `Programmed=False` on either plane, with `Reason=Invalid` when every listener of its own is invalid (`Accepted=False, Reason=ListenersNotValid`). The exception is such a Gateway with an attached ListenerSet (counted in `status.attachedListenerSets`): the ListenerSet's listeners are served as the Gateway's, so it stays `Programmed=True`. The condition does not follow the readiness of the chart-managed proxy or its tunnel connection, so a Gateway can show `Programmed=True` while no proxy replica is ready. A Gateway with a dedicated data plane reports `Programmed=True` only once its proxy Deployment has a ready replica. For the shared plane's health, watch the ready replicas of the proxy Deployment the chart installs.
 
 ### Listener isolation
 
@@ -236,11 +236,19 @@ The losing route is rejected on every parent that binds it to the listener's Gat
 
 The only reachable address for a Cloudflare Tunnel is the tunnel CNAME (`<tunnel-id>.cfargotunnel.com`), which the controller assigns and reports in `status.addresses`. A Gateway cannot request any other address, the same constraint as the Gateway API `GatewayStaticAddresses` feature, which this implementation does not claim. The controller reports what it cannot serve:
 
-- A `Hostname` address equal to the tunnel CNAME, or with no value, is served as usual.
-- A `Hostname` address with any other value leaves the Gateway `Accepted=True` and serving at the tunnel CNAME, but `Programmed=False` with reason `AddressNotUsable` and a message naming both hostnames.
+- A `Hostname` address equal to the tunnel CNAME, or with no value, is served as usual, provided it sets no `routability` or an empty one. The tunnel has one address, so only the first such entry is served; a second one counts as an entry the tunnel cannot serve.
+- A `Hostname` address the tunnel cannot serve, because it names another hostname or asks for a `routability` (see [below](#address-routability)), leaves the Gateway `Accepted=True` and serving at the tunnel CNAME. The `AddressesAssigned` condition is `False` and its message names the entries left out: reason `PartiallyAssigned` when another entry is served, `NotAssigned` when none is. When none is, `Programmed` is also `False`, with reason `AddressNotUsable` for another hostname or `AddressNotAssigned` for a routability. A Gateway with at least one served entry stays `Programmed`. Where any entry names another hostname, the reason is `AddressNotUsable`, which the Gateway API godoc gives for an address that cannot be used, although GEP-5093 names `AddressNotAssigned` for a Gateway with no entry served.
 - Any other address type (`IPAddress`, which is also the type an entry without one gets, `NamedAddress` or a custom type) makes the Gateway `Accepted=False` with reason `UnsupportedAddress`. Like any refused Gateway it serves no route: its routes report `Accepted=False` with reason `NoMatchingParent`, its ListenerSets report `ParentNotAccepted`, a Gateway on the shared plane clears `status.addresses`, and a dedicated data plane is removed.
 
-Remove `spec.addresses`, or leave a single `Hostname` entry without a value, to let the controller assign the address.
+Remove `spec.addresses`, or leave a single `Hostname` entry without a value, to let the controller assign the address. `AddressesAssigned` is `True` once it is.
+
+A Gateway refused for any reason reports `AddressesAssigned=False` with reason `NotAssigned`, also when it keeps its tunnel CNAME in `status.addresses`. The exception is a Gateway whose own listeners are all invalid but which serves an attached ListenerSet's: its entries are judged as on any served Gateway.
+
+An accepted Gateway's `status.addresses` holds the tunnel CNAME also when it matches no `spec.addresses` entry, which GEP-5093 does not allow: the CNAME is the address that carries traffic and the one DNS automation publishes, so removing it would break routing for a Gateway whose only fault is an unserved address request.
+
+### Address routability
+
+The Gateway API features `GatewayAddressRoutability` and `GatewayAddressRoutabilityCluster` are not supported and not claimed. The tunnel CNAME resolves to the Cloudflare edge: it is neither an IP address, which the first feature is defined on, nor a ClusterIP, which `Cluster` requires. A `spec.addresses` entry that sets `routability` is never served (above), and `status.addresses` carries no `routability`, which readers take as the default.
 
 ### `status.addresses` is not dialable in-cluster
 

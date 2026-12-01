@@ -146,6 +146,10 @@ func TestGatewayReconciler_PerGateway_ProgrammedGatesOnDeployment(t *testing.T) 
 	accepted := findCondition(updated.Status.Conditions, string(gatewayv1.GatewayConditionAccepted))
 	require.NotNil(t, accepted)
 	assert.Equal(t, metav1.ConditionTrue, accepted.Status, "pending data plane does not affect acceptance")
+
+	assigned := findCondition(updated.Status.Conditions, string(gatewayv1.GatewayConditionAddressesAssigned))
+	require.NotNil(t, assigned)
+	assert.Equal(t, metav1.ConditionTrue, assigned.Status, "the address is assigned before the plane is ready")
 }
 
 // TestGatewayReconciler_PerGateway_ProgrammedTrueWhenReady pins the happy
@@ -671,4 +675,55 @@ func TestGatewayReconciler_PerGateway_BrokenClassIsReportedNotRetriedForever(t *
 		"reporting the error must not START advertising a tunnel whose ownership is undecided; "+
 			"an address this Gateway already had would be preserved, which is what keeps possession "+
 			"across a config error")
+}
+
+// A dedicated plane refused for an unsupported spec.addresses type keeps its
+// tunnel address, and still reports that the requested address is not assigned.
+func TestGatewayReconciler_PerGateway_UnsupportedAddressIsNotAssigned(t *testing.T) {
+	t.Parallel()
+
+	objects := perGatewayStatusFixtures(t)
+	for _, obj := range objects {
+		if gateway, ok := obj.(*gatewayv1.Gateway); ok {
+			gateway.Spec.Addresses = []gatewayv1.GatewaySpecAddress{{Type: new(gatewayv1.IPAddressType)}}
+			gateway.Status.Addresses = []gatewayv1.GatewayStatusAddress{
+				{Type: new(gatewayv1.HostnameAddressType), Value: "550e8400-e29b-41d4-a716-446655440000" + cfArgotunnelSuffix},
+			}
+		}
+	}
+
+	updated := reconcilePGGateway(t, setupGatewayFakeClient(objects...))
+
+	require.Len(t, updated.Status.Addresses, 1)
+
+	assigned := findCondition(updated.Status.Conditions, string(gatewayv1.GatewayConditionAddressesAssigned))
+	require.NotNil(t, assigned)
+	assert.Equal(t, metav1.ConditionFalse, assigned.Status)
+	assert.Equal(t, string(gatewayv1.GatewayReasonAddressesNotAssigned), assigned.Reason)
+}
+
+// A dedicated plane refused for another reason first still reports an
+// IPAddress entry as not assigned, though it keeps its tunnel address.
+func TestGatewayReconciler_PerGateway_OtherRefusalLeavesIPAddressNotAssigned(t *testing.T) {
+	t.Parallel()
+
+	objects := perGatewayStatusFixtures(t)
+	for _, obj := range objects {
+		if gateway, ok := obj.(*gatewayv1.Gateway); ok {
+			gateway.Spec.TLS = clientCertValidationTLS()
+			gateway.Spec.Addresses = []gatewayv1.GatewaySpecAddress{{Type: new(gatewayv1.IPAddressType)}}
+			gateway.Status.Addresses = []gatewayv1.GatewayStatusAddress{
+				{Type: new(gatewayv1.HostnameAddressType), Value: "550e8400-e29b-41d4-a716-446655440000" + cfArgotunnelSuffix},
+			}
+		}
+	}
+
+	updated := reconcilePGGateway(t, setupGatewayFakeClient(objects...))
+
+	require.Len(t, updated.Status.Addresses, 1)
+
+	assigned := findCondition(updated.Status.Conditions, string(gatewayv1.GatewayConditionAddressesAssigned))
+	require.NotNil(t, assigned)
+	assert.Equal(t, metav1.ConditionFalse, assigned.Status)
+	assert.Equal(t, string(gatewayv1.GatewayReasonAddressesNotAssigned), assigned.Reason)
 }
