@@ -75,7 +75,7 @@ All HTTPRoute matching and filter behavior is performed by the in-process L7 pro
 | `spec.rules[].backendRefs[].namespace` | Yes | Cross-namespace refs require ReferenceGrant (keyed on the backend group/kind) |
 | `spec.rules[].backendRefs[].port` | Yes | Service / ServiceImport port; ignored for ExternalBackend (its `spec.port` wins) |
 | `spec.rules[].backendRefs[].weight` | Yes | True weighted traffic splitting across backends |
-| `spec.rules[].backendRefs[].filters` | Yes | Per-backend filters applied after rule-level filters |
+| `spec.rules[].backendRefs[].filters` | Yes | Per-backend filters, URLRewrite included, applied after rule-level filters and only to requests sent to that backend |
 | `spec.rules[].timeouts` | Yes | Per-rule request and backend timeouts |
 | `spec.rules[].retry` | Yes | Needs Gateway API CRDs v1.7.0 or newer, or the Experimental channel; see [Retries](limitations.md#retries) |
 
@@ -153,7 +153,7 @@ gRPC method matching maps to paths as follows:
 
 !!! note "Conformance runs through an edge-routing gRPC client"
 
-    The upstream Gateway API gRPC conformance tests dial the Gateway address (`*.cfargotunnel.com`) directly, and that hostname resolves to Cloudflare's ULA range, which is not externally routable. The suite allows injecting a custom gRPC client, so the conformance run supplies one that dials the Cloudflare edge instead — the same approach the HTTP suite already uses via a custom `RoundTripper`. `GRPCExactMethodMatching`, `GRPCRouteHeaderMatching`, `GRPCRouteNamedRule`, `GRPCRouteListenerHostnameMatching`, and `GRPCRouteWeight` all run this way (the run pins the `http2` tunnel transport, since gRPC trailers do not survive QUIC). gRPC routing is additionally validated end-to-end by the in-house e2e suite against a real tunnel.
+    The upstream Gateway API gRPC conformance tests dial the Gateway address (`*.cfargotunnel.com`) directly, and that hostname resolves to Cloudflare's ULA range, which is not externally routable. The suite allows injecting a custom gRPC client, so the conformance run supplies one that dials the Cloudflare edge instead — the same approach the HTTP suite already uses via a custom `RoundTripper`. `GRPCExactMethodMatching`, `GRPCRouteHeaderMatching`, `GRPCRouteNamedRule`, `GRPCRouteListenerHostnameMatching`, `GRPCRouteWeight`, and `GRPCRouteRequestHeaderModifier` all run this way (the run pins the `http2` tunnel transport, since gRPC trailers do not survive QUIC). gRPC routing is additionally validated end-to-end by the in-house e2e suite against a real tunnel.
 
 ## ReferenceGrant
 

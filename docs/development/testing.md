@@ -387,6 +387,7 @@ What actually gets exercised against a real Cloudflare Tunnel, and by which suit
 | --- | --- | --- |
 | HTTPRoute core + extended matching (path/header/query/method, regex, ordering) | conformance + e2e | e2e re-checks through the real edge hostname (no `X-Original-Host` rewrite) |
 | Filters: header modifiers, redirects (301/302/303/307/308, port/scheme/path), rewrites, mirrors (multiple, percentage) | conformance + e2e | |
+| URLRewrite on a `backendRef` | conformance (`HTTPRouteBackendURLRewrite`, provisional) | per-backend rewrites under weighted splitting are unit-only (`backend_url_rewrite_test.go`): the suite's route has one backend per rule |
 | CORS filter | conformance | `SupportHTTPRouteCORS` |
 | Timeouts (request / backendRequest) | conformance | explicit-`0s` disable semantics pinned by unit tests |
 | Retries (codes / attempts / backoff, timeout split, body replay) | conformance (`HTTPRouteRetry`, `HTTPRouteRetryConnectionError`, and the provisional `HTTPRouteRetryWithRequestTimeout` / `HTTPRouteRetryWithBackendTimeout`) covers codes, attempts, connection errors and the timeout split | backoff and body replay are unit-only (`retry_test.go`, including `TestRetry_TunnelMode`): the vendored suite has no test for them |
@@ -395,7 +396,7 @@ What actually gets exercised against a real Cloudflare Tunnel, and by which suit
 | BackendTLSPolicy (CA ConfigMap, SNI hostname, DNS + URI SANs) — HTTP path | conformance | `SupportBackendTLSPolicy` + `SANValidation` |
 | BackendTLSPolicy — gRPC path | e2e (`TestGRPCRouteOverTLSBackend`) | the upstream suite has no BackendTLSPolicy-over-GRPCRoute conformance test |
 | Gateway client certificate (backend mTLS) | conformance + e2e (`TestBackendClientCertSelectionEndToEnd`) | the e2e covers a route with several parents (shared and dedicated plane, spec order, a refused first parent, a ListenerSet parent) on the suite tunnel; certificate selection across distinct tunnels is unit-tested (`backend_client_cert_parent_test.go`) |
-| GRPCRoute matching + header modifiers through the tunnel transport | e2e (`TestGRPCRouteEndToEnd`) | conformance gRPC tests dial the Cloudflare edge via the injectable client; the e2e adds the production pattern — a real registered hostname with no `X-Original-Host` header |
+| GRPCRoute matching + header modifiers through the tunnel transport | conformance (`GRPCRouteRequestHeaderModifier`) + e2e (`TestGRPCRouteEndToEnd`) | the suite checks only status, method, namespace and backend, not the modified metadata; the header values are unit-tested (`grpc_request_header_modifier_test.go`); conformance gRPC tests dial the Cloudflare edge via the injectable client; the e2e adds the production pattern — a real registered hostname with no `X-Original-Host` header |
 | WebSocket upgrade through the tunnel (+ response filters) | conformance + e2e | `ws` cleartext; `wss` (TLS WebSocket backend) is unit-only, see below |
 | `appProtocol` semantics: `kubernetes.io/h2c` | conformance | |
 | `appProtocol` TLS hint without BackendTLSPolicy (fail-closed 500) | e2e (`TestBackendAppProtocolTLSWithoutPolicyFailsClosed`) | spec SHOULD: never silently dial cleartext |
