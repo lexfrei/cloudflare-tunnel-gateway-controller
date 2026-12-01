@@ -18,10 +18,14 @@ import (
 // rendered CEL is extracted, and is the key the test namespace objects carry.
 const celTestLabelKey = "cf.k8s.lex.la/hostname-suffix"
 
-// vapTemplatePath is the rendered admission-policy template relative to this
-// package.
-var vapTemplatePath = filepath.Join("..", "..", "charts", "cloudflare-tunnel-gateway-controller",
-	"templates", "validatingadmissionpolicy-hostname-ownership.yaml")
+// vapTemplatePath and listenerVAPTemplatePath are the rendered admission-policy
+// templates for route and listener hostnames, relative to this package.
+var (
+	vapTemplatePath = filepath.Join("..", "..", "charts", "cloudflare-tunnel-gateway-controller",
+		"templates", "validatingadmissionpolicy-hostname-ownership.yaml")
+	listenerVAPTemplatePath = filepath.Join("..", "..", "charts", "cloudflare-tunnel-gateway-controller",
+		"templates", "validatingadmissionpolicy-listener-hostname-ownership.yaml")
+)
 
 // TestCELPolicyMatchesVectors closes the drift hole the two-layer design rests
 // on: the controller-side Policy.Evaluate runs in `go test`, but the CEL
@@ -33,7 +37,7 @@ var vapTemplatePath = filepath.Join("..", "..", "charts", "cloudflare-tunnel-gat
 func TestCELPolicyMatchesVectors(t *testing.T) {
 	t.Parallel()
 
-	suffixExpr, validations := extractCELExpressions(t)
+	suffixExpr, validations := extractCELExpressions(t, vapTemplatePath, 3)
 
 	env := newCELTestEnv(t)
 
@@ -132,6 +136,7 @@ func newCELTestEnv(t *testing.T) *cel.Env {
 
 	env, err := cel.NewEnv(
 		cel.Variable("object", cel.DynType),
+		cel.Variable("oldObject", cel.DynType),
 		cel.Variable("namespaceObject", cel.DynType),
 		cel.Variable("variables", cel.DynType),
 		ext.Strings(),
@@ -160,10 +165,10 @@ type vapPolicyDoc struct {
 // directive the expressions carry (the label key), drops the remaining control
 // directives, and unmarshals the first YAML document (the policy; the binding
 // follows after "---") into vapPolicyDoc.
-func loadPolicyDoc(t *testing.T) vapPolicyDoc {
+func loadPolicyDoc(t *testing.T, path string) vapPolicyDoc {
 	t.Helper()
 
-	raw, err := os.ReadFile(vapTemplatePath)
+	raw, err := os.ReadFile(path)
 	require.NoError(t, err)
 
 	src := strings.SplitN(string(raw), "\n---", 2)[0]
@@ -198,11 +203,29 @@ func loadPolicyDoc(t *testing.T) vapPolicyDoc {
 func TestCELMessageExpressionsCompile(t *testing.T) {
 	t.Parallel()
 
-	policy := loadPolicyDoc(t)
+	for _, tt := range []struct {
+		name   string
+		path   string
+		object map[string]any
+	}{
+		{name: "routes", path: vapTemplatePath, object: buildRouteObject([]string{"app.example.com"})},
+		{name: "listeners", path: listenerVAPTemplatePath, object: buildListenersObject("app.example.com")},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			requireMessageExpressionsCompile(t, tt.path, tt.object)
+		})
+	}
+}
+
+func requireMessageExpressionsCompile(t *testing.T, path string, object map[string]any) {
+	t.Helper()
+
+	policy := loadPolicyDoc(t, path)
 	env := newCELTestEnv(t)
 
 	input := map[string]any{
-		"object":          buildRouteObject([]string{"app.example.com"}),
+		"object":          object,
 		"namespaceObject": buildNamespaceObject("example.com"),
 		"variables":       map[string]any{"suffix": "example.com"},
 	}
@@ -230,10 +253,10 @@ func TestCELMessageExpressionsCompile(t *testing.T) {
 
 // extractCELExpressions returns the suffix-variable expression plus the ordered
 // validation expressions — the EXACT strings the chart ships.
-func extractCELExpressions(t *testing.T) (string, []string) {
+func extractCELExpressions(t *testing.T, path string, want int) (string, []string) {
 	t.Helper()
 
-	policy := loadPolicyDoc(t)
+	policy := loadPolicyDoc(t, path)
 
 	var suffix string
 
@@ -250,7 +273,164 @@ func extractCELExpressions(t *testing.T) (string, []string) {
 		validations = append(validations, validation.Expression)
 	}
 
-	require.Len(t, validations, 3, "the policy must ship exactly three validations")
+	require.Len(t, validations, want, "the policy must ship exactly %d validations", want)
 
 	return suffix, validations
+}
+
+// TestCELListenerPolicyMatchesVectors evaluates the rendered listener-hostname
+// admission policy against the shared ListenerVectors, the table
+// Policy.EvaluateListener runs, for a Gateway and for a ListenerSet: both
+// carry their listeners in spec.listeners.
+func TestCELListenerPolicyMatchesVectors(t *testing.T) {
+	t.Parallel()
+
+	suffixExpr, validations := extractCELExpressions(t, listenerVAPTemplatePath, 2)
+
+	env := newCELTestEnv(t)
+	suffixPrg := compileCEL(t, env, suffixExpr)
+
+	validationPrgs := make([]cel.Program, len(validations))
+	for i, expr := range validations {
+		validationPrgs[i] = compileCEL(t, env, expr)
+	}
+
+	for _, vector := range hostnameownership.ListenerVectors() {
+		t.Run(vector.Name, func(t *testing.T) {
+			t.Parallel()
+
+			namespaceObject := buildNamespaceObject(vector.Suffix)
+
+			suffixOut, _, err := suffixPrg.Eval(map[string]any{"namespaceObject": namespaceObject})
+			require.NoError(t, err)
+
+			input := map[string]any{
+				"object":          buildListenersObject(vector.Hostname),
+				"namespaceObject": namespaceObject,
+				"variables":       map[string]any{"suffix": suffixOut.Value()},
+			}
+
+			allowed := true
+
+			for _, prg := range validationPrgs {
+				out, _, err := prg.Eval(input)
+				require.NoError(t, err)
+
+				pass, ok := out.Value().(bool)
+				require.True(t, ok, "each validation must evaluate to a bool")
+
+				allowed = allowed && pass
+			}
+
+			require.Equal(t, vector.WantAllowed, allowed,
+				"the rendered CEL must reach the same verdict as Policy.EvaluateListener")
+		})
+	}
+}
+
+// TestCELListenerPolicyKeepsOtherListenersInScope pins that every listener of
+// the object is judged, not only the first: a compliant listener next to a
+// foreign one does not carry the object through.
+func TestCELListenerPolicyKeepsOtherListenersInScope(t *testing.T) {
+	t.Parallel()
+
+	suffixExpr, validations := extractCELExpressions(t, listenerVAPTemplatePath, 2)
+	env := newCELTestEnv(t)
+
+	namespaceObject := buildNamespaceObject("team-a.example.com")
+
+	suffixOut, _, err := compileCEL(t, env, suffixExpr).Eval(map[string]any{"namespaceObject": namespaceObject})
+	require.NoError(t, err)
+
+	object := map[string]any{"metadata": map[string]any{}, "spec": map[string]any{"listeners": []any{
+		map[string]any{"name": "own", "hostname": "app.team-a.example.com"},
+		map[string]any{"name": "other", "hostname": "app.team-b.example.com"},
+	}}}
+
+	allowed := true
+
+	for _, expr := range validations {
+		out, _, err := compileCEL(t, env, expr).Eval(map[string]any{
+			"object": object, "namespaceObject": namespaceObject,
+			"variables": map[string]any{"suffix": suffixOut.Value()},
+		})
+		require.NoError(t, err)
+
+		allowed = allowed && out.Value().(bool)
+	}
+
+	require.False(t, allowed)
+}
+
+// buildListenersObject models a Gateway or ListenerSet with one listener; an
+// empty hostname omits the field.
+func buildListenersObject(hostname string) map[string]any {
+	listener := map[string]any{"name": "l"}
+	if hostname != "" {
+		listener["hostname"] = hostname
+	}
+
+	return map[string]any{"metadata": map[string]any{}, "spec": map[string]any{"listeners": []any{listener}}}
+}
+
+// TestCELListenerPolicyLetsADeletingObjectGo pins that a Gateway or
+// ListenerSet already being deleted is admitted while its listeners stay as
+// they were, so its finalizers can be removed, and that a listener changed
+// during deletion is judged as on any other update.
+func TestCELListenerPolicyLetsADeletingObjectGo(t *testing.T) {
+	t.Parallel()
+
+	suffixExpr, validations := extractCELExpressions(t, listenerVAPTemplatePath, 2)
+	env := newCELTestEnv(t)
+
+	deleting := func(hostname string) map[string]any {
+		object := buildListenersObject(hostname)
+		object["metadata"] = map[string]any{"deletionTimestamp": "2026-12-01T00:00:00Z"}
+
+		return object
+	}
+
+	for _, tt := range []struct {
+		name    string
+		suffix  string
+		before  string
+		after   string
+		allowed bool
+	}{
+		{
+			name: "unchanged foreign hostname", suffix: "team-a.example.com",
+			before: "app.team-b.example.com", after: "app.team-b.example.com", allowed: true,
+		},
+		{
+			name:   "unchanged hostname in an unlabelled namespace",
+			before: "app.team-a.example.com", after: "app.team-a.example.com", allowed: true,
+		},
+		{
+			name: "hostname changed during deletion", suffix: "team-a.example.com",
+			before: "app.team-a.example.com", after: "app.team-b.example.com",
+		},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			namespaceObject := buildNamespaceObject(tt.suffix)
+
+			suffixOut, _, err := compileCEL(t, env, suffixExpr).Eval(map[string]any{"namespaceObject": namespaceObject})
+			require.NoError(t, err)
+
+			allowed := true
+
+			for _, expr := range validations {
+				out, _, err := compileCEL(t, env, expr).Eval(map[string]any{
+					"object": deleting(tt.after), "oldObject": deleting(tt.before),
+					"namespaceObject": namespaceObject, "variables": map[string]any{"suffix": suffixOut.Value()},
+				})
+				require.NoError(t, err)
+
+				allowed = allowed && out.Value().(bool)
+			}
+
+			require.Equal(t, tt.allowed, allowed)
+		})
+	}
 }

@@ -24,6 +24,7 @@ templates:
   - servicemonitor-proxy.yaml
   - validatingadmissionpolicy.yaml
   - validatingadmissionpolicy-hostname-ownership.yaml
+  - validatingadmissionpolicy-listener-hostname-ownership.yaml
 set:
   serviceMonitor:
     enabled: true
@@ -145,6 +146,14 @@ tests:
 
   - it: should render no hostname-ownership admission policy when the values carry no hostnameOwnershipPolicy
     template: validatingadmissionpolicy-hostname-ownership.yaml
+    set:
+      hostnameOwnershipPolicy: null
+    asserts:
+      - hasDocuments:
+          count: 0
+
+  - it: should render no listener hostname-ownership admission policy when the values carry no hostnameOwnershipPolicy
+    template: validatingadmissionpolicy-listener-hostname-ownership.yaml
     set:
       hostnameOwnershipPolicy: null
     asserts:
