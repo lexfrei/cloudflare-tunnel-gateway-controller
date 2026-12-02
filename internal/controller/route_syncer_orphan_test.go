@@ -396,3 +396,87 @@ func TestSyncAllRoutes_RemovedClassCredentialIsNotUsedToEmptyATunnel(t *testing.
 	assert.NotEmpty(t, api.hostnamesFor(tenantTunnelUUID),
 		"nothing could empty the document, so the last one stays")
 }
+
+// giveInfraGatewayItsOwnCredential points the dedicated Gateway's GatewayConfig
+// at a credential of its own, so its tunnel is written with a token that is
+// not the class one. Call it before the first sync.
+func giveInfraGatewayItsOwnCredential(t *testing.T, syncer *RouteSyncer) {
+	t.Helper()
+
+	ctx := context.Background()
+
+	require.NoError(t, syncer.Create(ctx, &corev1.Secret{
+		ObjectMeta: metav1.ObjectMeta{Name: "override-creds", Namespace: "default"},
+		Data:       map[string][]byte{"api-token": []byte("override-token")},
+	}))
+
+	var gwConfig v1alpha1.GatewayConfig
+	require.NoError(t, syncer.Get(ctx, client.ObjectKey{Namespace: "default", Name: "infra-config"}, &gwConfig))
+
+	gwConfig.Spec.CloudflareCredentialsSecretRef = &v1alpha1.LocalSecretReference{Name: "override-creds"}
+	require.NoError(t, syncer.Update(ctx, &gwConfig))
+}
+
+func deleteInfraGateway(t *testing.T, syncer *RouteSyncer) {
+	t.Helper()
+
+	require.NoError(t, syncer.Delete(context.Background(),
+		&gatewayv1.Gateway{ObjectMeta: metav1.ObjectMeta{Name: "infra-gw", Namespace: "default"}}))
+}
+
+// A dedicated Gateway whose tunnel is written with its own credential, not the
+// class one, must still get its tunnel emptied when the Gateway goes, even
+// after the class credential has been removed (no-API class): the remembered
+// override is what empties it, never the class token.
+func TestSyncAllRoutes_OverrideCredentialEmptiesTunnelWithoutClassCredential(t *testing.T) {
+	t.Parallel()
+
+	api := newRecordingTunnelAPI(t)
+	syncer := newPartitionSyncSyncer(t, api, orphanClassTunnel)
+	giveInfraGatewayItsOwnCredential(t, syncer)
+	syncTenantTunnel(t, syncer, api)
+	require.Equal(t, "override-token", api.lastPutToken(tenantTunnelUUID),
+		"the override must be what writes the tenant tunnel")
+
+	ctx := context.Background()
+
+	var classConfig v1alpha1.GatewayClassConfig
+	require.NoError(t, syncer.Get(ctx, client.ObjectKey{Name: "cfg"}, &classConfig))
+
+	classConfig.Spec.CloudflareCredentialsSecretRef = nil
+	require.NoError(t, syncer.Update(ctx, &classConfig))
+	require.NoError(t, syncer.Delete(ctx, &corev1.Secret{
+		ObjectMeta: metav1.ObjectMeta{Name: "creds", Namespace: "default"},
+	}))
+
+	deleteInfraGateway(t, syncer)
+
+	_, _, err := syncer.SyncAllRoutes(ctx)
+	require.NoError(t, err)
+
+	assert.Empty(t, api.hostnamesFor(tenantTunnelUUID),
+		"the tenant tunnel was written with its own credential, which still empties it")
+	assert.Equal(t, "override-token", api.lastPutToken(tenantTunnelUUID))
+}
+
+// With the class credential still present, the emptying write of a tunnel the
+// override wrote must use the override, not be swapped for the class token.
+func TestSyncAllRoutes_OverrideCredentialIsTheOneThatEmptiesTheTunnel(t *testing.T) {
+	t.Parallel()
+
+	api := newRecordingTunnelAPI(t)
+	syncer := newPartitionSyncSyncer(t, api, orphanClassTunnel)
+	giveInfraGatewayItsOwnCredential(t, syncer)
+	syncTenantTunnel(t, syncer, api)
+	require.Equal(t, "override-token", api.lastPutToken(tenantTunnelUUID),
+		"the override must be what writes the tenant tunnel")
+
+	deleteInfraGateway(t, syncer)
+
+	_, _, err := syncer.SyncAllRoutes(context.Background())
+	require.NoError(t, err)
+
+	assert.Empty(t, api.hostnamesFor(tenantTunnelUUID))
+	assert.Equal(t, "override-token", api.lastPutToken(tenantTunnelUUID),
+		"a tunnel written with an override must be emptied with it, not with the class credential")
+}

@@ -54,6 +54,7 @@ type recordingTunnelAPI struct {
 	puts         map[string][]string         // tunnelID -> hostnames in the written document
 	docs         map[string][]map[string]any // tunnelID -> ingress rules last written
 	gets         map[string]int              // tunnelID -> GETs answered successfully
+	putTokens    map[string]string           // tunnelID -> bearer token of the last successful PUT
 	failTunnelID string                      // PUTs to this tunnel ID fail
 	failStatus   int                         // the failing PUT's status; 0 means 500
 	failGetID    string                      // GETs of this tunnel ID fail
@@ -80,6 +81,7 @@ func newRecordingTunnelAPI(t *testing.T) *recordingTunnelAPI {
 
 	api := &recordingTunnelAPI{
 		puts: make(map[string][]string), docs: make(map[string][]map[string]any), gets: make(map[string]int),
+		putTokens: make(map[string]string),
 	}
 
 	api.server = httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, req *http.Request) {
@@ -151,6 +153,7 @@ func newRecordingTunnelAPI(t *testing.T) *recordingTunnelAPI {
 			api.mu.Lock()
 			api.puts[tunnelID] = hostnames
 			api.docs[tunnelID] = body.Config.Ingress
+			api.putTokens[tunnelID] = strings.TrimPrefix(req.Header.Get("Authorization"), "Bearer ")
 			api.mu.Unlock()
 
 			_ = json.NewEncoder(writer).Encode(map[string]any{
@@ -171,6 +174,14 @@ func (a *recordingTunnelAPI) hostnamesFor(tunnelID string) []string {
 	defer a.mu.Unlock()
 
 	return a.puts[tunnelID]
+}
+
+// lastPutToken is the API token the last successful PUT to tunnelID carried.
+func (a *recordingTunnelAPI) lastPutToken(tunnelID string) string {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+
+	return a.putTokens[tunnelID]
 }
 
 // lastIngress returns the ingress rules last written to tunnelID.
@@ -365,9 +376,11 @@ func partitionSyncSyncerFor(t *testing.T, api *recordingTunnelAPI, objects []run
 
 	resolver := config.NewResolver(fakeClient, "default", cfmetrics.NewNoopCollector(), verifiedClaims())
 	syncer := NewRouteSyncer(fakeClient, scheme, "cluster.local", skipTestControllerName, resolver, cfmetrics.NewNoopCollector(), nil)
-	syncer.cloudflareClientFactory = func(_ *config.ResolvedConfig) *cloudflare.Client {
+	syncer.cloudflareClientFactory = func(resolved *config.ResolvedConfig) *cloudflare.Client {
+		// The resolved token is what the production client would carry, so
+		// the recording API sees which credential made each call.
 		return cloudflare.NewClient(
-			option.WithAPIToken("test-token"),
+			option.WithAPIToken(resolved.APIToken),
 			option.WithBaseURL(api.server.URL),
 		)
 	}
