@@ -147,7 +147,7 @@ spec:
 What this changes, and what it does not:
 
 - **Routing is unaffected.** The [in-process L7 proxy](../guides/l7-proxy.md) serves every request from the pushed HTTPRoute/GRPCRoute configuration; the tunnel ingress document the API would be used for only feeds the Cloudflare dashboard. Gateways go `Accepted`/`Programmed`, publish their `<tunnelID>.cfargotunnel.com` address, and routes are matched and filtered exactly as with credentials.
-- **The tunnel ingress document is not managed.** Whatever the dashboard shows is whoever owns the tunnel's business — typically the central system that created the tunnel. The Gateway's `Programmed` condition message says so (`the tunnel ingress document is not managed`).
+- **The tunnel ingress document is not managed.** Whatever the dashboard shows is whoever owns the tunnel's business — typically the central system that created the tunnel. A Gateway on the shared plane says so in its `Programmed` condition message (`the tunnel ingress document is not managed`); a dedicated Gateway that shares the class tunnel through a `GatewayConfig` credential override does not, although nothing writes the document there either.
 - **The account ID is never needed.** `spec.accountId` may stay unset; nothing is auto-detected because nothing is called, and a value set anyway is ignored.
 - **Per-Gateway dedicated data planes are refused** (`Accepted=False`, reason `InvalidParameters`) unless their `GatewayConfig` carries its own `cloudflareCredentialsSecretRef`: a dedicated plane's tunnel claim is [verified against Cloudflare](../guides/per-gateway-isolation.md) before its document is written, and with no credential there is nothing to verify with. The shared data plane is unaffected. Note that a plane which does carry an override is **not** covered by the no-API guarantee: its credential sits in its namespace and its tunnel claim is checked against Cloudflare. On its own tunnel the override also writes that tunnel's ingress document. On the class tunnel (`allowSharedTunnels: true`) it is used for the claim check only: the shared plane's group comes first, takes the class configuration, which has no credential, and nothing is written.
 - **Switching an existing class to no-API mode freezes its dedicated planes.** A class whose dedicated Gateways inherit the class credential sends them to `InvalidParameters` when the reference goes, and their planes keep running on the last configuration pushed, with no further route updates, until each `GatewayConfig` gets its own `cloudflareCredentialsSecretRef` or the Gateway moves to the shared plane.
@@ -269,7 +269,7 @@ flowchart LR
 1. GatewayClass references GatewayClassConfig via `parametersRef`
 2. Controller reads GatewayClassConfig
 3. Controller fetches the referenced credentials Secret (skipped in [no-API mode](#no-api-mode))
-4. Controller resolves the account ID: `spec.accountId` first, then the `account-id` key in the credentials Secret, then auto-detection via the Cloudflare API
+4. Controller resolves the account ID: `spec.accountId` first, then the `account-id` key in the credentials Secret, then auto-detection via the Cloudflare API (skipped in [no-API mode](#no-api-mode))
 5. Resolved configuration is used by controllers
 
 ## Troubleshooting
