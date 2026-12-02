@@ -298,6 +298,9 @@ func scanFile(t *testing.T, repoRoot, absPath string) {
 		relPath = absPath
 	}
 
+	// allowedFiles keys use forward slashes whatever the host separator is.
+	relPath = filepath.ToSlash(relPath)
+
 	body, err := os.ReadFile(absPath)
 	if err != nil {
 		t.Fatalf("read %s: %v", absPath, err)
