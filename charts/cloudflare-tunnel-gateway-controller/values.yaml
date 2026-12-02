@@ -58,11 +58,16 @@ gatewayClassConfig:
     # spec.infrastructure.parametersRef is configured from, looked up in the
     # Gateway's own namespace. A namespace without it gets its Gateways refused
     # with Accepted=False/InvalidParameters. Empty keeps the shared data plane
-    # as the default.
+    # as the default. This is not the top-level `perGatewayDataPlanes` block
+    # below, which only decides what RBAC the controller gets; naming a
+    # GatewayConfig here while that block has `enabled: false` fails the
+    # render, since every Gateway of the class would be refused.
     defaultGatewayConfigName: ""
 
 # -- Per-Gateway dedicated data planes (issue #479): the installation-level
-# switch for the feature and the RBAC that exists only for it.
+# switch for the feature and the RBAC that exists only for it. Which Gateways
+# get a dedicated plane by default is a different value,
+# `gatewayClassConfig.perGatewayDataPlanes.defaultGatewayConfigName`.
 perGatewayDataPlanes:
   # -- Serve per-Gateway dedicated data planes. This is what grants the
   # controller cluster-wide create/update/delete on Deployments, Services,
@@ -88,10 +93,10 @@ perGatewayDataPlanes:
   # read Secrets in when `enabled` is false: Cloudflare credentials Secrets
   # kept outside the release namespace, Gateway listener `certificateRefs`
   # and the Gateway backend client certificate
-  # (`spec.tls.backend.clientCertificateRef`). Each gets a read-only
-  # Role + RoleBinding, and the controller's Secret cache is restricted to
-  # this list plus the release namespace (a Secret read outside it fails
-  # closed). Ignored when `enabled` is true — Secret access is cluster-wide
+  # (`spec.tls.backend.clientCertificateRef`). Each listed namespace gets a
+  # read-only Role + RoleBinding, so it must already exist or the install or
+  # upgrade fails. The controller's Secret cache is restricted to this list
+  # plus the release namespace (a Secret read outside it fails closed). Ignored when `enabled` is true — Secret access is cluster-wide
   # then. The namespace of `gatewayClassConfig.cloudflareCredentialsSecretRef`
   # is included automatically.
   extraSecretNamespaces: []

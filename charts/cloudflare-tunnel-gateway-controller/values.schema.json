@@ -70,6 +70,7 @@
     },
     "perGatewayDataPlanes": {
       "type": "object",
+      "additionalProperties": false,
       "description": "Per-Gateway dedicated data planes: the installation-level switch and the RBAC that exists only for it",
       "properties": {
         "enabled": {

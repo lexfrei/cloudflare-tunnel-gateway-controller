@@ -173,6 +173,9 @@ Helm chart proxy values:
 - `proxy.replicas`, `proxy.image.*`, `proxy.resources`, `proxy.healthProbes` - proxy deployment knobs
 - `proxy.accessLog.*`, `proxy.websocket.*`, `proxy.authTokenSecretRef` - proxy runtime tuning
 - `proxy.tunnelTokenFromFile` - deliver the connector token as a mounted file (`TUNNEL_TOKEN_FILE`) instead of an env var; off by default
+
+Helm chart RBAC values (top-level, not proxy or CRD settings):
+
 - `perGatewayDataPlanes.enabled`, `perGatewayDataPlanes.extraSecretNamespaces` - `false` drops the dedicated-plane write RBAC and the cluster-wide Secret grant (Secret reads limited to the release namespace plus the listed ones)
 
 ## Project Structure
