@@ -761,6 +761,64 @@ func TestProxySecretReconciler_NonForbiddenPatchErrorStillFails(t *testing.T) {
 	require.Error(t, err, "a patch failure must propagate for retry")
 }
 
+// TestProxySecretReconciler_FailedPatchDoesNotStopTheRoll pins that one
+// Deployment whose patch fails does not keep the rotated token from the other
+// matching Deployments: every one is attempted, and the failure is still
+// returned so the reconcile retries.
+func TestProxySecretReconciler_FailedPatchDoesNotStopTheRoll(t *testing.T) {
+	t.Parallel()
+
+	const (
+		ns     = "shared-ns"
+		secret = "tunnel-token"
+	)
+
+	scheme := runtime.NewScheme()
+	require.NoError(t, corev1.AddToScheme(scheme))
+	require.NoError(t, appsv1.AddToScheme(scheme))
+
+	tokenSecret := &corev1.Secret{
+		ObjectMeta: metav1.ObjectMeta{Name: secret, Namespace: ns},
+		Data:       map[string][]byte{"tunnel-token": []byte("rotated-jwt")},
+	}
+
+	// The fake client lists by name, so proxy-a is attempted first.
+	fakeClient := fake.NewClientBuilder().
+		WithScheme(scheme).
+		WithObjects(tokenSecret, staleProxyDeployment(ns, "proxy-a"), staleProxyDeployment(ns, "proxy-b")).
+		WithInterceptorFuncs(interceptor.Funcs{
+			Patch: func(ctx context.Context, c client.WithWatch, obj client.Object, patch client.Patch, opts ...client.PatchOption) error {
+				if obj.GetName() == "proxy-a" {
+					return apierrors.NewServiceUnavailable("etcd is having a day")
+				}
+
+				return c.Patch(ctx, obj, patch, opts...)
+			},
+		}).
+		Build()
+
+	r := &ProxySecretReconciler{
+		Client:               fakeClient,
+		TokenSecretNamespace: ns,
+		TokenSecretName:      secret,
+		DeploymentLabelKey:   "app.kubernetes.io/component",
+		DeploymentLabelValue: "proxy",
+	}
+
+	_, err := r.Reconcile(context.Background(), ctrl.Request{
+		NamespacedName: types.NamespacedName{Namespace: ns, Name: secret},
+	})
+	require.Error(t, err, "the failed patch must still propagate for retry")
+	assert.Contains(t, err.Error(), "shared-ns/proxy-a")
+	assert.True(t, apierrors.IsServiceUnavailable(err), "the original cause stays matchable")
+
+	var rolled appsv1.Deployment
+	require.NoError(t, fakeClient.Get(context.Background(),
+		types.NamespacedName{Namespace: ns, Name: "proxy-b"}, &rolled))
+	assert.Equal(t, hashSecretData(tokenSecret.Data), rolled.Spec.Template.Annotations[tokenRevisionAnnotation],
+		"the second Deployment must be rolled despite the first one's failure")
+}
+
 // TestProxySecretReconciler_DeploymentNameWithoutMatchWarns pins that a roll
 // which cannot happen is visible: with --proxy-deployment-name set, a rotation
 // that finds no label-matching Deployment of that name patches nothing, and
