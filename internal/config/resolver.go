@@ -359,12 +359,12 @@ func (r *Resolver) resolveConfig(ctx context.Context, config *v1alpha1.GatewayCl
 	// No credentials ref means no-API mode: the controller makes no Cloudflare
 	// API calls and leaves the tunnel's ingress document unmanaged. The
 	// document only feeds the dashboard — the proxy routes every request — so
-	// an empty APIToken is a valid resolution, not an error. AccountID may
-	// still come from the spec, though nothing consumes it without a token.
+	// an empty APIToken is a valid resolution, not an error. spec.accountId
+	// is deliberately not copied: an account only scopes API calls, none are
+	// made without a token, so carrying it would only mislead readers of the
+	// resolved config.
 	credentialsRef := config.Spec.CloudflareCredentialsSecretRef
 	if credentialsRef == nil {
-		resolved.AccountID = config.Spec.AccountID
-
 		return resolved, nil
 	}
 
