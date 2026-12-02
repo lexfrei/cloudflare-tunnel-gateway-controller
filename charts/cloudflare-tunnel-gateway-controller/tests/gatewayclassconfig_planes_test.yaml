@@ -1,0 +1,45 @@
+suite: test the GatewayClassConfig default data plane against the planes toggle
+templates:
+  - gatewayclassconfig.yaml
+set:
+  gatewayClassConfig:
+    create: true
+    tunnelID: "550e8400-e29b-41d4-a716-446655440000"
+    cloudflareCredentialsSecretRef:
+      name: "cf-credentials"
+  proxy:
+    tunnelTokenSecretRef:
+      name: tunnel-token
+tests:
+  # perGatewayDataPlanes.enabled=false makes the controller refuse every
+  # Gateway that asks for a dedicated plane; a class default GatewayConfig name
+  # asks for one on behalf of every Gateway of the class, so the pair renders a
+  # class where no Gateway can work.
+  - it: should fail when the class default plane is set with per-Gateway planes disabled
+    set:
+      perGatewayDataPlanes:
+        enabled: false
+      gatewayClassConfig:
+        perGatewayDataPlanes:
+          defaultGatewayConfigName: tenant-plane
+    asserts:
+      - failedTemplate:
+          errorPattern: defaultGatewayConfigName.*perGatewayDataPlanes.enabled=false
+
+  - it: should render the class default plane while per-Gateway planes are enabled
+    set:
+      gatewayClassConfig:
+        perGatewayDataPlanes:
+          defaultGatewayConfigName: tenant-plane
+    asserts:
+      - equal:
+          path: spec.perGatewayDataPlanes.defaultGatewayConfigName
+          value: tenant-plane
+
+  - it: should render with per-Gateway planes disabled and no class default
+    set:
+      perGatewayDataPlanes:
+        enabled: false
+    asserts:
+      - notExists:
+          path: spec.perGatewayDataPlanes
