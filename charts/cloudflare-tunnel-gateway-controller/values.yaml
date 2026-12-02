@@ -96,9 +96,10 @@ perGatewayDataPlanes:
   # (`spec.tls.backend.clientCertificateRef`). Each listed namespace gets a
   # read-only Role + RoleBinding, so it must already exist or the install or
   # upgrade fails. The controller's Secret cache is restricted to this list
-  # plus the release namespace (a Secret read outside it fails closed). Ignored when `enabled` is true — Secret access is cluster-wide
-  # then. The namespace of `gatewayClassConfig.cloudflareCredentialsSecretRef`
-  # is included automatically.
+  # plus the release namespace (a Secret read outside it fails closed).
+  # Ignored when `enabled` is true — Secret access is cluster-wide then. The
+  # namespace of `gatewayClassConfig.cloudflareCredentialsSecretRef` is
+  # included automatically.
   extraSecretNamespaces: []
 
 # -- Controller configuration
