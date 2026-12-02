@@ -267,7 +267,9 @@ perGatewayDataPlanes:
 | Value | Type | Default | Description |
 |-------|------|---------|-------------|
 | `perGatewayDataPlanes.enabled` | bool | `true` | Grant the controller the cluster-wide Secret access and the write access to Deployments, Services, HorizontalPodAutoscalers and NetworkPolicies that dedicated data planes need; `false` for shared-plane-only installs, where Secret access becomes namespaced Roles and a Gateway requesting a dedicated plane is refused with `PerGatewayDataPlanesDisabled`. `false` passes new controller flags, so a pinned controller `image.*` must be from the same release or later (an older one exits on the unknown flag) |
-| `perGatewayDataPlanes.extraSecretNamespaces` | list | `[]` | Namespaces, beyond the release namespace, the controller may read Secrets in when `enabled` is `false`; ignored when `enabled` is `true` |
+| `perGatewayDataPlanes.extraSecretNamespaces` | list | `[]` | Namespaces, beyond the release namespace, the controller may read Secrets in when `enabled` is `false`; ignored when `enabled` is `true`. Each listed namespace gets a read-only Role and RoleBinding, so it must already exist or the install or upgrade fails |
+
+These values are not `gatewayClassConfig.perGatewayDataPlanes.defaultGatewayConfigName`, which makes a dedicated plane the class default; setting that name while `perGatewayDataPlanes.enabled` is `false` fails the render, since every Gateway of the class would be refused.
 
 See [RBAC Configuration](../reference/security.md#rbac-configuration) for what each mode grants and how a Secret reference outside the listed namespaces is reported.
 
