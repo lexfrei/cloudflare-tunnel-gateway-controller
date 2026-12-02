@@ -66,6 +66,13 @@ func addLeftoverPlaneWarning(mgr ctrl.Manager, controllerName string) error {
 // controlled by a Gateway that still exists and whose GatewayClass carries
 // controllerName. A Deployment whose owning Gateway is already deleted is
 // skipped — ownerRef GC collects it, so there is nothing to act on.
+//
+// The result is partial on error. The returned error is nil only when every
+// candidate was checked. A failed List returns no leftovers and the wrapped
+// error. A failure on one Deployment (reading its owner or classifying the
+// owner's class) skips that entry and keeps scanning: the result then holds
+// every leftover that could be confirmed, and the error joins one failure per
+// skipped entry. Callers must use both values.
 func leftoverDedicatedPlanes(ctx context.Context, cli client.Client, controllerName string) ([]string, error) {
 	var deployments appsv1.DeploymentList
 	if err := cli.List(ctx, &deployments, client.HasLabels{render.GatewayLabel}); err != nil {
