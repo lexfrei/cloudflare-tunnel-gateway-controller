@@ -18,7 +18,7 @@
         "noAPIMode": {
           "type": "boolean",
           "default": false,
-          "description": "Run without Cloudflare API credentials: the GatewayClassConfig is rendered without a credentials reference and cloudflareCredentialsSecretRef must stay empty"
+          "description": "Run without Cloudflare API credentials: the GatewayClassConfig is rendered without a credentials reference and cloudflareCredentialsSecretRef and accountId must stay empty"
         },
         "cloudflareCredentialsSecretRef": {
           "type": "object",
