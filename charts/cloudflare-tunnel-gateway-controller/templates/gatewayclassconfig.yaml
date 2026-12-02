@@ -17,12 +17,12 @@ spec:
   {{- end }}
   {{- else }}
   cloudflareCredentialsSecretRef:
-    name: {{ required "gatewayClassConfig.cloudflareCredentialsSecretRef.name is required (or set gatewayClassConfig.noAPIMode=true to run without Cloudflare API credentials)" .Values.gatewayClassConfig.cloudflareCredentialsSecretRef.name }}
+    name: {{ required "gatewayClassConfig.cloudflareCredentialsSecretRef.name is required (or set gatewayClassConfig.noAPIMode=true to run without Cloudflare API credentials)" .Values.gatewayClassConfig.cloudflareCredentialsSecretRef.name | quote }}
     {{- if .Values.gatewayClassConfig.cloudflareCredentialsSecretRef.namespace }}
-    namespace: {{ .Values.gatewayClassConfig.cloudflareCredentialsSecretRef.namespace }}
+    namespace: {{ .Values.gatewayClassConfig.cloudflareCredentialsSecretRef.namespace | quote }}
     {{- end }}
     {{- if .Values.gatewayClassConfig.cloudflareCredentialsSecretRef.key }}
-    key: {{ .Values.gatewayClassConfig.cloudflareCredentialsSecretRef.key }}
+    key: {{ .Values.gatewayClassConfig.cloudflareCredentialsSecretRef.key | quote }}
     {{- end }}
   {{- end }}
   {{- if .Values.gatewayClassConfig.accountId }}
