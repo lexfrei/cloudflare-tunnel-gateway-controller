@@ -120,7 +120,7 @@ tests:
         failedTemplate:
           errorPattern: noAPIMode is true, so gatewayClassConfig.accountId must be empty
 
-  - it: should fail when noAPIMode is on and only a namespace or key is set
+  - it: should fail when noAPIMode is on and only a namespace is set
     set:
       gatewayClassConfig:
         create: true
@@ -128,6 +128,21 @@ tests:
         tunnelID: "550e8400-e29b-41d4-a716-446655440000"
         cloudflareCredentialsSecretRef:
           namespace: "other"
+      proxy:
+        tunnelTokenSecretRef:
+          name: tunnel-token
+    asserts:
+      - template: gatewayclassconfig.yaml
+        failedTemplate:
+          errorPattern: noAPIMode is true
+
+  - it: should fail when noAPIMode is on and only a key is set
+    set:
+      gatewayClassConfig:
+        create: true
+        noAPIMode: true
+        tunnelID: "550e8400-e29b-41d4-a716-446655440000"
+        cloudflareCredentialsSecretRef:
           key: "token"
       proxy:
         tunnelTokenSecretRef:
