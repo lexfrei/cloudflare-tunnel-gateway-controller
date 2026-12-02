@@ -94,8 +94,8 @@ func TestResolveFromGatewayClass_Valid(t *testing.T) {
 }
 
 // A GatewayClassConfig without a credentials ref resolves to no-API mode: an
-// empty API token, no Secret read and no error. The spec's accountId is still
-// carried through.
+// empty API token, no Secret read and no error. The spec's accountId is
+// ignored: nothing can use an account without a token.
 func TestResolveFromGatewayClass_NoCredentialsRef_NoAPIMode(t *testing.T) {
 	t.Parallel()
 
@@ -121,7 +121,7 @@ func TestResolveFromGatewayClass_NoCredentialsRef_NoAPIMode(t *testing.T) {
 	require.NoError(t, err)
 	require.NotNil(t, resolved)
 	assert.Empty(t, resolved.APIToken)
-	assert.Equal(t, "0123456789abcdef0123456789abcdef", resolved.AccountID)
+	assert.Empty(t, resolved.AccountID)
 	assert.Equal(t, "12345678-1234-1234-1234-123456789abc", resolved.TunnelID)
 	assert.Equal(t, "test-config", resolved.ConfigName)
 }
