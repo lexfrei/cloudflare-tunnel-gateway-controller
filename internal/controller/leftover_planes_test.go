@@ -112,6 +112,8 @@ func TestLeftoverDedicatedPlanes(t *testing.T) {
 	assert.Equal(t, []string{"tenant-a/cf-proxy-edge (Gateway edge)"}, found)
 }
 
+var errLeftoverListUnavailable = errors.New("list unavailable")
+
 // leftoverFixtureScheme registers what the leftover scan reads.
 func leftoverFixtureScheme() *runtime.Scheme {
 	scheme := runtime.NewScheme()
@@ -142,7 +144,7 @@ func ourClass() *gatewayv1.GatewayClass {
 func TestLeftoverDedicatedPlanes_ListFailureIsReturnedWrapped(t *testing.T) {
 	t.Parallel()
 
-	boom := errors.New("list unavailable")
+	boom := errLeftoverListUnavailable
 	cli := interceptor.NewClient(
 		fake.NewClientBuilder().WithScheme(leftoverFixtureScheme()).Build(),
 		interceptor.Funcs{
@@ -208,7 +210,7 @@ func TestLeftoverDedicatedPlanes_BadEntryDoesNotHideOthers(t *testing.T) {
 				leftoverGateway("good", "tenant-a"), planeDeployment("cf-proxy-good", "tenant-a", "good"),
 			).Build()
 
-			boom := errors.New("apiserver unavailable")
+			boom := errAPIServerUnavailable
 			cli := interceptor.NewClient(base, interceptor.Funcs{
 				Get: func(ctx context.Context, c client.WithWatch, key client.ObjectKey, obj client.Object, opts ...client.GetOption) error {
 					if tt.failOn(obj, key) {
