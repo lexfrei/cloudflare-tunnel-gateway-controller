@@ -30,7 +30,7 @@ kubectl get httproute --all-namespaces
 1. Empty `tunnelID`:
 
     ```text
-    Error: execution error at (...gatewayclassconfig.yaml:20:16): gatewayClassConfig.tunnelID is required
+    Error: execution error at (...gatewayclassconfig.yaml:...): gatewayClassConfig.tunnelID is required
     ```
 
     **Solution**: Provide a valid Tunnel ID from Cloudflare Zero Trust Dashboard
