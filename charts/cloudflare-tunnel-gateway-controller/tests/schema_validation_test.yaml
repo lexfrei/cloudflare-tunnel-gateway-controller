@@ -39,6 +39,145 @@ tests:
           path: spec.tunnelID
           value: "550e8400-e29b-41d4-a716-446655440000"
 
+  # The credentials ref is optional only behind the explicit noAPIMode flag: a
+  # missing name must keep failing the render (a typo or a reset values file
+  # must not silently switch the controller to no-API mode). Pinned: present
+  # when named, absent with the flag, and a failure for each way to get it wrong.
+  - it: should include cloudflareCredentialsSecretRef when a Secret is named
+    set:
+      gatewayClassConfig:
+        create: true
+        tunnelID: "550e8400-e29b-41d4-a716-446655440000"
+        cloudflareCredentialsSecretRef:
+          name: "cf-credentials"
+      proxy:
+        tunnelTokenSecretRef:
+          name: tunnel-token
+    asserts:
+      - template: gatewayclassconfig.yaml
+        equal:
+          path: spec.cloudflareCredentialsSecretRef.name
+          value: "cf-credentials"
+
+  - it: should render all-digit credentials name, namespace and key as strings
+    set:
+      gatewayClassConfig:
+        create: true
+        tunnelID: "550e8400-e29b-41d4-a716-446655440000"
+        cloudflareCredentialsSecretRef:
+          name: "123"
+          namespace: "456"
+          key: "789"
+      proxy:
+        tunnelTokenSecretRef:
+          name: tunnel-token
+    asserts:
+      - template: gatewayclassconfig.yaml
+        equal:
+          path: spec.cloudflareCredentialsSecretRef.name
+          value: "123"
+      - template: gatewayclassconfig.yaml
+        equal:
+          path: spec.cloudflareCredentialsSecretRef.namespace
+          value: "456"
+      - template: gatewayclassconfig.yaml
+        equal:
+          path: spec.cloudflareCredentialsSecretRef.key
+          value: "789"
+
+  - it: should omit cloudflareCredentialsSecretRef with noAPIMode
+    set:
+      gatewayClassConfig:
+        create: true
+        noAPIMode: true
+        tunnelID: "550e8400-e29b-41d4-a716-446655440000"
+      proxy:
+        tunnelTokenSecretRef:
+          name: tunnel-token
+    asserts:
+      - template: gatewayclassconfig.yaml
+        isKind:
+          of: GatewayClassConfig
+      - template: gatewayclassconfig.yaml
+        notExists:
+          path: spec.cloudflareCredentialsSecretRef
+
+  - it: should fail when no Secret is named and noAPIMode is off
+    set:
+      gatewayClassConfig:
+        create: true
+        tunnelID: "550e8400-e29b-41d4-a716-446655440000"
+      proxy:
+        tunnelTokenSecretRef:
+          name: tunnel-token
+    asserts:
+      - template: gatewayclassconfig.yaml
+        failedTemplate:
+          errorPattern: cloudflareCredentialsSecretRef.name is required
+
+  - it: should fail when noAPIMode is on and a credentials ref is set
+    set:
+      gatewayClassConfig:
+        create: true
+        noAPIMode: true
+        tunnelID: "550e8400-e29b-41d4-a716-446655440000"
+        cloudflareCredentialsSecretRef:
+          name: "cf-credentials"
+      proxy:
+        tunnelTokenSecretRef:
+          name: tunnel-token
+    asserts:
+      - template: gatewayclassconfig.yaml
+        failedTemplate:
+          errorPattern: noAPIMode is true
+
+  - it: should fail when noAPIMode is on and accountId is set
+    set:
+      gatewayClassConfig:
+        create: true
+        noAPIMode: true
+        accountId: "0123456789abcdef0123456789abcdef"
+        tunnelID: "550e8400-e29b-41d4-a716-446655440000"
+      proxy:
+        tunnelTokenSecretRef:
+          name: tunnel-token
+    asserts:
+      - template: gatewayclassconfig.yaml
+        failedTemplate:
+          errorPattern: noAPIMode is true, so gatewayClassConfig.accountId must be empty
+
+  - it: should fail when noAPIMode is on and only a namespace is set
+    set:
+      gatewayClassConfig:
+        create: true
+        noAPIMode: true
+        tunnelID: "550e8400-e29b-41d4-a716-446655440000"
+        cloudflareCredentialsSecretRef:
+          namespace: "other"
+      proxy:
+        tunnelTokenSecretRef:
+          name: tunnel-token
+    asserts:
+      - template: gatewayclassconfig.yaml
+        failedTemplate:
+          errorPattern: noAPIMode is true
+
+  - it: should fail when noAPIMode is on and only a key is set
+    set:
+      gatewayClassConfig:
+        create: true
+        noAPIMode: true
+        tunnelID: "550e8400-e29b-41d4-a716-446655440000"
+        cloudflareCredentialsSecretRef:
+          key: "token"
+      proxy:
+        tunnelTokenSecretRef:
+          name: tunnel-token
+    asserts:
+      - template: gatewayclassconfig.yaml
+        failedTemplate:
+          errorPattern: noAPIMode is true
+
   # allowSharedTunnels is a security default: a dedicated data plane claiming a
   # tunnel it does not own is refused unless the operator opts in. Both halves
   # of that contract are pinned — absent by default, present when asked for.
