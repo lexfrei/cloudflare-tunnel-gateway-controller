@@ -480,3 +480,96 @@ func TestSyncAllRoutes_OverrideCredentialIsTheOneThatEmptiesTheTunnel(t *testing
 	assert.Equal(t, "override-token", api.lastPutToken(tenantTunnelUUID),
 		"a tunnel written with an override must be emptied with it, not with the class credential")
 }
+
+// TestSyncAllRoutes_AbandonedTunnelEmptyingCredential pins, in one place, which
+// credential empties a tunnel no Gateway claims any more. A tunnel written with
+// the class credential is emptied with the class credential as it is NOW —
+// the rotated token after a rotation, nothing at all after a removal. A tunnel
+// written with a GatewayConfig override is emptied with that override, whatever
+// happened to the class credential.
+func TestSyncAllRoutes_AbandonedTunnelEmptyingCredential(t *testing.T) {
+	t.Parallel()
+
+	const (
+		unchanged = "unchanged"
+		rotated   = "rotated"
+		removed   = "removed"
+	)
+
+	tests := []struct {
+		name        string
+		override    bool
+		classChange string
+		wantToken   string // "" = the document is left as it is
+	}{
+		{name: "class credential, unchanged", classChange: unchanged, wantToken: "test-token"},
+		{name: "class credential, rotated", classChange: rotated, wantToken: "rotated-token"},
+		{name: "class credential, removed", classChange: removed},
+		{name: "override, class unchanged", override: true, classChange: unchanged, wantToken: "override-token"},
+		{name: "override, class rotated", override: true, classChange: rotated, wantToken: "override-token"},
+		{name: "override, class removed", override: true, classChange: removed, wantToken: "override-token"},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			ctx := context.Background()
+			api := newRecordingTunnelAPI(t)
+			syncer := newPartitionSyncSyncer(t, api, orphanClassTunnel)
+
+			writer := "test-token"
+			if tt.override {
+				giveInfraGatewayItsOwnCredential(t, syncer)
+
+				writer = "override-token"
+			}
+
+			syncTenantTunnel(t, syncer, api)
+			require.Equal(t, writer, api.lastPutToken(tenantTunnelUUID), "precondition: who wrote the tenant tunnel")
+
+			changeClassCredential(t, syncer, tt.classChange)
+			deleteInfraGateway(t, syncer)
+
+			_, _, err := syncer.SyncAllRoutes(ctx)
+			require.NoError(t, err)
+
+			if tt.wantToken == "" {
+				assert.NotEmpty(t, api.hostnamesFor(tenantTunnelUUID),
+					"with the class credential gone nothing may empty a tunnel it wrote")
+
+				return
+			}
+
+			assert.Empty(t, api.hostnamesFor(tenantTunnelUUID), "the abandoned tunnel must be emptied")
+			assert.Equal(t, tt.wantToken, api.lastPutToken(tenantTunnelUUID), "the credential the emptying write used")
+		})
+	}
+}
+
+// changeClassCredential leaves the class credential alone, rotates the token in
+// its Secret, or removes the reference and the Secret.
+func changeClassCredential(t *testing.T, syncer *RouteSyncer, change string) {
+	t.Helper()
+
+	ctx := context.Background()
+	key := client.ObjectKey{Namespace: "default", Name: "creds"}
+
+	switch change {
+	case "rotated":
+		var secret corev1.Secret
+		require.NoError(t, syncer.Get(ctx, key, &secret))
+
+		secret.Data["api-token"] = []byte("rotated-token")
+		require.NoError(t, syncer.Update(ctx, &secret))
+	case "removed":
+		var classConfig v1alpha1.GatewayClassConfig
+		require.NoError(t, syncer.Get(ctx, client.ObjectKey{Name: "cfg"}, &classConfig))
+
+		classConfig.Spec.CloudflareCredentialsSecretRef = nil
+		require.NoError(t, syncer.Update(ctx, &classConfig))
+		require.NoError(t, syncer.Delete(ctx, &corev1.Secret{
+			ObjectMeta: metav1.ObjectMeta{Name: key.Name, Namespace: key.Namespace},
+		}))
+	}
+}
