@@ -167,27 +167,31 @@ func TestLeftoverDedicatedPlanes_BadEntryDoesNotHideOthers(t *testing.T) {
 	t.Parallel()
 
 	tests := []struct {
-		name    string
-		failOn  func(obj client.Object, key client.ObjectKey) bool
-		wantErr string
+		name string
+		// badClass is the GatewayClass the failing entry's Gateway names.
+		badClass string
+		failOn   func(obj client.Object, key client.ObjectKey) bool
+		wantErr  string
 	}{
 		{
-			name: "owning Gateway read fails",
+			name:     "owning Gateway read fails",
+			badClass: "ours",
 			failOn: func(obj client.Object, key client.ObjectKey) bool {
 				_, isGateway := obj.(*gatewayv1.Gateway)
 
 				return isGateway && key.Name == "bad"
 			},
-			wantErr: "tenant-a/bad",
+			wantErr: "reading the owning Gateway tenant-a/bad",
 		},
 		{
-			name: "class read fails for one Gateway",
+			name:     "class read fails for one Gateway",
+			badClass: "broken",
 			failOn: func(obj client.Object, key client.ObjectKey) bool {
 				_, isClass := obj.(*gatewayv1.GatewayClass)
 
 				return isClass && key.Name == "broken"
 			},
-			wantErr: "tenant-a/bad",
+			wantErr: "classifying the owning Gateway tenant-a/bad",
 		},
 	}
 
@@ -196,9 +200,7 @@ func TestLeftoverDedicatedPlanes_BadEntryDoesNotHideOthers(t *testing.T) {
 			t.Parallel()
 
 			bad := leftoverGateway("bad", "tenant-a")
-			if tt.name == "class read fails for one Gateway" {
-				bad.Spec.GatewayClassName = "broken"
-			}
+			bad.Spec.GatewayClassName = gatewayv1.ObjectName(tt.badClass)
 
 			base := fake.NewClientBuilder().WithScheme(leftoverFixtureScheme()).WithObjects(
 				ourClass(),
