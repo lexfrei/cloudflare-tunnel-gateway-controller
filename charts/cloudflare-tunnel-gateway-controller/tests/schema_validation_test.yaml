@@ -105,6 +105,21 @@ tests:
         failedTemplate:
           errorPattern: noAPIMode is true
 
+  - it: should fail when noAPIMode is on and accountId is set
+    set:
+      gatewayClassConfig:
+        create: true
+        noAPIMode: true
+        accountId: "0123456789abcdef0123456789abcdef"
+        tunnelID: "550e8400-e29b-41d4-a716-446655440000"
+      proxy:
+        tunnelTokenSecretRef:
+          name: tunnel-token
+    asserts:
+      - template: gatewayclassconfig.yaml
+        failedTemplate:
+          errorPattern: noAPIMode is true, so gatewayClassConfig.accountId must be empty
+
   - it: should fail when noAPIMode is on and only a namespace or key is set
     set:
       gatewayClassConfig:

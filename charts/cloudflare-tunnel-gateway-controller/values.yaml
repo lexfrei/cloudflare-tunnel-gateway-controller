@@ -18,9 +18,9 @@ gatewayClassConfig:
   # -- Run without Cloudflare API credentials (no-API mode). The GatewayClassConfig
   # is rendered without a credentials reference, the controller makes no
   # Cloudflare API calls, and the tunnel's dashboard-only ingress document goes
-  # unmanaged; routing is unaffected. `cloudflareCredentialsSecretRef` must then
-  # stay empty. See the GatewayClassConfig docs for the effect on per-Gateway
-  # data planes.
+  # unmanaged; routing is unaffected. `cloudflareCredentialsSecretRef` and
+  # `accountId` must then stay empty. See the GatewayClassConfig docs for the
+  # effect on per-Gateway data planes.
   noAPIMode: false
 
   # -- Reference to Secret containing Cloudflare API credentials (required unless `noAPIMode` is true)

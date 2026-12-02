@@ -12,6 +12,9 @@ spec:
   {{- fail "gatewayClassConfig.noAPIMode is true, so gatewayClassConfig.cloudflareCredentialsSecretRef.name, .namespace and .key must be empty" }}
   {{- end }}
   {{- end }}
+  {{- if .Values.gatewayClassConfig.accountId }}
+  {{- fail "gatewayClassConfig.noAPIMode is true, so gatewayClassConfig.accountId must be empty: without credentials nothing uses an account ID" }}
+  {{- end }}
   {{- else }}
   cloudflareCredentialsSecretRef:
     name: {{ required "gatewayClassConfig.cloudflareCredentialsSecretRef.name is required (or set gatewayClassConfig.noAPIMode=true to run without Cloudflare API credentials)" .Values.gatewayClassConfig.cloudflareCredentialsSecretRef.name }}
