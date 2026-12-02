@@ -7,7 +7,6 @@
     "area/dependencies"
   ],
   "platformAutomerge": true,
-  "automergeStrategy": "squash",
   "postUpdateOptions": [
     "gomodTidy",
     "gomodVendor",
