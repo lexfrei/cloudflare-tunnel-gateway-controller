@@ -253,6 +253,72 @@ tests:
             mountPath: /etc/cf-proxy/tunnel-token
             readOnly: true
 
+  # Config API TLS has its own volume and mount; with it off, the token file
+  # must still render, alone, and nothing of the TLS wiring may linger.
+  - it: should render only the token volume, mount and env when tunnelTokenFromFile is set and config API TLS is off
+    set:
+      proxy:
+        tunnelTokenFromFile: true
+        configAPITLS:
+          enabled: false
+        tunnelTokenSecretRef:
+          name: my-tunnel-secret
+    asserts:
+      - lengthEqual:
+          path: spec.template.spec.volumes
+          count: 1
+      - equal:
+          path: spec.template.spec.volumes[0].name
+          value: tunnel-token
+      - lengthEqual:
+          path: spec.template.spec.containers[0].volumeMounts
+          count: 1
+      - equal:
+          path: spec.template.spec.containers[0].volumeMounts[0]
+          value:
+            name: tunnel-token
+            mountPath: /etc/cf-proxy/tunnel-token
+            readOnly: true
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: TUNNEL_TOKEN_FILE
+            value: /etc/cf-proxy/tunnel-token/tunnel-token
+      - notContains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: PROXY_CONFIG_TLS_CERT_FILE
+          any: true
+      - equal:
+          path: spec.template.spec.containers[0].livenessProbe.httpGet.scheme
+          value: HTTP
+
+  - it: should keep the token and config TLS volumes and mounts distinct when both are on
+    set:
+      proxy:
+        tunnelTokenFromFile: true
+        tunnelTokenSecretRef:
+          name: my-tunnel-secret
+    asserts:
+      - lengthEqual:
+          path: spec.template.spec.volumes
+          count: 2
+      - lengthEqual:
+          path: spec.template.spec.containers[0].volumeMounts
+          count: 2
+      - equal:
+          path: spec.template.spec.volumes[0].name
+          value: tunnel-token
+      - equal:
+          path: spec.template.spec.volumes[1].name
+          value: config-tls
+      - equal:
+          path: spec.template.spec.containers[0].volumeMounts[0].mountPath
+          value: /etc/cf-proxy/tunnel-token
+      - equal:
+          path: spec.template.spec.containers[0].volumeMounts[1].mountPath
+          value: /etc/cf-proxy/config-tls
+
   - it: should project the default tunnel token key to the fixed file name when tunnelTokenFromFile is set
     set:
       proxy:
