@@ -24,6 +24,7 @@ import (
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/types"
 	ctrl "sigs.k8s.io/controller-runtime"
+	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
 	gatewayv1 "sigs.k8s.io/gateway-api/apis/v1"
 
@@ -157,9 +158,49 @@ func TestSyncAllRoutes_NoAPIMode_SteadyStateStaysSilent(t *testing.T) {
 // Gateway status in no-API mode: the tunnel address is published and the
 // Gateway goes Accepted/Programmed as usual, with the Programmed message
 // saying the ingress document is not managed, so an operator comparing the
-// Cloudflare dashboard with the cluster is told why they disagree.
+// Cloudflare dashboard with the cluster is told why they disagree. A class
+// with credentials keeps the plain message: the note must never claim the
+// document is unmanaged when the controller does write it.
 func TestGatewayReconciler_NoAPIMode_ProgrammedWithUnmanagedDocumentNote(t *testing.T) {
 	t.Parallel()
+
+	tests := []struct {
+		name        string
+		credentials bool
+		wantMessage string
+	}{
+		{
+			name:        "no credentials",
+			wantMessage: "Gateway programmed in Cloudflare Tunnel; the tunnel ingress document is not managed (no Cloudflare API credentials configured)",
+		},
+		{
+			name:        "credentials configured",
+			credentials: true,
+			wantMessage: "Gateway programmed in Cloudflare Tunnel",
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			programmed, addresses := reconcileNoAPIStatusGateway(t, tt.credentials)
+
+			require.Len(t, addresses, 1)
+			assert.Equal(t, noAPITunnelID+".cfargotunnel.com", addresses[0].Value)
+
+			require.NotNil(t, programmed)
+			assert.Equal(t, metav1.ConditionTrue, programmed.Status)
+			assert.Equal(t, tt.wantMessage, programmed.Message)
+		})
+	}
+}
+
+// reconcileNoAPIStatusGateway reconciles one shared-plane Gateway whose class
+// config has, or lacks, a credentials ref, and returns its Programmed
+// condition and addresses.
+func reconcileNoAPIStatusGateway(t *testing.T, credentials bool) (*metav1.Condition, []gatewayv1.GatewayStatusAddress) {
+	t.Helper()
 
 	ctx := context.Background()
 
@@ -176,7 +217,7 @@ func TestGatewayReconciler_NoAPIMode_ProgrammedWithUnmanagedDocumentNote(t *test
 		Spec:       v1alpha1.GatewayClassConfigSpec{TunnelID: noAPITunnelID},
 	}
 
-	fakeClient := setupGatewayFakeClient(gateway, gatewayClassConfig, &gatewayv1.GatewayClass{
+	objects := []client.Object{gateway, gatewayClassConfig, &gatewayv1.GatewayClass{
 		ObjectMeta: metav1.ObjectMeta{Name: "cloudflare-tunnel"},
 		Spec: gatewayv1.GatewayClassSpec{
 			ControllerName: "test-controller",
@@ -186,7 +227,20 @@ func TestGatewayReconciler_NoAPIMode_ProgrammedWithUnmanagedDocumentNote(t *test
 				Name:  "test-config",
 			},
 		},
-	})
+	}}
+
+	if credentials {
+		gatewayClassConfig.Spec.CloudflareCredentialsSecretRef = &v1alpha1.SecretReference{
+			Name:      "cf-credentials",
+			Namespace: "default",
+		}
+		objects = append(objects, &corev1.Secret{
+			ObjectMeta: metav1.ObjectMeta{Name: "cf-credentials", Namespace: "default"},
+			Data:       map[string][]byte{"api-token": []byte("test")},
+		})
+	}
+
+	fakeClient := setupGatewayFakeClient(objects...)
 
 	reconciler := &GatewayReconciler{
 		Client:         fakeClient,
@@ -204,19 +258,13 @@ func TestGatewayReconciler_NoAPIMode_ProgrammedWithUnmanagedDocumentNote(t *test
 	var updated gatewayv1.Gateway
 	require.NoError(t, fakeClient.Get(ctx, types.NamespacedName{Name: "test-gateway", Namespace: "default"}, &updated))
 
-	require.Len(t, updated.Status.Addresses, 1)
-	assert.Equal(t, noAPITunnelID+".cfargotunnel.com", updated.Status.Addresses[0].Value)
-
-	var programmed *metav1.Condition
 	for i := range updated.Status.Conditions {
 		if updated.Status.Conditions[i].Type == string(gatewayv1.GatewayConditionProgrammed) {
-			programmed = &updated.Status.Conditions[i]
+			return &updated.Status.Conditions[i], updated.Status.Addresses
 		}
 	}
 
-	require.NotNil(t, programmed)
-	assert.Equal(t, metav1.ConditionTrue, programmed.Status)
-	assert.Contains(t, programmed.Message, "tunnel ingress document is not managed")
+	return nil, updated.Status.Addresses
 }
 
 // TestGatewayClassConfigReconciler_NoAPIMode_Valid pins that a config without
