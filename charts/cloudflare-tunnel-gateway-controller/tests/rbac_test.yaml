@@ -152,7 +152,7 @@ tests:
             verbs: ["get", "list", "watch", "create", "update", "patch", "delete"]
 
   # The v3 controller only reads Secrets (Cloudflare credentials, TLS cert
-  # refs, BackendTLSPolicy CA bundles). The chart must NOT grant the
+  # refs, backend client certificates). The chart must NOT grant the
   # write verbs that the v2 Helm SDK code path needed; if a future
   # refactor restores them without restoring the matching code, this
   # test fires.

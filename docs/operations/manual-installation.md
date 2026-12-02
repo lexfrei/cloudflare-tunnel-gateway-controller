@@ -94,7 +94,7 @@ spec:
   # accountId: "1234567890abcdef"  # Optional, auto-detected
 ```
 
-The tunnel token is passed to the L7 proxy pod as the `TUNNEL_TOKEN` environment variable. In the Helm chart this is wired via `proxy.tunnelTokenSecretRef`; for a manual proxy deployment, expose the `cloudflare-tunnel-token` Secret to the proxy container the same way. The token is not part of the GatewayClassConfig CRD spec.
+The tunnel token is passed to the L7 proxy pod as the `TUNNEL_TOKEN` environment variable. In the Helm chart this is wired via `proxy.tunnelTokenSecretRef`; for a manual proxy deployment, expose the `cloudflare-tunnel-token` Secret to the proxy container the same way. To keep the token out of `/proc/<pid>/environ` and environment captures instead, mount the Secret into the proxy container and point `TUNNEL_TOKEN_FILE` at the key's file (the proxy accepts either variable, but not both; the file form needs a proxy image that supports `TUNNEL_TOKEN_FILE`, and the chart does the same with `proxy.tunnelTokenFromFile`). The token is not part of the GatewayClassConfig CRD spec.
 
 ## Sample GatewayClass
 

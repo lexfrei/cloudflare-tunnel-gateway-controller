@@ -88,6 +88,30 @@ spec:
             {{- end }}
             {{- if .Values.proxy.tunnelTokenSecretRef.name }}
             - "--proxy-token-secret={{ .Release.Namespace }}/{{ .Values.proxy.tunnelTokenSecretRef.name }}"
+            {{- if not (eq (include "cf-tunnel-gw-ctrl.perGatewayPlanesEnabled" .) "true") }}
+            # Name the one Deployment the rotation roll targets: the generic
+            # component=proxy label also matches any OTHER release's proxy in
+            # this namespace, which is that release's to roll, not ours. Only
+            # passed with the planes off, where the release-namespace Role
+            # that lets the controller patch the proxy is scoped to this
+            # name; the default keeps the flag off so an older controller
+            # image still starts.
+            - "--proxy-deployment-name={{ include "cf-tunnel-gw-ctrl.proxyFullname" . }}"
+            {{- end }}
+            {{- end }}
+            {{- if .Values.proxy.tunnelTokenFromFile }}
+            # Per-Gateway data planes follow the shared proxy's token delivery.
+            - "--proxy-token-from-file=true"
+            {{- end }}
+            {{- if not (eq (include "cf-tunnel-gw-ctrl.perGatewayPlanesEnabled" .) "true") }}
+            # Per-Gateway data planes off: the infra reconciler is skipped,
+            # Gateways requesting a dedicated plane are refused with a clear
+            # condition, and the Secret cache is scoped to exactly the
+            # namespaces the namespaced Roles (role-secrets.yaml) grant — the
+            # flag list and the Roles render from one helper so they cannot
+            # disagree.
+            - "--per-gateway-data-planes=false"
+            - "--secret-namespaces={{ include "cf-tunnel-gw-ctrl.secretNamespaces" . }}"
             {{- end }}
             {{- with .Values.proxy.tunnel.protocol }}
             - "--tunnel-protocol={{ . }}"
