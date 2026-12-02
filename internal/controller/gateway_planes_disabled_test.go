@@ -174,6 +174,10 @@ func TestGatewayReconciler_PlanesDisabled_SharedGatewayUnaffected(t *testing.T) 
 		"a shared-plane Gateway must keep working with per-Gateway planes disabled")
 }
 
+// errAPIServerUnavailable is the injected read failure of the controller tests
+// that exercise a transient API error.
+var errAPIServerUnavailable = errors.New("apiserver unavailable")
+
 // classChainPlanesDisabledFixtures is the per-Gateway fixture set with the
 // Gateway's own parametersRef removed, so deciding its data plane has to read
 // the class chain (GatewayClass -> GatewayClassConfig).
@@ -253,7 +257,7 @@ func TestGatewayReconciler_PlanesDisabled_ClassReadFailurePropagates(t *testing.
 	objs := classChainPlanesDisabledFixtures(t, func(client.Object) bool { return false })
 	base := setupGatewayFakeClient(objs...)
 
-	boom := errors.New("apiserver unavailable")
+	boom := errAPIServerUnavailable
 	failing := interceptor.NewClient(base, interceptor.Funcs{
 		Get: func(ctx context.Context, c client.WithWatch, key client.ObjectKey, obj client.Object, opts ...client.GetOption) error {
 			if _, ok := obj.(*gatewayv1.GatewayClass); ok {
