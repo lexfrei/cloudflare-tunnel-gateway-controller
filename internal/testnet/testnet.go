@@ -16,6 +16,11 @@ import (
 // answers the request.
 const refusedAddr = "127.0.0.1:1"
 
+// errWSAConnRefused is WSAECONNREFUSED, what Windows reports for a refused
+// dial. Go's syscall.ECONNREFUSED on Windows is a different, invented value
+// that the real error never matches, so errors.Is needs this one as well.
+const errWSAConnRefused syscall.Errno = 10061
+
 // RefusedURL returns an http URL whose dial is refused. It fails the test when
 // the host lets the dial through or answers it in some other way, instead of
 // letting the test assert on a backend that is not dead.
@@ -29,7 +34,7 @@ func RefusedURL(tb testing.TB) string {
 		tb.Fatalf("%s accepted a connection, a dead backend needs it refused", refusedAddr)
 	}
 
-	if !errors.Is(err, syscall.ECONNREFUSED) {
+	if !errors.Is(err, syscall.ECONNREFUSED) && !errors.Is(err, errWSAConnRefused) {
 		tb.Fatalf("dial %s: %v, a dead backend needs it refused", refusedAddr, err)
 	}
 
