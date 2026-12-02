@@ -59,6 +59,32 @@ tests:
           path: spec.cloudflareCredentialsSecretRef.name
           value: "cf-credentials"
 
+  - it: should render all-digit credentials name, namespace and key as strings
+    set:
+      gatewayClassConfig:
+        create: true
+        tunnelID: "550e8400-e29b-41d4-a716-446655440000"
+        cloudflareCredentialsSecretRef:
+          name: "123"
+          namespace: "456"
+          key: "789"
+      proxy:
+        tunnelTokenSecretRef:
+          name: tunnel-token
+    asserts:
+      - template: gatewayclassconfig.yaml
+        equal:
+          path: spec.cloudflareCredentialsSecretRef.name
+          value: "123"
+      - template: gatewayclassconfig.yaml
+        equal:
+          path: spec.cloudflareCredentialsSecretRef.namespace
+          value: "456"
+      - template: gatewayclassconfig.yaml
+        equal:
+          path: spec.cloudflareCredentialsSecretRef.key
+          value: "789"
+
   - it: should omit cloudflareCredentialsSecretRef with noAPIMode
     set:
       gatewayClassConfig:
