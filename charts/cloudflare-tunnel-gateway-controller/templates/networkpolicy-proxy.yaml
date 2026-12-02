@@ -28,7 +28,7 @@ spec:
         # run there. A separate list entry would be OR'd and admit both.
         - namespaceSelector:
             matchLabels:
-              kubernetes.io/metadata.name: {{ .Release.Namespace }}
+              kubernetes.io/metadata.name: {{ .Release.Namespace | quote }}
           podSelector:
             matchLabels:
               {{- include "cf-tunnel-gw-ctrl.selectorLabels" . | nindent 14 }}
