@@ -3,11 +3,14 @@ package controller
 import (
 	"context"
 	"errors"
+	"sync/atomic"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/runtime/schema"
 	"k8s.io/apimachinery/pkg/types"
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/client"
@@ -204,43 +207,66 @@ func classChainPlanesDisabledFixtures(t *testing.T, drop func(client.Object) boo
 	return objs
 }
 
-// TestGatewayReconciler_PlanesDisabled_ClassConfigMissingIsConfigError pins
-// the error branch of refuseDisabledDedicatedPlane for a configuration
-// problem: the class chain cannot be read because the GatewayClassConfig does
-// not exist. The error is classified invalid-parameters, so it must be
-// handled exactly like handleResolveError does everywhere else: a config-error
-// status on the Gateway and a delayed requeue, not a returned error and not a
-// silent pass-through to a shared-plane Accepted=True.
-func TestGatewayReconciler_PlanesDisabled_ClassConfigMissingIsConfigError(t *testing.T) {
-	t.Parallel()
+// failFirstClassConfigRead wraps cli so the FIRST GatewayClassConfig Get
+// returns err and every later one succeeds. refuseDisabledDedicatedPlane is
+// the first reader of the class chain in a reconcile, and resolveGatewayConfig
+// reads it again afterwards: a reconcile that falls through the refusal's
+// error branch would therefore see a healthy class and go on to write
+// Accepted=True, which is what lets a test tell the two paths apart (their
+// error messages are identical, both wrap "GatewayClass configuration").
+func failFirstClassConfigRead(cli client.WithWatch, err error) client.WithWatch {
+	var failed atomic.Bool
 
-	objs := classChainPlanesDisabledFixtures(t, func(obj client.Object) bool {
-		_, isClassConfig := obj.(*v1alpha1.GatewayClassConfig)
+	return interceptor.NewClient(cli, interceptor.Funcs{
+		Get: func(ctx context.Context, c client.WithWatch, key client.ObjectKey, obj client.Object, opts ...client.GetOption) error {
+			if _, ok := obj.(*v1alpha1.GatewayClassConfig); ok && failed.CompareAndSwap(false, true) {
+				return err
+			}
 
-		return isClassConfig
+			return c.Get(ctx, key, obj, opts...)
+		},
 	})
-	fakeClient := setupGatewayFakeClient(objs...)
+}
+
+func reconcilePlanesDisabledWith(t *testing.T, cli client.WithWatch) (ctrl.Result, error) {
+	t.Helper()
 
 	reconciler := &GatewayReconciler{
-		Client:                   fakeClient,
-		Scheme:                   fakeClient.Scheme(),
+		Client:                   cli,
+		Scheme:                   cli.Scheme(),
 		ControllerName:           "test-controller",
-		ConfigResolver:           config.NewResolver(fakeClient, "default", cfmetrics.NewNoopCollector(), verifiedClaims()),
+		ConfigResolver:           config.NewResolver(cli, "default", cfmetrics.NewNoopCollector(), verifiedClaims()),
 		PerGatewayPlanesDisabled: true,
 	}
 
-	result, err := reconciler.Reconcile(context.Background(), ctrl.Request{
+	return reconciler.Reconcile(context.Background(), ctrl.Request{
 		NamespacedName: types.NamespacedName{Name: "pg-gateway", Namespace: "default"},
 	})
+}
+
+// TestGatewayReconciler_PlanesDisabled_ClassConfigInvalidIsConfigError pins
+// the error branch of refuseDisabledDedicatedPlane for a classified
+// configuration problem: the class's GatewayClassConfig reads as missing on
+// the refusal's own read only. The branch must report it through
+// handleResolveError (config-error status, delayed requeue, no returned
+// error); a reconcile that skipped the branch would read a healthy class next
+// and write Accepted=True.
+func TestGatewayReconciler_PlanesDisabled_ClassConfigInvalidIsConfigError(t *testing.T) {
+	t.Parallel()
+
+	base := setupGatewayFakeClient(classChainPlanesDisabledFixtures(t, func(client.Object) bool { return false })...)
+	notFound := apierrors.NewNotFound(schema.GroupResource{Group: v1alpha1.GroupVersion.Group, Resource: "gatewayclassconfigs"}, "test-config")
+
+	result, err := reconcilePlanesDisabledWith(t, failFirstClassConfigRead(base, notFound))
 	require.NoError(t, err, "a classified configuration problem is reported on the status, not returned")
 	assert.Equal(t, configErrorRequeueDelay, result.RequeueAfter)
 
 	var updated gatewayv1.Gateway
-	require.NoError(t, fakeClient.Get(context.Background(),
+	require.NoError(t, base.Get(context.Background(),
 		types.NamespacedName{Name: "pg-gateway", Namespace: "default"}, &updated))
 
 	accepted := findCondition(updated.Status.Conditions, string(gatewayv1.GatewayConditionAccepted))
-	require.NotNil(t, accepted)
+	require.NotNil(t, accepted, "the refusal path writes a verdict; falling through would have written Accepted=True")
 	assert.Equal(t, metav1.ConditionFalse, accepted.Status)
 	assert.NotEqual(t, reasonPerGatewayPlanesDisabled, accepted.Reason,
 		"the Gateway was not refused for a dedicated plane: the decision itself failed")
@@ -248,38 +274,17 @@ func TestGatewayReconciler_PlanesDisabled_ClassConfigMissingIsConfigError(t *tes
 
 // TestGatewayReconciler_PlanesDisabled_ClassReadFailurePropagates pins the
 // other half of handleResolveError's contract: a read failure that says
-// nothing about the spec (the API server erroring) is returned for backoff
-// and leaves the last written status standing, rather than stamping a
-// misleading condition on a healthy Gateway.
+// nothing about the spec (the API server erroring on the GatewayClassConfig
+// read) is returned for backoff and leaves the last written status standing,
+// rather than stamping a misleading condition on a healthy Gateway. Only the
+// first read fails, so a fall-through would succeed and return no error.
 func TestGatewayReconciler_PlanesDisabled_ClassReadFailurePropagates(t *testing.T) {
 	t.Parallel()
 
-	objs := classChainPlanesDisabledFixtures(t, func(client.Object) bool { return false })
-	base := setupGatewayFakeClient(objs...)
+	base := setupGatewayFakeClient(classChainPlanesDisabledFixtures(t, func(client.Object) bool { return false })...)
 
-	boom := errAPIServerUnavailable
-	failing := interceptor.NewClient(base, interceptor.Funcs{
-		Get: func(ctx context.Context, c client.WithWatch, key client.ObjectKey, obj client.Object, opts ...client.GetOption) error {
-			if _, ok := obj.(*gatewayv1.GatewayClass); ok {
-				return boom
-			}
-
-			return c.Get(ctx, key, obj, opts...)
-		},
-	})
-
-	reconciler := &GatewayReconciler{
-		Client:                   failing,
-		Scheme:                   base.Scheme(),
-		ControllerName:           "test-controller",
-		ConfigResolver:           config.NewResolver(failing, "default", cfmetrics.NewNoopCollector(), verifiedClaims()),
-		PerGatewayPlanesDisabled: true,
-	}
-
-	_, err := reconciler.Reconcile(context.Background(), ctrl.Request{
-		NamespacedName: types.NamespacedName{Name: "pg-gateway", Namespace: "default"},
-	})
-	require.ErrorIs(t, err, boom)
+	_, err := reconcilePlanesDisabledWith(t, failFirstClassConfigRead(base, errAPIServerUnavailable))
+	require.ErrorIs(t, err, errAPIServerUnavailable)
 
 	var updated gatewayv1.Gateway
 	require.NoError(t, base.Get(context.Background(),
