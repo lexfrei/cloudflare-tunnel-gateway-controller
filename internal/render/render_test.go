@@ -924,3 +924,37 @@ func TestConfigEndpointURL(t *testing.T) {
 	url := render.ConfigEndpointURL(input.Gateway, "cluster.local", 0)
 	assert.Equal(t, "http://cf-proxy-edge-config.tenant-a.svc.cluster.local:8081/config", url)
 }
+
+// TestProxyDeployment_TokenFileWithConfigTLS pins that the token-file opt-in
+// and the config API serving certificate coexist: two volumes and two mounts
+// with distinct names and paths, in a fixed order, and the token still only
+// by file.
+func TestProxyDeployment_TokenFileWithConfigTLS(t *testing.T) {
+	t.Parallel()
+
+	input := testInput("edge")
+	input.Defaults.TokenFromFile = true
+	input.ConfigTLSSecretName = "cf-proxy-edge-config-tls-0"
+
+	deployment := render.ProxyDeployment(input)
+	podSpec := deployment.Spec.Template.Spec
+	container := podSpec.Containers[0]
+
+	require.Len(t, podSpec.Volumes, 2)
+	assert.Equal(t, "tunnel-token", podSpec.Volumes[0].Name)
+	assert.Equal(t, "config-tls", podSpec.Volumes[1].Name)
+	assert.Equal(t, "cf-proxy-edge-config-tls-0", podSpec.Volumes[1].Secret.SecretName)
+
+	require.Len(t, container.VolumeMounts, 2)
+	assert.Equal(t, "/etc/cf-proxy/tunnel-token", container.VolumeMounts[0].MountPath)
+	assert.Equal(t, "/etc/cf-proxy/config-tls", container.VolumeMounts[1].MountPath)
+	assert.NotEqual(t, container.VolumeMounts[0].MountPath, container.VolumeMounts[1].MountPath)
+
+	envNames := map[string]string{}
+	for _, env := range container.Env {
+		envNames[env.Name] = env.Value
+	}
+
+	assert.Equal(t, "/etc/cf-proxy/tunnel-token/tunnel-token", envNames["TUNNEL_TOKEN_FILE"])
+	assert.NotContains(t, envNames, "TUNNEL_TOKEN")
+}
