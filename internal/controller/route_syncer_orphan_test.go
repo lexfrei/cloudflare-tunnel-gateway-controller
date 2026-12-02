@@ -358,8 +358,10 @@ func (a *recordingTunnelAPI) totalGets() int {
 }
 
 // A tunnel remembered with the class token must not outlive that credential:
-// once the operator removes the class ref (and its Secret), emptying the tunnel
-// of a Gateway that later goes away makes no Cloudflare call at all.
+// once the operator removes the class ref (and its Secret), no Cloudflare call
+// is made at all — not when the dedicated Gateway that inherited the class
+// credential is refused and its tunnel abandoned, nor when that Gateway later
+// goes away.
 func TestSyncAllRoutes_RemovedClassCredentialIsNotUsedToEmptyATunnel(t *testing.T) {
 	t.Parallel()
 
@@ -378,10 +380,10 @@ func TestSyncAllRoutes_RemovedClassCredentialIsNotUsedToEmptyATunnel(t *testing.
 		ObjectMeta: metav1.ObjectMeta{Name: "creds", Namespace: "default"},
 	}))
 
+	callsAfterRemoval := api.totalGets()
+
 	_, _, err := syncer.SyncAllRoutes(ctx)
 	require.NoError(t, err)
-
-	callsAfterRemoval := api.totalGets()
 
 	require.NoError(t, syncer.Delete(ctx,
 		&gatewayv1.Gateway{ObjectMeta: metav1.ObjectMeta{Name: "infra-gw", Namespace: "default"}}))
@@ -390,7 +392,7 @@ func TestSyncAllRoutes_RemovedClassCredentialIsNotUsedToEmptyATunnel(t *testing.
 	require.NoError(t, err)
 
 	assert.Equal(t, callsAfterRemoval, api.totalGets(),
-		"with no credential configured the controller must not call Cloudflare, whatever it remembered")
+		"from the moment the class credential is removed the controller must not call Cloudflare, whatever it remembered")
 	assert.NotEmpty(t, api.hostnamesFor(tenantTunnelUUID),
 		"nothing could empty the document, so the last one stays")
 }
