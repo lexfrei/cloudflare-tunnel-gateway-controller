@@ -39,13 +39,13 @@ func addLeftoverPlaneWarning(mgr ctrl.Manager, controllerName string) error {
 	err := mgr.Add(manager.RunnableFunc(func(ctx context.Context) error {
 		logger := log.FromContext(ctx).WithName("leftover-planes")
 
-		leftovers, listErr := leftoverDedicatedPlanes(ctx, mgr.GetClient(), controllerName)
-		if listErr != nil {
-			// Reported, not fatal: failing the whole manager over a warning
-			// scan would take the shared plane down with it.
-			logger.Error(listErr, "could not check for leftover dedicated data planes")
-
-			return nil
+		// The scan can return what it found AND an error for the entries it
+		// could not check, so log the error and still report the leftovers.
+		// Reported, not fatal: failing the whole manager over a warning scan
+		// would take the shared plane down with it.
+		leftovers, scanErr := leftoverDedicatedPlanes(ctx, mgr.GetClient(), controllerName)
+		if scanErr != nil {
+			logger.Error(scanErr, "could not check every candidate for leftover dedicated data planes")
 		}
 
 		for _, plane := range leftovers {
@@ -72,7 +72,10 @@ func leftoverDedicatedPlanes(ctx context.Context, cli client.Client, controllerN
 		return nil, errors.Wrap(err, "listing rendered proxy Deployments")
 	}
 
-	var leftovers []string
+	var (
+		leftovers []string
+		skipped   []error
+	)
 
 	for i := range deployments.Items {
 		dep := &deployments.Items[i]
@@ -93,7 +96,10 @@ func leftoverDedicatedPlanes(ctx context.Context, cli client.Client, controllerN
 				continue // Gateway gone: ownerRef GC collects the plane.
 			}
 
-			return nil, errors.Wrapf(err, "reading the owning Gateway %s/%s", dep.Namespace, owner)
+			skipped = append(skipped, errors.Wrapf(err, "reading the owning Gateway %s/%s of Deployment %s/%s",
+				dep.Namespace, owner, dep.Namespace, dep.Name))
+
+			continue
 		}
 
 		// Owner references identify the owner by UID. A Gateway recreated
@@ -105,7 +111,10 @@ func leftoverDedicatedPlanes(ctx context.Context, cli client.Client, controllerN
 
 		managed, err := gatewayIsManaged(ctx, cli, controllerName, &gateway)
 		if err != nil {
-			return nil, errors.Wrapf(err, "classifying the owning Gateway %s/%s", dep.Namespace, owner)
+			skipped = append(skipped, errors.Wrapf(err, "classifying the owning Gateway %s/%s of Deployment %s/%s",
+				dep.Namespace, owner, dep.Namespace, dep.Name))
+
+			continue
 		}
 
 		if !managed {
@@ -117,5 +126,5 @@ func leftoverDedicatedPlanes(ctx context.Context, cli client.Client, controllerN
 
 	sort.Strings(leftovers)
 
-	return leftovers, nil
+	return leftovers, errors.Join(skipped...)
 }
