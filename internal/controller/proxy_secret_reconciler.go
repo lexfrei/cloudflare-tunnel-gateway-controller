@@ -186,6 +186,7 @@ func (r *ProxySecretReconciler) Reconcile(ctx context.Context, req ctrl.Request)
 // rollDeployments records revision on each of this release's proxy
 // Deployments among items and reports how many it patched and whether the
 // --proxy-deployment-name target (any Deployment, when unset) was among them.
+// A failed patch does not stop the others: the error joins every failure.
 func (r *ProxySecretReconciler) rollDeployments(
 	ctx context.Context,
 	logger *slog.Logger,
@@ -194,6 +195,8 @@ func (r *ProxySecretReconciler) rollDeployments(
 ) (int, bool, error) {
 	patched := 0
 	foundTarget := false
+
+	var failures []error
 
 	for idx := range items {
 		dep := &items[idx]
@@ -217,14 +220,19 @@ func (r *ProxySecretReconciler) rollDeployments(
 
 		foundTarget = true
 
+		// One Deployment's failure must not keep the rotated token from the
+		// others: attempt every one and return the failures joined, so the
+		// reconcile still retries.
 		if err := r.patchRevision(ctx, dep, revision); err != nil {
-			return patched, foundTarget, errors.Wrapf(err, "patch Deployment %s/%s", dep.Namespace, dep.Name)
+			failures = append(failures, errors.Wrapf(err, "patch Deployment %s/%s", dep.Namespace, dep.Name))
+
+			continue
 		}
 
 		patched++
 	}
 
-	return patched, foundTarget, nil
+	return patched, foundTarget, errors.Join(failures...)
 }
 
 // patchRevision records revision on the Deployment metadata and, when
