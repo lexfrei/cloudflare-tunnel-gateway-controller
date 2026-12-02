@@ -227,9 +227,24 @@ func h2Backend(t *testing.T, first h2Action) (string, *atomic.Int32) {
 	return "http://" + listener.Addr().String(), &streams
 }
 
+// closeGracefully half-closes conn and drains what the client still sends
+// before closing it. Closing a socket with unread input resets the
+// connection, and on Windows that reset discards a GOAWAY the client has not
+// read yet, so the client reports a reset instead of the GOAWAY under test.
+func closeGracefully(conn net.Conn) {
+	defer conn.Close()
+
+	if tcp, ok := conn.(*net.TCPConn); ok {
+		_ = tcp.CloseWrite()
+	}
+
+	_ = conn.SetReadDeadline(time.Now().Add(time.Second))
+	_, _ = io.Copy(io.Discard, conn)
+}
+
 // serveH2 acts on each stream once the client has sent all of it.
 func serveH2(conn net.Conn, streams *atomic.Int32, first h2Action) {
-	defer conn.Close()
+	defer closeGracefully(conn)
 
 	preface := make([]byte, len(http2.ClientPreface))
 	_, err := io.ReadFull(conn, preface)
