@@ -6,7 +6,7 @@ mkdocs-material==9.8.2
 
 # Plugins
 mkdocs-same-dir==0.1.5
-mkdocs-git-revision-date-localized-plugin==1.7.3
+mkdocs-git-revision-date-localized-plugin==1.7.4
 mkdocs-minify-plugin==0.8.0
 mike==2.2.0
 
