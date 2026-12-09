@@ -87,6 +87,12 @@ var errNilTracedRequest = errors.New("no request to proxy")
 // that cannot be answered, so the caller resets the stream instead.
 var errHandlerPanic = errors.New("panic in request handler")
 
+// errHandlerAborted is returned when a handler aborts via http.ErrAbortHandler
+// without an outer http.Server recover boundary (for example on QUIC streams or
+// direct callers), so the caller resets or fails the stream without
+// misreporting the routine abort as a handler panic.
+var errHandlerAborted = errors.New("request handler aborted")
+
 // trailerBridge wraps a connection.ResponseWriter and forwards HTTP trailers a
 // handler emits via the stdlib mechanism onto cloudflared's AddTrailer, which
 // is the only path that puts trailers on the HTTP/2 wire. Response headers
@@ -255,11 +261,20 @@ func (p *GatewayOriginProxy) proxyUpgrade(
 	// from cloudflared's request construction today, so the placement keeps the
 	// window from opening later rather than closing one that is open.
 	defer func() {
-		if recovered := recover(); recovered != nil {
-			p.logHandlerPanic(tracedReq.Request, recovered)
-
-			err = errHandlerPanic
+		recovered := recover()
+		if recovered == nil {
+			return
 		}
+
+		if aborted, abortErr := handleAbortPanic(tracedReq.Request, recovered); aborted {
+			err = abortErr
+
+			return
+		}
+
+		p.logHandlerPanic(tracedReq.Request, recovered)
+
+		err = errHandlerPanic
 	}()
 
 	// Clone before mutating: tracedReq.Request may be retained by
@@ -294,6 +309,12 @@ func (p *GatewayOriginProxy) proxyRequest(
 	defer func() {
 		recovered := recover()
 		if recovered == nil {
+			return
+		}
+
+		if aborted, abortErr := handleAbortPanic(tracedReq.Request, recovered); aborted {
+			err = abortErr
+
 			return
 		}
 
@@ -334,6 +355,39 @@ func markUnknownBodyLength(req *http.Request) {
 	}
 }
 
+func isAbortHandler(recovered any) bool {
+	recoveredErr, isError := recovered.(error)
+
+	return isError && errors.Is(recoveredErr, http.ErrAbortHandler)
+}
+
+// handleAbortPanic distinguishes Go's routine http.ErrAbortHandler abort
+// sentinel from genuine handler panics.
+//
+// When an http.Server / x/net/http2.Server recover boundary sits above
+// ProxyHTTP (indicated by http.ServerContextKey, the same signal
+// httputil.ReverseProxy checks before raising http.ErrAbortHandler),
+// re-panicking the exact http.ErrAbortHandler sentinel lets x/net/http2 reset
+// the stream silently without cloudflared logging a false-alarm ERR.
+//
+// When http.ServerContextKey is absent (for example QUIC's unrecovered
+// per-stream goroutine or direct callers), the abort is contained and returned
+// as errHandlerAborted so the caller handles the stream cleanly without
+// crashing or misreporting it as errHandlerPanic.
+func handleAbortPanic(req *http.Request, recovered any) (bool, error) {
+	if !isAbortHandler(recovered) {
+		return false, nil
+	}
+
+	if req != nil && req.Context().Value(http.ServerContextKey) != nil {
+		// Re-panic the exact sentinel: net/http and x/net/http2 check
+		// `e != http.ErrAbortHandler` by identity rather than errors.Is.
+		panic(http.ErrAbortHandler)
+	}
+
+	return true, errHandlerAborted
+}
+
 // logHandlerPanic records a contained panic. Without a stack the entry is
 // almost useless, since the panic value alone rarely names the failing code.
 //
@@ -344,8 +398,7 @@ func markUnknownBodyLength(req *http.Request) {
 // it here would write one stack trace per aborted download into a log every
 // tenant shares, and bury the panics this containment exists to surface.
 func (p *GatewayOriginProxy) logHandlerPanic(req *http.Request, recovered any) {
-	recoveredErr, isError := recovered.(error)
-	if isError && errors.Is(recoveredErr, http.ErrAbortHandler) {
+	if isAbortHandler(recovered) {
 		return
 	}
 
