@@ -185,7 +185,7 @@ What the recover does next depends on what already reached the client, and the a
 
 The upgrade branch is the exception and decides nothing. It hands cloudflared the raw writer, so it cannot tell what was sent without wrapping it, and it always returns the error instead. Cloudflared then applies the same rule from its own side: 502 while the status is unsent, reset once it is out.
 
-`http.ErrAbortHandler` is exempt from logging. `httputil.ReverseProxy` raises it on any failed response copy, which a client closing mid-download does routinely, and the standard library suppresses its stack for that reason.
+`http.ErrAbortHandler` is exempt from logging and `PanicRecorder`. `httputil.ReverseProxy` raises it on any failed response copy when `http.ServerContextKey` is present (HTTP/2), which a client closing mid-download does routinely, and the standard library suppresses its stack for that reason. When `http.ServerContextKey` is present, `ProxyHTTP` re-panics `http.ErrAbortHandler` so `x/net/http2` resets the stream silently without `cloudflared` logging an error; when `http.ServerContextKey` is absent (QUIC streams or direct callers), `ProxyHTTP` contains it and returns `errHandlerAborted` instead of crashing the goroutine or misreporting it as `errHandlerPanic`.
 
 ### Required test fixture for tunnel-mode paths
 
