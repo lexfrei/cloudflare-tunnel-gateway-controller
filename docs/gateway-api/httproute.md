@@ -134,6 +134,10 @@ spec:
 
     Multi-level subdomains like `*.staging.example.com` require [Advanced Certificate Manager](https://developers.cloudflare.com/ssl/edge-certificates/advanced-certificate-manager/) for SSL certificates.
 
+### Routes Sharing a Hostname
+
+A route serves only the hostnames it shares with its listener, so routes that declare different hostnames can end up serving the same one. When they do, the route that declared the more specific hostname wins before path, method, header, query or creation time are compared: on a listener for `api.example.com`, a route declaring `api.example.com` wins over one declaring `*.example.com`, even when it is newer and its path is shorter. A route that declares no hostnames ranks below both. A request the winning route does not match goes to the next route. The full order is in [Route Conflict Resolution](limitations.md#route-conflict-resolution).
+
 ## Backend Selection with Weights
 
 When multiple backends are specified, traffic is split across them in proportion to their weights:

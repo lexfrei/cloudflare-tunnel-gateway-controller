@@ -22,8 +22,8 @@ Audited at `sigs.k8s.io/gateway-api v1.7.0` for the rows the v1.6.3 → v1.7.0 d
 | HR-77 | SHOULD NOT | HONOURED-TESTED (TestRetry_ConnectionLostOnceConnectedIsNotRetried, TestRetry_BackendTimeoutIsNotRetried), except net/http's own replay | internal/proxy/retry.go retryTransport.shouldRetry; limitations.md "Retries" | A close or reset once connected and a per-attempt backendRequest timeout are not retried. net/http still replays an idempotent bodyless request once after a reused keep-alive connection fails; documented per HR-78. |
 | HR-80 | SHOULD NOT | N-A | internal/proxy/retry.go sleepCtx | No delay cap. |
 | HR-81 | SHOULD | DEVIATED-DOCUMENTED | internal/proxy/retry.go retryTransport.shouldRetry; limitations.md "Retries" | An attempt that reaches backendRequest is not retried, following HR-77: the deadline starts after the request was sent. |
-| HR-83 | SHOULD | N-A (HR-85 taken) | internal/controller/route_effective_hostnames.go `withEffectiveHostnames` | Precedence uses the intersected hostnames; the godoc's MAY covers an implementation that does not claim the feature. |
-| HR-84 | SHOULD | N-A | test/conformance/conformance_test.go claimedFeatures | Not implemented, not claimed. |
+| HR-83 | SHOULD | HONOURED-TESTED (TestRouter_DeclaredHostnamePrecedence, TestProxySyncer_DeclaredHostnamePrecedence) | internal/controller/listener_isolation.go `attachDeclaredHostnames`; internal/proxy/router.go `hostnameRank` | Routes sharing a served hostname rank by the hostnames they declared. |
+| HR-84 | SHOULD | DEVIATED-DOCUMENTED | `test/conformance/conformance_test.go` `TestHostnamePrecedenceStaysUnclaimed`; limitations.md "Gateways share the tunnel address" | Supported but not claimed: the conformance tests need a separate address per Gateway. `TestProxySyncer_SameHostnameIntersectionHTTP` replays each of their cases against one Gateway. |
 
 ## MAY clauses (8)
 
@@ -36,7 +36,7 @@ Audited at `sigs.k8s.io/gateway-api v1.7.0` for the rows the v1.6.3 → v1.7.0 d
 | HR-38 | IMPLEMENTED | internal/proxy/retry.go retryTransport.shouldRetry | Any listed 5xx code is retried. |
 | HR-39 | IMPLEMENTED | internal/proxy/retry.go retryTransport.shouldRetry | Listed 4xx codes are retried like any other. |
 | HR-69 | IMPLEMENTED | internal/proxy/converter.go resolveBackendProtocol default branch; converter_test.go `TestConvertHTTPRoutes_UnknownAppProtocol_LogsAndDefaults` UnknownAppProtocol_LogsAndDefaults, default path | MAY taken: absent appProtocol infers HTTP/1.1; unrecognised values fall back to HTTP/1.1 (report-only diagnostic, limitations.md "Unsupported config is surfaced on resource status"). |
-| HR-85 | IMPLEMENTED | internal/controller/route_effective_hostnames.go `withEffectiveHostnames` | Precedence uses the calculated listener/route intersection. |
+| HR-85 | OMITTED-INTENTIONAL | internal/proxy/router.go `hostnameRank` | The feature is supported; precedence does not use the intersection. |
 
 ## First-pass corrections vs rows-HR.md
 
