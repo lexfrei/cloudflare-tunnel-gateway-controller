@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"github.com/cockroachdb/errors"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	gatewayv1 "sigs.k8s.io/gateway-api/apis/v1"
 
 	"github.com/lexfrei/cloudflare-tunnel-gateway-controller/internal/logging"
@@ -43,6 +44,10 @@ type BindingResult struct {
 	// them, but it is attached to them for AttachedRoutes, which follows
 	// allowedRoutes and parentRefs whatever the listener's status.
 	RefusedListeners []gatewayv1.SectionName
+	// NeedExclusiveTunnel names the refused listeners whose filters the proxy
+	// could run, refused only because their Gateway is not alone on its
+	// tunnel.
+	NeedExclusiveTunnel []gatewayv1.SectionName
 }
 
 // ValidateBinding validates whether a route can bind to a gateway's listeners.
@@ -73,7 +78,7 @@ func (v *Validator) ValidateBinding(
 			return listeners[i].Name, listeners[i].Port
 		},
 		func(i int) (gatewayv1.RouteConditionReason, error) {
-			return v.listenerAcceptsRoute(ctx, &listeners[i], gateway.Namespace, route)
+			return v.listenerAcceptsRoute(ctx, &listeners[i], gateway, route)
 		},
 		route.SectionName,
 		route.Port,
@@ -109,19 +114,20 @@ func (v *Validator) logUnevaluatedListeners(ctx context.Context, route *RouteInf
 // that refused the route and why, for the status message, without their
 // errors; logged collects the errors for the log and detail joins them.
 type entryMatch struct {
-	matched []gatewayv1.SectionName
-	refused []gatewayv1.SectionName
-	reason  gatewayv1.RouteConditionReason
-	invalid []string
-	logged  []string
-	detail  string
+	matched       []gatewayv1.SectionName
+	refused       []gatewayv1.SectionName
+	needExclusive []gatewayv1.SectionName
+	reason        gatewayv1.RouteConditionReason
+	invalid       []string
+	logged        []string
+	detail        string
 }
 
 // decidedRefusal reports an entry error that is a property of the entry
 // itself, so the entry refuses the route instead of staying undecided.
 func decidedRefusal(err error) bool {
 	return errors.Is(err, errInvalidSelector) || errors.Is(err, errListenerFilters) ||
-		errors.Is(err, errListenerHostnameNotPermitted)
+		errors.Is(err, errListenerFiltersNeedExclusiveTunnel) || errors.Is(err, errListenerHostnameNotPermitted)
 }
 
 // refuse records an entry that refused the route for a property of its own.
@@ -130,7 +136,12 @@ func decidedRefusal(err error) bool {
 func (m *entryMatch) refuse(entryKind string, name gatewayv1.SectionName, err error) {
 	m.invalid = append(m.invalid, fmt.Sprintf("%s %q %s", entryKind, name, refusalPhrase(err)))
 
-	if errors.Is(err, errListenerFilters) || errors.Is(err, errListenerHostnameNotPermitted) {
+	if errors.Is(err, errListenerFiltersNeedExclusiveTunnel) {
+		m.needExclusive = append(m.needExclusive, name)
+	}
+
+	if errors.Is(err, errListenerFilters) || errors.Is(err, errListenerFiltersNeedExclusiveTunnel) ||
+		errors.Is(err, errListenerHostnameNotPermitted) {
 		m.refused = append(m.refused, name)
 
 		return
@@ -153,19 +164,21 @@ func makeBindingResult(outcome *entryMatch) BindingResult {
 		}
 
 		return BindingResult{
-			Accepted:         false,
-			Reason:           outcome.reason,
-			Message:          message.String(),
-			RefusedListeners: outcome.refused,
+			Accepted:            false,
+			Reason:              outcome.reason,
+			Message:             message.String(),
+			RefusedListeners:    outcome.refused,
+			NeedExclusiveTunnel: outcome.needExclusive,
 		}
 	}
 
 	return BindingResult{
-		Accepted:         true,
-		Reason:           gatewayv1.RouteReasonAccepted,
-		Message:          routeAcceptedMessage,
-		MatchedListeners: outcome.matched,
-		RefusedListeners: outcome.refused,
+		Accepted:            true,
+		Reason:              gatewayv1.RouteReasonAccepted,
+		Message:             routeAcceptedMessage,
+		MatchedListeners:    outcome.matched,
+		RefusedListeners:    outcome.refused,
+		NeedExclusiveTunnel: outcome.needExclusive,
 	}
 }
 
@@ -251,13 +264,73 @@ func findMatchingEntries(
 func (v *Validator) listenerAcceptsRoute(
 	ctx context.Context,
 	listener *gatewayv1.Listener,
-	gatewayNamespace string,
+	gateway *gatewayv1.Gateway,
 	route *RouteInfo,
 ) (gatewayv1.RouteConditionReason, error) {
+	filters := listenerFilterRule{exclusive: v.filteredListenerMayRun(gateway, listener.Name)}
+
 	return v.evaluateListenerBinding(
-		ctx, listener.Hostname, listener.AllowedRoutes, listener.Protocol, listener.Filters,
-		gatewayNamespace, route,
+		ctx, listener.Hostname, listener.AllowedRoutes, listener.Protocol, listener.Filters, filters,
+		gateway.Namespace, route,
 	)
+}
+
+// filteredListenerMayRun decides whether a Gateway listener's servable filters
+// let it admit routes: by the tunnel claims when the validator has them, by
+// the Gateway's status otherwise.
+func (v *Validator) filteredListenerMayRun(gateway *gatewayv1.Gateway, name gatewayv1.SectionName) bool {
+	if v != nil && v.claims != nil {
+		return (*v.claims)[gateway.Namespace+"/"+gateway.Name]
+	}
+
+	return FilteredListenerAccepted(gateway, name)
+}
+
+// FilteredListenerAccepted reports whether the Gateway's current status accepts
+// the named listener: Accepted=True observed at the Gateway's generation. The
+// Gateway reconciler writes that verdict from the tunnel claims, and the
+// passes that only report status (attachedRoutes, ListenerSets) read it here.
+// A status not yet written for this generation accepts nothing. Tunnel claims
+// decide serving; status reports it.
+func FilteredListenerAccepted(gateway *gatewayv1.Gateway, name gatewayv1.SectionName) bool {
+	for idx := range gateway.Status.Listeners {
+		status := &gateway.Status.Listeners[idx]
+		if status.Name != name {
+			continue
+		}
+
+		for _, condition := range status.Conditions {
+			if condition.Type == string(gatewayv1.ListenerConditionAccepted) {
+				return condition.Status == metav1.ConditionTrue && condition.ObservedGeneration == gateway.Generation
+			}
+		}
+	}
+
+	return false
+}
+
+// listenerFilterRule says when a listener's pre-routing filters may run: never
+// on a ListenerSet entry, and on a Gateway listener only when its Gateway is
+// alone on its tunnel, by the tunnel claims on the serving path and by the
+// Gateway's status elsewhere.
+type listenerFilterRule struct {
+	entry     bool
+	exclusive bool
+}
+
+// check returns the refusal for filters under the rule, or nil when the
+// listener may run them.
+func (rule listenerFilterRule) check(filters *gatewayv1.ListenerFilters) error {
+	switch {
+	case !ListenerFiltersSet(filters):
+		return nil
+	case rule.entry || UnsupportedListenerFilter(filters) != "":
+		return errListenerFilters
+	case !rule.exclusive:
+		return errListenerFiltersNeedExclusiveTunnel
+	default:
+		return nil
+	}
 }
 
 // evaluateListenerBinding is the shared listener-vs-route check used by both
@@ -270,6 +343,7 @@ func (v *Validator) evaluateListenerBinding(
 	allowedRoutes *gatewayv1.AllowedRoutes,
 	protocol gatewayv1.ProtocolType,
 	filters *gatewayv1.ListenerFilters,
+	filterRule listenerFilterRule,
 	parentNamespace string,
 	route *RouteInfo,
 ) (gatewayv1.RouteConditionReason, error) {
@@ -302,8 +376,9 @@ func (v *Validator) evaluateListenerBinding(
 		return "", errListenerHostnameNotPermitted
 	}
 
-	if ListenerFiltersSet(filters) {
-		return "", errListenerFilters
+	err = filterRule.check(filters)
+	if err != nil {
+		return "", err
 	}
 
 	return gatewayv1.RouteReasonAccepted, nil
@@ -314,6 +389,10 @@ func (v *Validator) evaluateListenerBinding(
 func refusalPhrase(err error) string {
 	if errors.Is(err, errListenerFilters) {
 		return "sets pre-routing filters, which this controller does not support"
+	}
+
+	if errors.Is(err, errListenerFiltersNeedExclusiveTunnel) {
+		return "sets pre-routing filters, which run only on a Gateway alone on a dedicated tunnel"
 	}
 
 	if errors.Is(err, errListenerHostnameNotPermitted) {

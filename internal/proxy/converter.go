@@ -16,6 +16,7 @@ import (
 
 	"github.com/lexfrei/cloudflare-tunnel-gateway-controller/internal/coregroup"
 	"github.com/lexfrei/cloudflare-tunnel-gateway-controller/internal/parentref"
+	"github.com/lexfrei/cloudflare-tunnel-gateway-controller/internal/routebinding"
 )
 
 // configVersionCounter provides monotonically increasing config versions.
@@ -620,25 +621,13 @@ func convertExternalAuthRuleFilter(
 		return nil, true
 	}
 
-	switch {
-	case auth == nil:
-		return failClosed(DiagnosticAccepted, gatewayv1.RouteReasonUnsupportedValue, "has no externalAuth configuration")
-	case auth.ExternalAuthProtocol != gatewayv1.HTTPRouteExternalAuthHTTPProtocol:
-		return failClosed(DiagnosticAccepted, gatewayv1.RouteReasonUnsupportedValue,
-			"protocol "+string(auth.ExternalAuthProtocol)+" is not supported; use HTTP")
-	case auth.ForwardBody != nil && auth.ForwardBody.MaxSize > 0:
-		// Gateway API v1.7.0 contradicts itself on an oversize body:
-		// HTTPExternalAuthFilter.ForwardBody says reject it with a 4xx,
-		// ForwardBodyConfig.MaxSize says truncate it. Neither is picked.
-		return failClosed(DiagnosticAccepted, gatewayv1.RouteReasonUnsupportedValue,
-			"forwardBody is not supported; omit it or set maxSize to 0")
-	case !IsServiceBackendRef(auth.BackendRef):
-		return failClosed(DiagnosticResolvedRefs, gatewayv1.RouteReasonInvalidKind, "backendRef must be a core Service")
-	case auth.BackendRef.Port == nil || !validatePort(*auth.BackendRef.Port):
-		return failClosed(DiagnosticResolvedRefs, gatewayv1.RouteReasonUnsupportedValue, "backendRef must set a valid port")
-	case auth.HTTPAuthConfig != nil && auth.HTTPAuthConfig.Path != "" && !validExternalAuthPath(auth.HTTPAuthConfig.Path):
-		return failClosed(DiagnosticAccepted, gatewayv1.RouteReasonUnsupportedValue,
-			"http.path is not a usable path prefix: it may not contain a dot segment, an encoded '?' or '#'")
+	if refusal := routebinding.UnsupportedExternalAuth(auth); refusal != nil {
+		target := DiagnosticAccepted
+		if refusal.Target == routebinding.ExternalAuthRefusalResolvedRefs {
+			target = DiagnosticResolvedRefs
+		}
+
+		return failClosed(target, refusal.Reason, refusal.Detail)
 	}
 
 	authNamespace := namespace

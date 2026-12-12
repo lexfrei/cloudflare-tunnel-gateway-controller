@@ -168,7 +168,7 @@ func (v *Validator) ValidateBindingForListenerSet(
 			entry := &entries[i]
 
 			return v.evaluateListenerBinding(
-				ctx, entry.Hostname, entry.AllowedRoutes, entry.Protocol, entry.Filters,
+				ctx, entry.Hostname, entry.AllowedRoutes, entry.Protocol, entry.Filters, listenerFilterRule{entry: true},
 				listenerSet.Namespace, route,
 			)
 		},
