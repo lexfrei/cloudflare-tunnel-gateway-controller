@@ -184,8 +184,9 @@ github.com/cloudflare/cloudflare-go/v7/workflows
 github.com/cloudflare/cloudflare-go/v7/zaraz
 github.com/cloudflare/cloudflare-go/v7/zero_trust
 github.com/cloudflare/cloudflare-go/v7/zones
-# github.com/cloudflare/cloudflared v0.0.0-20261123114120-dc57315806d5 => github.com/lexfrei/cloudflared v0.0.0-20261130105124-7e61d8b73ce9
+# github.com/cloudflare/cloudflared v0.0.0-20261203143229-735442ba3f83 => github.com/lexfrei/cloudflared v0.0.0-20261212143525-5748590b1f76
 ## explicit; go 1.27.4
+github.com/cloudflare/cloudflared/bootstrap
 github.com/cloudflare/cloudflared/carrier
 github.com/cloudflare/cloudflared/cfapi
 github.com/cloudflare/cloudflared/cfio
@@ -1551,5 +1552,5 @@ zombiezen.com/go/capnproto2/rpc/internal/refcount
 zombiezen.com/go/capnproto2/schemas
 zombiezen.com/go/capnproto2/server
 zombiezen.com/go/capnproto2/std/capnp/rpc
-# github.com/cloudflare/cloudflared => github.com/lexfrei/cloudflared v0.0.0-20261130105124-7e61d8b73ce9
+# github.com/cloudflare/cloudflared => github.com/lexfrei/cloudflared v0.0.0-20261212143525-5748590b1f76
 # github.com/quic-go/quic-go => github.com/chungthuang/quic-go v0.45.1-0.20260529212404-a9fddf436fc4

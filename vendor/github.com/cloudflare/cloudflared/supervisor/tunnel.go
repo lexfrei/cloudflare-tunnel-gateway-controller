@@ -259,13 +259,14 @@ func (e *EdgeTunnelServer) Serve(ctx context.Context, connIndex uint8, protocolF
 		// retry policy once it has canceled this connection attempt.
 		return err
 	}
-	if errors.Is(err, connection.ErrRegionChanged) {
+	switch classifyTunnelServeError(err) {
+	case restartGroup:
 		// The supervisor owns restarting all HA connections.
 		return connection.ErrRegionChanged
-	}
-	if err == nil {
-		// The connection completed gracefully, so there is nothing to retry.
+	case stopConnection:
 		return err
+	case retryConnection:
+		// Continue with address rotation and backoff below.
 	}
 
 	// Check if the connection error was from an IP issue with the host or
@@ -663,7 +664,10 @@ func (e *EdgeTunnelServer) serveQUIC(
 
 	// Serve the TunnelConnection
 	err = tunnelConn.Serve(ctx)
-	return mapQUICCloseError(err), false
+	if connOptions.FeatureSnapshot.SupportsRegionalization() {
+		err = mapQUICCloseError(err)
+	}
+	return err, false
 }
 
 // mapQUICCloseError translates recognized edge-initiated QUIC close codes
