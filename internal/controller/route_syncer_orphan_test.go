@@ -403,11 +403,20 @@ func TestSyncAllRoutes_RemovedClassCredentialIsNotUsedToEmptyATunnel(t *testing.
 func giveInfraGatewayItsOwnCredential(t *testing.T, syncer *RouteSyncer) {
 	t.Helper()
 
+	giveInfraGatewayItsOwnCredentialHolding(t, syncer, "override-token")
+}
+
+// giveInfraGatewayItsOwnCredentialHolding is giveInfraGatewayItsOwnCredential
+// with the override Secret holding token, which may equal the class token: the
+// override is still the Gateway's own credential.
+func giveInfraGatewayItsOwnCredentialHolding(t *testing.T, syncer *RouteSyncer, token string) {
+	t.Helper()
+
 	ctx := context.Background()
 
 	require.NoError(t, syncer.Create(ctx, &corev1.Secret{
 		ObjectMeta: metav1.ObjectMeta{Name: "override-creds", Namespace: "default"},
-		Data:       map[string][]byte{"api-token": []byte("override-token")},
+		Data:       map[string][]byte{"api-token": []byte(token)},
 	}))
 
 	var gwConfig v1alpha1.GatewayConfig
@@ -486,7 +495,8 @@ func TestSyncAllRoutes_OverrideCredentialIsTheOneThatEmptiesTheTunnel(t *testing
 // the class credential is emptied with the class credential as it is NOW —
 // the rotated token after a rotation, nothing at all after a removal. A tunnel
 // written with a GatewayConfig override is emptied with that override, whatever
-// happened to the class credential.
+// happened to the class credential, even when the override holds the same
+// token as the class: where the token came from decides, not its value.
 func TestSyncAllRoutes_AbandonedTunnelEmptyingCredential(t *testing.T) {
 	t.Parallel()
 
@@ -497,10 +507,13 @@ func TestSyncAllRoutes_AbandonedTunnelEmptyingCredential(t *testing.T) {
 	)
 
 	tests := []struct {
-		name        string
-		override    bool
-		classChange string
-		wantToken   string // "" = the document is left as it is
+		name     string
+		override bool
+		// overrideToken is the token the override Secret holds; "" means
+		// "override-token". Only read when override is set.
+		overrideToken string
+		classChange   string
+		wantToken     string // "" = the document is left as it is
 	}{
 		{name: "class credential, unchanged", classChange: unchanged, wantToken: "test-token"},
 		{name: "class credential, rotated", classChange: rotated, wantToken: "rotated-token"},
@@ -508,6 +521,14 @@ func TestSyncAllRoutes_AbandonedTunnelEmptyingCredential(t *testing.T) {
 		{name: "override, class unchanged", override: true, classChange: unchanged, wantToken: "override-token"},
 		{name: "override, class rotated", override: true, classChange: rotated, wantToken: "override-token"},
 		{name: "override, class removed", override: true, classChange: removed, wantToken: "override-token"},
+		{
+			name: "override holding the class token, class rotated", override: true, overrideToken: "test-token",
+			classChange: rotated, wantToken: "test-token",
+		},
+		{
+			name: "override holding the class token, class removed", override: true, overrideToken: "test-token",
+			classChange: removed, wantToken: "test-token",
+		},
 	}
 
 	for _, tt := range tests {
@@ -520,9 +541,12 @@ func TestSyncAllRoutes_AbandonedTunnelEmptyingCredential(t *testing.T) {
 
 			writer := "test-token"
 			if tt.override {
-				giveInfraGatewayItsOwnCredential(t, syncer)
-
 				writer = "override-token"
+				if tt.overrideToken != "" {
+					writer = tt.overrideToken
+				}
+
+				giveInfraGatewayItsOwnCredentialHolding(t, syncer, writer)
 			}
 
 			syncTenantTunnel(t, syncer, api)

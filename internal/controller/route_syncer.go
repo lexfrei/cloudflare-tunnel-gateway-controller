@@ -115,8 +115,10 @@ type claimedTunnel struct {
 	resolved      config.ResolvedConfig
 	partitionKeys []string
 
-	// inheritsClass is set when resolved.APIToken is the class credential
-	// rather than a GatewayConfig override. Such a token is resolved again at
+	// inheritsClass is set when resolved.APIToken came from the class
+	// credential rather than a GatewayConfig override: decided by where the
+	// token came from, never by its value, since an override may hold the
+	// same token as the class. Such a token is resolved again at
 	// emptying time: the class credential may have been removed or rotated
 	// since, and the controller must not keep using what the operator took away.
 	inheritsClass bool
@@ -1479,7 +1481,7 @@ func (s *RouteSyncer) emptyAbandonedTunnels(
 	outcome *tunnelGroupsOutcome,
 ) {
 	previous := s.claimedTunnels
-	grouped := s.recordClaimedTunnels(groups, classToken)
+	grouped := s.recordClaimedTunnels(groups)
 
 	for tunnelID, tunnel := range previous {
 		// Checked against every group, the shared one included: a class
@@ -1528,9 +1530,8 @@ func (s *RouteSyncer) emptyAbandonedTunnels(
 
 // recordClaimedTunnels replaces s.claimedTunnels with the tunnels this sync
 // grouped for per-Gateway partitions alone, and returns the IDs of every
-// grouped tunnel, the shared one included. classToken is the class credential
-// as of this sync: a tunnel whose writing token equals it inherits it.
-func (s *RouteSyncer) recordClaimedTunnels(groups []tunnelGroup, classToken string) map[string]bool {
+// grouped tunnel, the shared one included.
+func (s *RouteSyncer) recordClaimedTunnels(groups []tunnelGroup) map[string]bool {
 	s.claimedTunnels = make(map[string]claimedTunnel, len(groups))
 	grouped := make(map[string]bool, len(groups))
 
@@ -1549,11 +1550,22 @@ func (s *RouteSyncer) recordClaimedTunnels(groups []tunnelGroup, classToken stri
 		s.claimedTunnels[groups[i].resolved.TunnelID] = claimedTunnel{
 			resolved:      *groups[i].resolved,
 			partitionKeys: keys,
-			inheritsClass: classToken != "" && groups[i].resolved.APIToken == classToken,
+			inheritsClass: inheritsClassCredential(groups[i].partitions[0]),
 		}
 	}
 
 	return grouped
+}
+
+// inheritsClassCredential reports whether a per-Gateway partition writes with
+// the class credential: its GatewayConfig names no credential of its own. A
+// group's first partition supplies the group's credential (buildTunnelGroups).
+func inheritsClassCredential(partition *routePartition) bool {
+	if partition.PerGateway == nil || partition.PerGateway.GatewayConfig == nil {
+		return true
+	}
+
+	return partition.PerGateway.GatewayConfig.Spec.CloudflareCredentialsSecretRef == nil
 }
 
 // retryEmptying counts and logs a failed emptying write and reports whether
