@@ -64,6 +64,8 @@ Before deploying the controller, create a Cloudflare Tunnel:
 
 ## Cloudflare API Token
 
+The token is optional: without it the controller runs in [no-API mode](../configuration/gatewayclassconfig.md#no-api-mode) and leaves the tunnel's dashboard ingress document unmanaged.
+
 Create an API token at [Cloudflare Account API Tokens](https://dash.cloudflare.com/?to=/:account/api-tokens) with the following permissions:
 
 | Scope | Permission | Access |

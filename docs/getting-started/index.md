@@ -8,7 +8,7 @@ The controller enables routing traffic through Cloudflare Tunnel using standard 
 
 1. A Kubernetes cluster with Gateway API CRDs installed
 2. A Cloudflare account with a pre-created Cloudflare Tunnel
-3. A Cloudflare API token with tunnel permissions
+3. A Cloudflare API token with tunnel permissions (optional; see [no-API mode](../configuration/gatewayclassconfig.md#no-api-mode))
 
 ## Sections
 

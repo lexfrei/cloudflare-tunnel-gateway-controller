@@ -27,7 +27,10 @@ required=(
   --set gatewayClassConfig.cloudflareCredentialsSecretRef.name=cloudflare-credentials
   --set gatewayClassConfig.tunnelID=550e8400-e29b-41d4-a716-446655440000
 )
-mapfile -t toggles < <(yq '.. | select(tag == "!!bool") | "--set=" + (path | join(".")) + "=true"' "${chart}/values.yaml")
+# noAPIMode is left out: it is mutually exclusive with the credentials Secret
+# name set above (the template fails when both are given), so turning it on
+# here would only test that failure, which the chart's unit tests already pin.
+mapfile -t toggles < <(yq '.. | select(tag == "!!bool") | "--set=" + (path | join(".")) + "=true" | select(. != "--set=gatewayClassConfig.noAPIMode=true")' "${chart}/values.yaml")
 [[ ${#toggles[@]} -gt 0 ]] || { echo "found no toggles in ${chart}/values.yaml" >&2; exit 1; }
 
 work="$(mktemp -d)"

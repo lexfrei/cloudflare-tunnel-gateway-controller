@@ -25,12 +25,17 @@ type GatewayClassConfigSpec struct {
 	// CloudflareCredentialsSecretRef references a Secret containing Cloudflare API credentials.
 	// The Secret must hold a valid Cloudflare API token under the key named by
 	// Key, which defaults to "api-token".
-	// +kubebuilder:validation:Required
-	CloudflareCredentialsSecretRef SecretReference `json:"cloudflareCredentialsSecretRef"`
+	//
+	// Optional. Without it the controller runs in no-API mode and makes no
+	// Cloudflare API calls for the shared data plane; see
+	// https://cf.k8s.lex.la/latest/configuration/gatewayclassconfig/#no-api-mode.
+	// +optional
+	CloudflareCredentialsSecretRef *SecretReference `json:"cloudflareCredentialsSecretRef,omitempty"`
 
 	// AccountID is the Cloudflare account ID. Optional - if not specified, it will be
 	// read from the credentials secret ("account-id" key) or auto-detected if the API token
-	// has access to only one account.
+	// has access to only one account. Ignored when CloudflareCredentialsSecretRef
+	// is unset (no-API mode): no API call needs an account.
 	//
 	// When set, must be a 32-character lowercase hexadecimal string -- the format
 	// Cloudflare uses for account IDs. Validated server-side via a CRD-level CEL

@@ -191,7 +191,7 @@ func TestConfigMapper_MapSecretToRequests_ValidSecret(t *testing.T) {
 			Name: "test-config",
 		},
 		Spec: v1alpha1.GatewayClassConfigSpec{
-			CloudflareCredentialsSecretRef: v1alpha1.SecretReference{
+			CloudflareCredentialsSecretRef: &v1alpha1.SecretReference{
 				Name:      "cf-credentials",
 				Namespace: "default",
 			},
@@ -251,7 +251,7 @@ func TestConfigMapper_MapSecretToRequests_WrongSecret(t *testing.T) {
 			Name: "test-config",
 		},
 		Spec: v1alpha1.GatewayClassConfigSpec{
-			CloudflareCredentialsSecretRef: v1alpha1.SecretReference{
+			CloudflareCredentialsSecretRef: &v1alpha1.SecretReference{
 				Name:      "cf-credentials",
 				Namespace: "default",
 			},
@@ -453,7 +453,7 @@ func TestSecretMatchesConfig_CredentialsSecret(t *testing.T) {
 
 	cfg := &v1alpha1.GatewayClassConfig{
 		Spec: v1alpha1.GatewayClassConfigSpec{
-			CloudflareCredentialsSecretRef: v1alpha1.SecretReference{
+			CloudflareCredentialsSecretRef: &v1alpha1.SecretReference{
 				Name:      "cf-credentials",
 				Namespace: "default",
 			},
@@ -475,7 +475,7 @@ func TestSecretMatchesConfig_CredentialsSecretEmptyNamespace(t *testing.T) {
 
 	cfg := &v1alpha1.GatewayClassConfig{
 		Spec: v1alpha1.GatewayClassConfigSpec{
-			CloudflareCredentialsSecretRef: v1alpha1.SecretReference{
+			CloudflareCredentialsSecretRef: &v1alpha1.SecretReference{
 				Name:      "cf-credentials",
 				Namespace: "",
 			},
@@ -497,7 +497,7 @@ func TestSecretMatchesConfig_NoMatch(t *testing.T) {
 
 	cfg := &v1alpha1.GatewayClassConfig{
 		Spec: v1alpha1.GatewayClassConfigSpec{
-			CloudflareCredentialsSecretRef: v1alpha1.SecretReference{
+			CloudflareCredentialsSecretRef: &v1alpha1.SecretReference{
 				Name:      "cf-credentials",
 				Namespace: "default",
 			},
@@ -519,7 +519,7 @@ func TestSecretMatchesConfig_WrongNamespace(t *testing.T) {
 
 	cfg := &v1alpha1.GatewayClassConfig{
 		Spec: v1alpha1.GatewayClassConfigSpec{
-			CloudflareCredentialsSecretRef: v1alpha1.SecretReference{
+			CloudflareCredentialsSecretRef: &v1alpha1.SecretReference{
 				Name:      "cf-credentials",
 				Namespace: "default",
 			},
@@ -527,6 +527,31 @@ func TestSecretMatchesConfig_WrongNamespace(t *testing.T) {
 	}
 
 	assert.False(t, SecretMatchesConfig(secret, cfg))
+}
+
+// A class with no credentials ref (no-API mode) references no Secret; the
+// Secret watch mappers call SecretMatchesConfig for every class, so it must
+// answer false, not dereference the missing ref.
+func TestSecretMatchesConfig_NoCredentialsRef(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name   string
+		secret *corev1.Secret
+	}{
+		{name: "any secret", secret: &corev1.Secret{ObjectMeta: metav1.ObjectMeta{Name: "cf-credentials", Namespace: "default"}}},
+		{name: "empty names", secret: &corev1.Secret{}},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			cfg := &v1alpha1.GatewayClassConfig{Spec: v1alpha1.GatewayClassConfigSpec{}}
+
+			assert.False(t, SecretMatchesConfig(tt.secret, cfg))
+		})
+	}
 }
 
 func TestConfigMapper_IsConfigForOurClass_NoParametersRef(t *testing.T) {
@@ -581,7 +606,7 @@ func TestConfigMapper_MapSecretToRequests_GatewayClientCertSecret_SameNs(t *test
 	gatewayClassConfig := &v1alpha1.GatewayClassConfig{
 		ObjectMeta: metav1.ObjectMeta{Name: "test-config"},
 		Spec: v1alpha1.GatewayClassConfigSpec{
-			CloudflareCredentialsSecretRef: v1alpha1.SecretReference{Name: "cf-credentials", Namespace: "default"},
+			CloudflareCredentialsSecretRef: &v1alpha1.SecretReference{Name: "cf-credentials", Namespace: "default"},
 			TunnelID:                       "test-tunnel",
 		},
 	}
@@ -665,7 +690,7 @@ func TestConfigMapper_MapSecretToRequests_GatewayClientCertSecret_CrossNsWithGra
 	gatewayClassConfig := &v1alpha1.GatewayClassConfig{
 		ObjectMeta: metav1.ObjectMeta{Name: "test-config"},
 		Spec: v1alpha1.GatewayClassConfigSpec{
-			CloudflareCredentialsSecretRef: v1alpha1.SecretReference{Name: "cf-credentials", Namespace: "default"},
+			CloudflareCredentialsSecretRef: &v1alpha1.SecretReference{Name: "cf-credentials", Namespace: "default"},
 			TunnelID:                       "test-tunnel",
 		},
 	}
@@ -738,7 +763,7 @@ func TestConfigMapper_MapSecretToRequests_GatewayClientCertSecret_CrossNsWithout
 	gatewayClassConfig := &v1alpha1.GatewayClassConfig{
 		ObjectMeta: metav1.ObjectMeta{Name: "test-config"},
 		Spec: v1alpha1.GatewayClassConfigSpec{
-			CloudflareCredentialsSecretRef: v1alpha1.SecretReference{Name: "cf-credentials", Namespace: "default"},
+			CloudflareCredentialsSecretRef: &v1alpha1.SecretReference{Name: "cf-credentials", Namespace: "default"},
 			TunnelID:                       "test-tunnel",
 		},
 	}
@@ -813,7 +838,7 @@ func TestConfigMapper_MapSecretToRequests_GatewayClientCertSecret_CrossNsTransie
 	gatewayClassConfig := &v1alpha1.GatewayClassConfig{
 		ObjectMeta: metav1.ObjectMeta{Name: "test-config"},
 		Spec: v1alpha1.GatewayClassConfigSpec{
-			CloudflareCredentialsSecretRef: v1alpha1.SecretReference{Name: "cf-credentials", Namespace: "default"},
+			CloudflareCredentialsSecretRef: &v1alpha1.SecretReference{Name: "cf-credentials", Namespace: "default"},
 			TunnelID:                       "test-tunnel",
 		},
 	}
