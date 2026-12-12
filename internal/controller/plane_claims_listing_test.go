@@ -55,7 +55,7 @@ func TestPlaneRefusals_ListingFailureIsAnError(t *testing.T) {
 	status := &GatewayReconciler{
 		Client: failing, Scheme: failing.Scheme(), ControllerName: "test-controller", ConfigResolver: resolver,
 	}
-	_, handled, err := status.refuseDedicatedPlane(context.Background(), &gateway, true)
+	_, handled, _, err := status.refuseDedicatedPlane(context.Background(), &gateway, true)
 	require.ErrorIs(t, err, errSimulatedCacheMiss)
 	assert.True(t, handled, "the caller must not go on to write Accepted with the verdict unknown")
 
@@ -86,7 +86,7 @@ func TestPlaneRefusals_ListManagedGatewaysOnce(t *testing.T) {
 		var gateway gatewayv1.Gateway
 		require.NoError(t, counting.Get(context.Background(), client.ObjectKey{Namespace: "tenant", Name: "gw-old"}, &gateway))
 
-		_, handled, err := reconciler.refuseDedicatedPlane(context.Background(), &gateway, true)
+		_, handled, _, err := reconciler.refuseDedicatedPlane(context.Background(), &gateway, true)
 		require.NoError(t, err)
 		require.False(t, handled, "the oldest Gateway is within the cap and owns its tunnel")
 		assert.Equal(t, int32(1), lists.Load())

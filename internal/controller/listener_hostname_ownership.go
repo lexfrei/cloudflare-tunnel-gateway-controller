@@ -238,7 +238,8 @@ func (r *GatewayReconciler) listenerAcceptedCondition(
 	accepted := buildListenerAcceptedCondition(listener.Protocol, gateway.Generation, now)
 	refuseInvalidNamespaceSelector(&accepted, listener.AllowedRoutes)
 	refuseListenerHostname(&accepted, refusal)
-	refuseListenerFilters(&accepted, listener.Filters)
+	refuseGatewayListenerFilters(&accepted, listener.Filters, exclusiveTunnel(ctx))
+	r.warnListenerLostTunnel(gateway, listener.Name, &accepted)
 
 	return accepted, nil
 }
