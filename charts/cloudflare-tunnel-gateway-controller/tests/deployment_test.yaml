@@ -688,6 +688,68 @@ tests:
           path: spec.template.spec.containers[0].args
           content: "--proxy-token-secret=cloudflare-tunnel-system/cloudflare-tunnel-token"
 
+  - it: should NOT pass --proxy-deployment-name at the default
+    # A pinned controller image older than the flag would refuse to start.
+    set:
+      proxy:
+        tunnelTokenSecretRef:
+          name: cloudflare-tunnel-token
+    asserts:
+      - template: deployment.yaml
+        notContains:
+          path: spec.template.spec.containers[0].args
+          content: "--proxy-deployment-name=RELEASE-NAME-cloudflare-tunnel-gateway-controller-proxy"
+
+  - it: should name the proxy Deployment the token rotation targets with --proxy-deployment-name when the planes are off
+    # The generic component=proxy label also matches another release's proxy in
+    # the same namespace, so the controller rolls only the Deployment named
+    # here; the release-namespace Role the planes-off mode installs is scoped
+    # to that name.
+    set:
+      perGatewayDataPlanes:
+        enabled: false
+      proxy:
+        tunnelTokenSecretRef:
+          name: cloudflare-tunnel-token
+    asserts:
+      - template: deployment.yaml
+        contains:
+          path: spec.template.spec.containers[0].args
+          content: "--proxy-deployment-name=RELEASE-NAME-cloudflare-tunnel-gateway-controller-proxy"
+
+  - it: should keep --proxy-deployment-name equal to the proxy Deployment name under fullnameOverride
+    set:
+      fullnameOverride: custom
+      perGatewayDataPlanes:
+        enabled: false
+      proxy:
+        tunnelTokenSecretRef:
+          name: cloudflare-tunnel-token
+    asserts:
+      - template: deployment.yaml
+        contains:
+          path: spec.template.spec.containers[0].args
+          content: "--proxy-deployment-name=custom-proxy"
+
+  - it: should pass --proxy-token-from-file when tunnelTokenFromFile is set
+    # The controller renders per-Gateway planes from this flag; it must come
+    # from the same value as the shared proxy's token wiring so they agree.
+    set:
+      proxy:
+        tunnelTokenFromFile: true
+    asserts:
+      - template: deployment.yaml
+        contains:
+          path: spec.template.spec.containers[0].args
+          content: "--proxy-token-from-file=true"
+
+  - it: should NOT pass --proxy-token-from-file by default
+    asserts:
+      - template: deployment.yaml
+        notContains:
+          path: spec.template.spec.containers[0].args
+          content: "--proxy-token-from-file=true"
+
   - it: should pass --tunnel-protocol to the controller
     set:
       proxy:

@@ -93,6 +93,13 @@ const (
 	configTLSNameSuffix = "-config-tls"
 	configTLSVolumeName = "config-tls"
 	configTLSMountPath  = "/etc/cf-proxy/config-tls"
+	// With Defaults.TokenFromFile the connector token is mounted as a file and
+	// named to the proxy via TUNNEL_TOKEN_FILE. The Secret's (configurable) key
+	// is projected to the fixed tunnelTokenKey path, so the mounted file name
+	// does not move with the key.
+	tunnelTokenVolumeName = "tunnel-token"
+	//nolint:gosec // G101 false positive: this is a mount PATH, not a credential
+	tunnelTokenMountPath = "/etc/cf-proxy/tunnel-token"
 	// secretVolumeDefaultMode is the apiserver default, rendered explicitly so
 	// the full-spec apply converges.
 	secretVolumeDefaultMode int32 = 0o644
@@ -127,6 +134,12 @@ type Defaults struct {
 	// X-Original-Host header (--proxy-allow-x-original-host). It is an operator
 	// decision for test deployments; GatewayConfig has no such field.
 	AllowXOriginalHost bool
+	// TokenFromFile delivers the connector token as a mounted Secret file named
+	// by TUNNEL_TOKEN_FILE instead of a TUNNEL_TOKEN secretKeyRef env var
+	// (--proxy-token-from-file, the chart's proxy.tunnelTokenFromFile). Off by
+	// default: a proxy image from before TUNNEL_TOKEN_FILE existed sees no
+	// TUNNEL_TOKEN and starts without a tunnel.
+	TokenFromFile bool
 }
 
 // configAPIPort resolves a configured config-API port, zero or less meaning
@@ -364,9 +377,10 @@ func ProxyDeployment(input *Input) *appsv1.Deployment {
 
 	// Hash BOTH rotation-relevant tokens into the pod template so rotating
 	// either Secret produces a different template and rolls the pods. Both
-	// reach the proxy via SecretKeyRef env vars (read once at start), so
-	// without this a rotated token would strand the running pod on the old
-	// value while the controller starts using the new one.
+	// are read once at proxy start (from an env var or, for the tunnel token
+	// with TokenFromFile, its mounted file), so without this a rotated token
+	// would strand the running pod on the old value while the controller
+	// starts using the new one.
 	podAnnotations[tokenHashAnnotation] = hashToken(input.TunnelToken)
 	podAnnotations[authTokenHashAnnotation] = hashToken(input.AuthToken)
 
@@ -409,7 +423,7 @@ func ProxyDeployment(input *Input) *appsv1.Deployment {
 					AutomountServiceAccountToken: new(false),
 					SecurityContext:              podSecurityContext(),
 					Containers:                   []corev1.Container{proxyContainer(input)},
-					Volumes:                      configTLSVolumes(input),
+					Volumes:                      proxyVolumes(input),
 					// apiserver-defaulted pod fields, rendered explicitly (see
 					// the Strategy comment above).
 					RestartPolicy:            corev1.RestartPolicyAlways,
@@ -457,7 +471,7 @@ func proxyContainer(input *Input) corev1.Container {
 		TerminationMessagePolicy: corev1.TerminationMessageReadFile,
 		SecurityContext:          containerSecurityContext(),
 		Env:                      proxyEnv(input),
-		VolumeMounts:             configTLSVolumeMounts(input),
+		VolumeMounts:             proxyVolumeMounts(input),
 		Ports: []corev1.ContainerPort{
 			{Name: configPortName, ContainerPort: configAPIPort(input.Defaults.ConfigAPIPort), Protocol: corev1.ProtocolTCP},
 			{Name: proxyPortName, ContainerPort: proxyPort, Protocol: corev1.ProtocolTCP},
@@ -479,26 +493,53 @@ func probeScheme(input *Input) corev1.URIScheme {
 	return corev1.URISchemeHTTP
 }
 
-func configTLSVolumes(input *Input) []corev1.Volume {
-	if input.ConfigTLSSecretName == "" {
-		return nil
+// proxyVolumes renders the serving-certificate volume when config API TLS is
+// on and, when the token is delivered as a file, the tunnel-token Secret
+// volume. Only the token key is projected, so unrelated keys in the Secret
+// never land on the pod's filesystem.
+func proxyVolumes(input *Input) []corev1.Volume {
+	var volumes []corev1.Volume
+
+	if input.Defaults.TokenFromFile {
+		volumes = append(volumes, corev1.Volume{
+			Name: tunnelTokenVolumeName,
+			Secret: &corev1.SecretVolumeSource{
+				SecretName: input.Config.Spec.TunnelTokenSecretRef.Name,
+				Items: []corev1.KeyToPath{{
+					Key:  input.Config.Spec.TunnelTokenSecretRef.KeyOr(tunnelTokenKey),
+					Path: tunnelTokenKey,
+				}},
+				DefaultMode: new(secretVolumeDefaultMode),
+			},
+		})
 	}
 
-	return []corev1.Volume{{
-		Name: configTLSVolumeName,
-		Secret: &corev1.SecretVolumeSource{
-			SecretName:  input.ConfigTLSSecretName,
-			DefaultMode: new(secretVolumeDefaultMode),
-		},
-	}}
+	if input.ConfigTLSSecretName != "" {
+		volumes = append(volumes, corev1.Volume{
+			Name: configTLSVolumeName,
+			Secret: &corev1.SecretVolumeSource{
+				SecretName:  input.ConfigTLSSecretName,
+				DefaultMode: new(secretVolumeDefaultMode),
+			},
+		})
+	}
+
+	return volumes
 }
 
-func configTLSVolumeMounts(input *Input) []corev1.VolumeMount {
-	if input.ConfigTLSSecretName == "" {
-		return nil
+// proxyVolumeMounts mirrors proxyVolumes on the container side.
+func proxyVolumeMounts(input *Input) []corev1.VolumeMount {
+	var mounts []corev1.VolumeMount
+
+	if input.Defaults.TokenFromFile {
+		mounts = append(mounts, corev1.VolumeMount{Name: tunnelTokenVolumeName, MountPath: tunnelTokenMountPath, ReadOnly: true})
 	}
 
-	return []corev1.VolumeMount{{Name: configTLSVolumeName, MountPath: configTLSMountPath, ReadOnly: true}}
+	if input.ConfigTLSSecretName != "" {
+		mounts = append(mounts, corev1.VolumeMount{Name: configTLSVolumeName, MountPath: configTLSMountPath, ReadOnly: true})
+	}
+
+	return mounts
 }
 
 func proxyImage(input *Input) string {
@@ -509,22 +550,35 @@ func proxyImage(input *Input) string {
 	return input.Defaults.ProxyImage
 }
 
-// proxyEnv wires the connector token (and optional knobs) exactly like the
+// tunnelTokenEnv delivers the connector token. By default it is a
+// TUNNEL_TOKEN secretKeyRef, which every proxy image understands. With
+// Defaults.TokenFromFile it is the mounted file proxyVolumes renders, named by
+// TUNNEL_TOKEN_FILE: an env token sits in /proc/<pid>/environ for the pod's
+// whole life and is routinely captured by crash dumps and debug tooling, but
+// an image from before TUNNEL_TOKEN_FILE sees neither variable and starts
+// without a tunnel, hence the opt-in.
+func tunnelTokenEnv(input *Input) corev1.EnvVar {
+	if input.Defaults.TokenFromFile {
+		return corev1.EnvVar{Name: "TUNNEL_TOKEN_FILE", Value: tunnelTokenMountPath + "/" + tunnelTokenKey}
+	}
+
+	return corev1.EnvVar{
+		Name: "TUNNEL_TOKEN",
+		ValueFrom: &corev1.EnvVarSource{
+			SecretKeyRef: &corev1.SecretKeySelector{
+				Name: input.Config.Spec.TunnelTokenSecretRef.Name,
+				Key:  input.Config.Spec.TunnelTokenSecretRef.KeyOr(tunnelTokenKey),
+			},
+		},
+	}
+}
+
+// proxyEnv wires the connector token and the optional knobs exactly like the
 // chart does for the shared proxy. Binary defaults (the proxy port, an
 // unchanged config-API port, grace period, metrics-on) are deliberately not
 // rendered.
 func proxyEnv(input *Input) []corev1.EnvVar {
-	env := []corev1.EnvVar{
-		{
-			Name: "TUNNEL_TOKEN",
-			ValueFrom: &corev1.EnvVarSource{
-				SecretKeyRef: &corev1.SecretKeySelector{
-					Name: input.Config.Spec.TunnelTokenSecretRef.Name,
-					Key:  input.Config.Spec.TunnelTokenSecretRef.KeyOr(tunnelTokenKey),
-				},
-			},
-		},
-	}
+	env := []corev1.EnvVar{tunnelTokenEnv(input)}
 
 	// Push auth is ALWAYS wired — fail secure: without an explicit ref the
 	// controller-generated Secret protects the config API (an unauthenticated

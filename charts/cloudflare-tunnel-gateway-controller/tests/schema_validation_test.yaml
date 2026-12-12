@@ -1044,3 +1044,74 @@ tests:
         matchRegex:
           path: spec.template.spec.containers[0].image
           pattern: "@sha512:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa$"
+
+  # Each item becomes the namespace of a Role, so it must be a DNS label.
+  - it: should reject an empty extraSecretNamespaces item
+    set:
+      perGatewayDataPlanes:
+        enabled: false
+        extraSecretNamespaces:
+          - ""
+      proxy:
+        tunnelTokenSecretRef:
+          name: tunnel-token
+    asserts:
+      - failedTemplate:
+          errorPattern: extraSecretNamespaces
+
+  - it: should reject an extraSecretNamespaces item that is not a DNS label
+    set:
+      perGatewayDataPlanes:
+        enabled: false
+        extraSecretNamespaces:
+          - Not_A_Label
+      proxy:
+        tunnelTokenSecretRef:
+          name: tunnel-token
+    asserts:
+      - failedTemplate:
+          errorPattern: extraSecretNamespaces
+
+  - it: should accept a valid extraSecretNamespaces item
+    set:
+      perGatewayDataPlanes:
+        enabled: false
+        extraSecretNamespaces:
+          - tenant-a
+      proxy:
+        tunnelTokenSecretRef:
+          name: tunnel-token
+    asserts:
+      - template: deployment.yaml
+        isKind:
+          of: Deployment
+
+  # The top-level perGatewayDataPlanes block gates RBAC, so a mistyped key
+  # (the realistic one: the class default's name, which lives under
+  # gatewayClassConfig) must fail instead of silently doing nothing.
+  - it: should reject an unknown top-level perGatewayDataPlanes key
+    set:
+      gatewayClassConfig:
+        create: false
+      proxy:
+        tunnelTokenSecretRef:
+          name: tunnel-token
+      perGatewayDataPlanes:
+        defaultGatewayConfigName: tenant-plane
+    asserts:
+      - failedTemplate:
+          errorPattern: "additional properties 'defaultGatewayConfigName' not allowed"
+
+  - it: should accept the documented top-level perGatewayDataPlanes keys
+    set:
+      gatewayClassConfig:
+        create: false
+      proxy:
+        tunnelTokenSecretRef:
+          name: tunnel-token
+      perGatewayDataPlanes:
+        enabled: false
+        extraSecretNamespaces:
+          - team-a
+    asserts:
+      - notFailedTemplate: {}

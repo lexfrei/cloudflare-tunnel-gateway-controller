@@ -93,8 +93,8 @@ rules:
     # No patch: written via CreateOrUpdate + Delete only (see deployments).
     verbs: ["get", "list", "watch", "create", "update", "delete"]
   # Secrets: mostly read-only (Cloudflare credentials, TLS certificate refs,
-  # BackendTLSPolicy CA bundles). create is for the generated config-API auth
-  # Secret, both planes: the per-Gateway one (#479, ownerRef GC'd with the
+  # Gateway backend client certificates). create is for the generated
+  # config-API auth Secret, both planes: the per-Gateway one (#479, ownerRef GC'd with the
   # Gateway) and the shared plane's (--proxy-auth-secret-ref, namespaced to
   # the controller, never GC'd since there is no owning object). Either way a
   # data plane without an explicit auth token Secret gets a
