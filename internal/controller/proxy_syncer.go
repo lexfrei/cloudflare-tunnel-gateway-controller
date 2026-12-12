@@ -1501,6 +1501,7 @@ func (s *ProxySyncer) buildProxyConfig(
 	// bound listener covers is dropped (→ 404), and a route with no hostnames
 	// inherits the listener's hostname instead of becoming a catch-all. Rewrite
 	// in-memory before handing to the converter; the input routes are untouched.
+	httpDeclared := declaredHostnamesOf(routes, func(route *gatewayv1.HTTPRoute) []gatewayv1.Hostname { return route.Spec.Hostnames })
 	routes, undecided, httpListeners := withEffectiveHostnames(ctx, s.k8sClient, s.controllerName, routes, views, certParents.http)
 
 	// Convert to proxy config with cross-namespace validation, backend
@@ -1510,6 +1511,7 @@ func (s *ProxySyncer) buildProxyConfig(
 		s.clientCertResolver(certParents.http))
 	cfg.Diagnostics = append(cfg.Diagnostics, undecided...)
 	attachRuleListeners(cfg, httpListeners)
+	attachDeclaredHostnames(cfg, httpDeclared)
 
 	// Mark each invalid backendRef (a nonexistent Service) so the proxy returns
 	// 500 for that backend's traffic fraction instead of dialing a dead address
@@ -1531,12 +1533,14 @@ func (s *ProxySyncer) buildProxyConfig(
 		// is dropped, and a route with no hostnames inherits the listener's
 		// hostname instead of becoming a catch-all answering every Host
 		// (including hostnames owned by other routes).
+		grpcDeclared := declaredHostnamesOf(grpcRoutes, func(route *gatewayv1.GRPCRoute) []gatewayv1.Hostname { return route.Spec.Hostnames })
 		grpcRoutes, undecided, grpcListeners = withEffectiveHostnamesGRPC(ctx, s.k8sClient, s.controllerName, grpcRoutes, views,
 			certParents.grpc)
 
 		grpcCfg := proxy.ConvertGRPCRoutes(ctx, grpcRoutes, s.clusterDomain, s.grpcBackendValidator, s.protocolResolver, s.tlsResolver,
 			s.clientCertResolver(certParents.grpc))
 		attachRuleListeners(grpcCfg, grpcListeners)
+		attachDeclaredHostnames(grpcCfg, grpcDeclared)
 		cfg.Rules = append(cfg.Rules, grpcCfg.Rules...)
 		// Provenance MUST grow in lockstep with Rules (parallel slices) so the
 		// shadow detection below attributes every flattened rule correctly.

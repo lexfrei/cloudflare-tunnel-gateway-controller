@@ -144,6 +144,8 @@ func claimedFeatures() []features.FeatureName {
 		// Extended Gateway: a request is answered only through routes attached
 		// to the most specific listener matching its host and port.
 		features.SupportGatewayHTTPListenerIsolation,
+		// GatewayRouteHostnameIntersectionPrecedence is implemented but not
+		// claimed; see TestHostnamePrecedenceStaysUnclaimed.
 		// GatewayPort8080 and HTTPRouteParentRefPort are not claimed. Their
 		// traffic tests reach plain-HTTP listeners on 8080 and 8090, which the
 		// test zone redirects to HTTPS on 443 before the tunnel or does not
@@ -435,6 +437,26 @@ func TestPortFeaturesStayUnclaimed(t *testing.T) {
 		assert.Falsef(t, claimed.Has(feature),
 			"%s passes only on X-Original-Proto / X-Original-Port, not through the edge; "+
 				"see docs/gateway-api/limitations.md \"Listener ports and schemes\" before claiming it", feature)
+	}
+}
+
+// TestHostnamePrecedenceStaysUnclaimed pins a feature whose tests cannot
+// pass on a tunnel shared by several Gateways. They create Gateways whose
+// listeners are not distinct from each other and send the same Host to each
+// Gateway's address. Every Gateway of a run reports the same tunnel address
+// and a request carries nothing that names a Gateway, so the routes of all
+// of them compete for it. The feature is replayed one Gateway per case in
+// internal/controller/proxy_syncer_same_hostname_intersection_test.go.
+func TestHostnamePrecedenceStaysUnclaimed(t *testing.T) {
+	t.Parallel()
+
+	for _, perGatewayPlanes := range []bool{false, true} {
+		opts := suite.ConformanceOptions{SupportedFeatures: claimedFeatures()}
+		applyRunMode(&opts, perGatewayPlanes)
+
+		assert.NotContainsf(t, opts.SupportedFeatures, features.SupportGatewayRouteHostnameIntersectionPrecedence,
+			"its tests need a separate address per Gateway, which no run mode gives; "+
+				"see docs/gateway-api/limitations.md \"Gateways share the tunnel address\" before claiming it")
 	}
 }
 

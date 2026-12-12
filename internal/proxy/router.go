@@ -36,6 +36,7 @@ type matchEntry struct {
 	compiled *compiledRule
 	matcher  *CompiledMatch
 	matchIdx int
+	hostRank hostnameRank
 	rank     matchRank
 }
 
@@ -412,15 +413,20 @@ func indexRuleByHostname(
 	hostnames []string,
 	compiled *compiledRule,
 ) {
-	entries := compiled.entries()
-
 	if len(hostnames) == 0 {
-		table.defaultRules = append(table.defaultRules, entries...)
+		table.defaultRules = append(table.defaultRules, compiled.entries()...)
 
 		return
 	}
 
 	for _, hostname := range hostnames {
+		entries := compiled.entries()
+		hostRank := rankHostname(compiled.rule.declaredHostname(hostname))
+
+		for idx := range entries {
+			entries[idx].hostRank = hostRank
+		}
+
 		normalized := strings.ToLower(hostname)
 		if strings.HasPrefix(normalized, "*.") {
 			suffix := normalized[1:] // e.g., "*.example.com" → ".example.com"
@@ -723,12 +729,48 @@ func (r matchRank) compare(other matchRank) int {
 	)
 }
 
-// sortByPrecedence orders entries highest rank first. Equal ranks go to the
+// hostnameRank orders rules that share a served hostname by the hostname
+// their route declared. HTTPRoute and GRPCRoute Hostnames give precedence to
+// "the largest number of: Characters in a matching non-wildcard hostname.
+// Characters in a matching hostname", and, where routes on one listener
+// "yield identical Listener/Route intersected hostnames", evaluate it "using
+// the original hostnames configured on the Route". A route declaring no
+// hostnames has no characters in either and ranks last.
+type hostnameRank struct {
+	exactChars int
+	chars      int
+}
+
+func rankHostname(hostname string) hostnameRank {
+	if strings.HasPrefix(hostname, "*.") {
+		return hostnameRank{chars: len(hostname)}
+	}
+
+	return hostnameRank{exactChars: len(hostname), chars: len(hostname)}
+}
+
+func (r hostnameRank) compare(other hostnameRank) int {
+	return cmp.Or(cmp.Compare(r.exactChars, other.exactChars), cmp.Compare(r.chars, other.chars))
+}
+
+// declaredHostname returns the hostname the rule's route declared for a
+// served hostname.
+func (r *RouteRule) declaredHostname(served string) string {
+	if declared, ok := r.DeclaredHostnames[served]; ok {
+		return declared
+	}
+
+	return served
+}
+
+// sortByPrecedence orders entries highest rank first, the declared hostname
+// before the match. Equal ranks go to the
 // lower flattened rule index, which the converter assigns oldest route first,
 // then by {namespace}/{name}, then in rule order.
 func sortByPrecedence(entries []matchEntry) {
 	slices.SortFunc(entries, func(left, right matchEntry) int {
 		return cmp.Or(
+			right.hostRank.compare(left.hostRank),
 			right.rank.compare(left.rank),
 			cmp.Compare(left.compiled.ruleIndex, right.compiled.ruleIndex),
 			cmp.Compare(left.matchIdx, right.matchIdx),

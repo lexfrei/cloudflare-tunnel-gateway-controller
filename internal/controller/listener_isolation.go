@@ -114,3 +114,43 @@ func ownsHosts(listener *listenermerge.MergedListener) bool {
 		listenermerge.ServableProtocol(listener.Protocol) &&
 		!routebinding.NamespaceSelectorInvalid(listener.AllowedRoutes)
 }
+
+// declaredRouteHostnames is, per route, the hostnames it declares before
+// they are narrowed to the listeners it binds to.
+type declaredRouteHostnames map[types.NamespacedName][]gatewayv1.Hostname
+
+func declaredHostnamesOf[R client.Object](routes []R, hostnames func(R) []gatewayv1.Hostname) declaredRouteHostnames {
+	out := make(declaredRouteHostnames, len(routes))
+	for _, route := range routes {
+		out[client.ObjectKeyFromObject(route)] = hostnames(route)
+	}
+
+	return out
+}
+
+// attachDeclaredHostnames stamps every rule of cfg with the declared hostname
+// each served hostname was narrowed from, where the two differ, so the proxy
+// ranks routes sharing a served hostname by what they declared.
+func attachDeclaredHostnames(cfg *proxy.Config, declared declaredRouteHostnames) {
+	for idx := range cfg.Rules {
+		if idx >= len(cfg.Provenance) {
+			return
+		}
+
+		rule := &cfg.Rules[idx]
+		hostnames := declared[types.NamespacedName{Namespace: cfg.Provenance[idx].Namespace, Name: cfg.Provenance[idx].Name}]
+
+		for _, served := range rule.Hostnames {
+			origin := string(routebinding.DeclaredHostnameFor(gatewayv1.Hostname(served), hostnames))
+			if origin == served {
+				continue
+			}
+
+			if rule.DeclaredHostnames == nil {
+				rule.DeclaredHostnames = make(map[string]string, len(rule.Hostnames))
+			}
+
+			rule.DeclaredHostnames[served] = origin
+		}
+	}
+}

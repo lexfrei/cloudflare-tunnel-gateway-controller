@@ -743,3 +743,32 @@ func TestDetectShadowedRules_NoProvenanceNoPanic(t *testing.T) {
 
 	assert.Empty(t, proxy.DetectShadowedRules(cfg))
 }
+
+// TestDetectShadowedRules_DeclaredHostnameDecides pins the shadow winner to
+// the router's order when two routes narrowed to the same hostname declared
+// hostnames of different specificity: the newer route declaring the exact
+// hostname wins, and the older one narrowed from a wildcard is the loser.
+func TestDetectShadowedRules_DeclaredHostnameDecides(t *testing.T) {
+	t.Parallel()
+
+	cfg := &proxy.Config{
+		Rules: []proxy.RouteRule{
+			{
+				Hostnames:         []string{"app.example.com"},
+				DeclaredHostnames: map[string]string{"app.example.com": "*.example.com"},
+				Matches:           []proxy.RouteMatch{pathPrefixMatch("/")},
+			},
+			{Hostnames: []string{"app.example.com"}, Matches: []proxy.RouteMatch{pathPrefixMatch("/")}},
+		},
+		Provenance: []proxy.RuleProvenance{
+			prov("HTTPRoute", "team-a", "wildcard", shadowT0, 0),
+			prov("HTTPRoute", "team-b", "exact", shadowT1, 0),
+		},
+	}
+
+	diags := proxy.DetectShadowedRules(cfg)
+	require.Len(t, diags, 1)
+	assert.Equal(t, "wildcard", diags[0].Name, "the diagnostic must land on the route that declared the wildcard")
+	assert.Contains(t, diags[0].Message, "HTTPRoute team-b/exact")
+	assert.Contains(t, diags[0].Message, "more specific declared hostname")
+}

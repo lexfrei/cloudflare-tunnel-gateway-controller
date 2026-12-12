@@ -437,3 +437,47 @@ func TestHostnameMatches(t *testing.T) {
 		})
 	}
 }
+
+func TestDeclaredHostnameFor(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name     string
+		served   gatewayv1.Hostname
+		declared []gatewayv1.Hostname
+		expected gatewayv1.Hostname
+	}{
+		{name: "no declared hostnames", served: "abc.example.com", declared: nil, expected: ""},
+		{name: "exact declared equals served", served: "abc.example.com", declared: []gatewayv1.Hostname{"abc.example.com"}, expected: "abc.example.com"},
+		{name: "wildcard narrowed to exact listener", served: "abc.example.com", declared: []gatewayv1.Hostname{"*.example.com"}, expected: "*.example.com"},
+		{name: "wildcard narrowed to nested wildcard listener", served: "*.example.com", declared: []gatewayv1.Hostname{"*.com"}, expected: "*.com"},
+		{name: "case-insensitive", served: "abc.example.com", declared: []gatewayv1.Hostname{"*.EXAMPLE.com"}, expected: "*.EXAMPLE.com"},
+		{
+			name:     "most specific of two covering wildcards, broader first",
+			served:   "abc.example.com",
+			declared: []gatewayv1.Hostname{"*.com", "*.example.com"},
+			expected: "*.example.com",
+		},
+		{
+			name:     "exact beats an equally long covering wildcard listed first",
+			served:   "a.example.com",
+			declared: []gatewayv1.Hostname{"*.example.com", "a.example.com"},
+			expected: "a.example.com",
+		},
+		{
+			name:     "non-covering hostnames ignored",
+			served:   "*.example.com",
+			declared: []gatewayv1.Hostname{"abc.example.com", "*.example.net", "*.com"},
+			expected: "*.com",
+		},
+		{name: "nested wildcard does not cover its parent", served: "*.example.com", declared: []gatewayv1.Hostname{"*.a.example.com"}, expected: "*.example.com"},
+		{name: "nothing covers: served stands for itself", served: "abc.example.com", declared: []gatewayv1.Hostname{"other.example.com"}, expected: "abc.example.com"},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			assert.Equal(t, tt.expected, DeclaredHostnameFor(tt.served, tt.declared))
+		})
+	}
+}
