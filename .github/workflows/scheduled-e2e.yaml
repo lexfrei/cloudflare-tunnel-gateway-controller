@@ -10,11 +10,16 @@ on:
     - cron: '17 5 * * 1'
   workflow_dispatch: {}
 
-# Serializes scheduled runs against each other only. NB: the run shares the
-# test tunnel with local kind-based conformance/e2e runs -- a concurrent local
-# run against the same tunnel ID will fight over the tunnel config and flake.
+# One literal group for every workflow on the shared test tunnel, so this run
+# waits for a manual conformance.yaml run instead of splitting the tunnel's
+# traffic with it (a group named after github.workflow differs per workflow).
+# A group keeps one pending run and a newer queued run cancels it: a dispatch
+# made while this run is pending cancels this week's run, which then shows as
+# cancelled and files no issue. Local kind-based runs on the same tunnel are
+# outside any group: a concurrent one still fights over the tunnel and both
+# flake.
 concurrency:
-  group: ${{ github.workflow }}
+  group: live-test-tunnel
   cancel-in-progress: false
 
 permissions:

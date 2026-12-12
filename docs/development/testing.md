@@ -379,6 +379,25 @@ Profiles: `GATEWAY-HTTP`, `GATEWAY-GRPC`.
 
 `hack/conformance-setup.sh --per-gateway-planes --test` runs the suite with a dedicated data plane for every suite Gateway, from a default GatewayConfig the script creates in `gateway-conformance-infra`, and claims `GatewayInfrastructure`. Every plane registers on the one test tunnel, and Cloudflare caps a tunnel at [25 replicas](https://developers.cloudflare.com/cloudflare-one/networks/connectors/cloudflare-tunnel/configure-tunnels/tunnel-availability/deploy-replicas/). The mode therefore runs the shared proxy and each plane at one replica and the suite at `-parallel 4`, and it takes longer because every Gateway waits for its plane before `Programmed`. It cannot run the e2e suite, whose Gateways live in namespaces without the default GatewayConfig.
 
+### Running the Suite from GitHub Actions
+
+The `Conformance (live tunnel)` workflow (`.github/workflows/conformance.yaml`) runs `hack/conformance-setup.sh --test` on a GitHub runner against the test tunnel, for when the suite cannot run from your own network. It starts only by hand, and starting it needs write access to the repository:
+
+```bash
+# Test a branch with the workflow from the default branch (works for any branch)
+gh workflow run conformance.yaml --field branch=<branch> --field mode=shared
+
+# Per-Gateway data planes (adds --per-gateway-planes)
+gh workflow run conformance.yaml --field branch=<branch> --field mode=per-gateway-planes
+
+# Run the branch's own copy of the workflow (the branch must contain it)
+gh workflow run conformance.yaml --ref <branch> --field mode=shared
+```
+
+The job builds the images from the tested branch and runs the suite once, with no automatic retry. Its summary page shows the branch and commit, the PASS/FAIL/SKIP counts of leaf tests, the failed tests, and the setup script's `ERROR:` lines when the run stopped before the suite. The full log, with the cluster diagnostics the script dumps on failure, and the YAML conformance report are uploaded as an artifact kept for 7 days, with the secret values replaced by `***`.
+
+The workflow shares the `live-test-tunnel` concurrency group with the scheduled e2e workflow, so the two never run on the tunnel at once. A group holds one running and one pending run, and a newer dispatch cancels the pending one, whichever workflow it belongs to. If the weekly scheduled e2e run is waiting behind a conformance run, another dispatch cancels it; a cancelled run files no issue, so that week has no e2e result. Start one run at a time. A local run against the same tunnel is outside the group and makes both flake.
+
 ## Live-Tunnel Coverage Matrix
 
 What actually gets exercised against a real Cloudflare Tunnel, and by which suite. "Conformance" is the official Gateway API suite (`test/conformance`, both profiles); "e2e" is the custom suite (`test/e2e`). Features marked unit-only are the deliberate residue — each carries a reason.

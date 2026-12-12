@@ -612,6 +612,10 @@ Official Gateway API conformance suite (`sigs.k8s.io/gateway-api/conformance` v1
 # Add --test to also run the suite. The run's artifacts are kept for one day.
 ./hack/conformance-setup.sh --use-ci-images <PR-number>
 
+# Run the suite on a GitHub runner against the test tunnel (needs write access).
+# Shares a concurrency group with the scheduled e2e; summary + log artifact on the run page.
+gh workflow run conformance.yaml --field branch=<branch> --field mode=shared  # or mode=per-gateway-planes
+
 # Run all conformance tests on existing cluster (CONFORMANCE_TUNNEL_HOSTNAME is required)
 CONFORMANCE_TUNNEL_HOSTNAME=<your-tunnel-hostname> go test -v -tags conformance -count=1 -timeout=60m -parallel 10 ./test/conformance/...
 
