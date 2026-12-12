@@ -19,6 +19,8 @@ import (
 // alone on its tunnel: only its accepted filtered listeners get chains.
 type listenerFilterPlan struct {
 	chainGateway *gatewayv1.Gateway
+	// sealed are the routes this plane answers 500 for; see sealedRoute.
+	sealed []sealedRoute
 }
 
 type listenerFilterPlanKey struct{}
@@ -44,26 +46,39 @@ func listenerFilterPlanFrom(ctx context.Context) *listenerFilterPlan {
 func (s *ProxySyncer) applyListenerFilters(ctx context.Context, cfg *proxy.Config, views *listenerViewCache) {
 	guardFilteredRules(cfg, filteredListeners(ctx, s.k8sClient, cfg.Rules))
 
-	gateway := listenerFilterPlanFrom(ctx).chainGateway
+	plan := listenerFilterPlanFrom(ctx)
+	s.sealRules(ctx, cfg, views, plan.sealed)
+
+	gateway := plan.chainGateway
 	if gateway == nil {
 		return
 	}
 
 	key := gateway.Namespace + "/" + gateway.Name
-
-	if _, carried := cfg.GatewayListeners[key]; !carried {
-		if listeners, ok := programmedListeners(ctx, s.k8sClient, views, s.HostnameOwnership, key); ok {
-			if cfg.GatewayListeners == nil {
-				cfg.GatewayListeners = make(map[string][]proxy.Listener)
-			}
-
-			cfg.GatewayListeners[key] = listeners
-		}
-	}
+	s.carryGatewayListeners(ctx, cfg, views, key)
 
 	if chains := s.listenerChains(ctx, gateway); len(chains) > 0 {
 		cfg.ListenerChains = map[string][]proxy.ListenerChain{key: chains}
 	}
+}
+
+// carryGatewayListeners puts the Gateway's listeners into the config when no
+// rule brought them, so listener isolation knows them.
+func (s *ProxySyncer) carryGatewayListeners(ctx context.Context, cfg *proxy.Config, views *listenerViewCache, key string) {
+	if _, carried := cfg.GatewayListeners[key]; carried {
+		return
+	}
+
+	listeners, ok := programmedListeners(ctx, s.k8sClient, views, s.HostnameOwnership, key)
+	if !ok {
+		return
+	}
+
+	if cfg.GatewayListeners == nil {
+		cfg.GatewayListeners = make(map[string][]proxy.Listener)
+	}
+
+	cfg.GatewayListeners[key] = listeners
 }
 
 // listenerChains converts the chain of every filtered listener the Gateway's

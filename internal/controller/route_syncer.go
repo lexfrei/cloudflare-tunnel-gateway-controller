@@ -879,10 +879,12 @@ func pushPartitionsConcurrently(
 					params.routeSyncer.ClusterDomain, params.routeSyncer.ProxyConfigAPIPort)}
 			}
 
-			partitionCtx := ctx
+			plan := &listenerFilterPlan{sealed: partition.Sealed}
 			if partition.Exclusive {
-				partitionCtx = withListenerFilterPlan(ctx, &listenerFilterPlan{chainGateway: partition.Gateway})
+				plan.chainGateway = partition.Gateway
 			}
+
+			partitionCtx := withListenerFilterPlan(ctx, plan)
 
 			results[i].diags, results[i].err = params.proxySyncer.syncPartition(partitionCtx, syncResult.ConfigVersion,
 				key, authToken, endpoints, httpRoutePtrs(partition.HTTPRoutes), grpcRoutePtrs(partition.GRPCRoutes),
@@ -1229,6 +1231,14 @@ func (s *RouteSyncer) SyncAllRoutes(ctx context.Context) (ctrl.Result, *SyncResu
 	s.applyPlaneRefusals(ctx, infra, resolvedConfig)
 
 	partitions := partitionRoutes(httpResult, grpcResult, infra)
+
+	sealed := sealedRoutes(httpResult, grpcResult, infra, func(namespace string, hostnames []gatewayv1.Hostname) bool {
+		return s.HostnameOwnership == nil || s.evaluateHostnameOwnership(ctx, namespace, hostnames).Allowed
+	})
+	for idx := range partitions {
+		partitions[idx].Sealed = sealed[partitions[idx].Key]
+	}
+
 	groups := buildTunnelGroups(resolvedConfig, partitions)
 
 	// Two DISTINCT opted-in Gateways whose connector tokens parse to the SAME

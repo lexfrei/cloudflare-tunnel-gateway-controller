@@ -35,6 +35,9 @@ type routePartition struct {
 	// Exclusive is set for a dedicated plane whose Gateway is alone on its
 	// tunnel: only such a plane runs listener filter chains.
 	Exclusive bool
+	// Sealed are the routes this plane answers 500 for, of every Gateway on
+	// its tunnel; see sealedRoute.
+	Sealed []sealedRoute
 
 	HTTPRoutes []gatewayv1.HTTPRoute
 	GRPCRoutes []gatewayv1.GRPCRoute
@@ -562,9 +565,12 @@ type routeUnion struct {
 	seenHTTP map[string]bool
 	seenGRPC map[string]bool
 	parents  clientCertParents
+	sealed   []sealedRoute
 }
 
 func (union *routeUnion) add(partition *routePartition) {
+	union.sealed = append(union.sealed, partition.Sealed...)
+
 	for routeIdx := range partition.HTTPRoutes {
 		key := partition.HTTPRoutes[routeIdx].Namespace + "/" + partition.HTTPRoutes[routeIdx].Name
 		if union.seenHTTP[key] {
@@ -634,6 +640,7 @@ func unionPartitionRoutes(partitions []routePartition, sharedTunnelID string) []
 		out[i].HTTPRoutes = union.http
 		out[i].GRPCRoutes = union.grpc
 		out[i].CertParents = union.parents
+		out[i].Sealed = union.sealed
 	}
 
 	return out
