@@ -123,17 +123,19 @@ func (r retrySafeRegisterer) MustRegister(collectors ...prometheus.Collector) {
 // briefly unreachable -- retries instead of returning, so the caller does
 // not exit and crash-loop while the condition clears on its own.
 //
-// The retry is deliberately scoped to the bootstrap window only. cloudflared
-// reconnects transparently on its own once a connection has been
-// established (that is what Config.OnConnected observes); if StartTunnel
-// still returns an error after OnConnected has already fired once, that
-// means cloudflared exhausted its own reconnect budget entirely, which is a
-// different failure than "never got up in the first place" and is returned
-// unchanged here. Retrying it silently would be actively worse than the
-// previous exit(1): proxy.Router's tunnel-connected readiness gate is a
-// one-way latch (see its doc comment) that never flips back to NotReady, so
-// a pod stuck in this state would keep reporting Ready while unable to serve
-// any traffic.
+// The retry is deliberately scoped to the bootstrap window only. Once a
+// connection has been established (that is what Config.OnConnected
+// observes), cloudflared reconnects each HA connection on its own, except one
+// whose re-registration the edge refuses with RateLimitExceeded: that
+// connection is stopped for good. If StartTunnel still returns an error after
+// OnConnected has already fired once, every HA connection has ended that way
+// (true while the support_regionalization feature stays off, as it is here),
+// which is a different failure than "never got up in the first place" and is
+// returned unchanged here. Retrying it silently would be actively worse than
+// the previous exit(1): proxy.Router's tunnel-connected readiness gate is a
+// one-way latch (see its doc comment) that never flips back to NotReady, so a
+// pod stuck in this state would keep reporting Ready while unable to serve any
+// traffic.
 //
 // A non-retryable failure (see errNonRetryableStart) also returns
 // immediately -- retrying a deterministic misconfiguration never succeeds.
@@ -234,7 +236,11 @@ func startTunnelWithRetry(
 		wait := jitter(delay)
 
 		msg := "tunnel bootstrap dial failed, retrying"
-		if isPermanentRegistration(err) {
+
+		switch {
+		case errors.Is(err, connection.ErrRateLimitExceeded):
+			msg = connectionLimitMsg
+		case isPermanentRegistration(err):
 			msg = registrationRejectedMsg
 		}
 
@@ -261,6 +267,13 @@ func startTunnelWithRetry(
 // like a network problem; this one sends the operator to the token instead.
 const registrationRejectedMsg = "tunnel bootstrap: the edge rejected this connector's registration, retrying; " +
 	"check the tunnel token and that the tunnel still exists"
+
+// connectionLimitMsg replaces the generic retry line when the edge refused the
+// registration because the tunnel already holds as many connections as it
+// allows. The token is valid; a slot frees only when another connector of the
+// same tunnel disconnects.
+const connectionLimitMsg = "tunnel bootstrap: the tunnel is at its connection limit, retrying; " +
+	"stop another connector of this tunnel or lower the replica count"
 
 // isPermanentRegistration reports whether err carries a registration the edge
 // answered with a refusal it did not ask to retry. The supervisor passes the

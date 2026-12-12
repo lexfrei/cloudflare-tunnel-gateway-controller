@@ -424,6 +424,7 @@ const (
 	logBootstrapRetry        = "tunnel bootstrap dial failed, retrying"
 	logRegistrationRejected  = "the edge rejected this connector's registration, retrying"
 	registrationRejectedHint = "check the tunnel token and that the tunnel still exists"
+	logConnectionLimit       = "the tunnel is at its connection limit, retrying"
 )
 
 // retryLogFor drives startTunnelWithRetry with dial failing twice with err and
@@ -490,6 +491,25 @@ func TestStartTunnelWithRetry_RetryableRegistrationErrorKeepsGenericLog(t *testi
 	assert.Equal(t, int32(3), calls)
 	assert.Equal(t, 2, strings.Count(logged, logBootstrapRetry))
 	assert.NotContains(t, logged, logRegistrationRejected)
+}
+
+// TestStartTunnelWithRetry_ConnectionLimitRejectionNamesTheLimit pins that a
+// registration the edge refuses because the tunnel already has as many
+// connections as it allows is retried, and logged as a connection-limit problem
+// rather than sent to the token check: the token is fine, a slot frees up only
+// when another connector of the same tunnel goes away.
+func TestStartTunnelWithRetry_ConnectionLimitRejectionNamesTheLimit(t *testing.T) {
+	limited := errors.Wrap(connection.ServerRegisterTunnelError{
+		Cause:     connection.ErrRateLimitExceeded,
+		Permanent: true,
+	}, "initialize supervisor")
+
+	calls, logged := retryLogFor(t, limited)
+
+	assert.Equal(t, int32(3), calls, "a connection-limit rejection must still be retried")
+	assert.Equal(t, 2, strings.Count(logged, logConnectionLimit))
+	assert.NotContains(t, logged, registrationRejectedHint)
+	assert.NotContains(t, logged, logBootstrapRetry)
 }
 
 // rpcTransportError stands in for a registration RPC that failed in transport. It
