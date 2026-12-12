@@ -1,0 +1,51 @@
+suite: test all-digit release namespace
+# A namespace such as 123 is a valid DNS label. Rendered bare it becomes a YAML
+# integer and the apiserver rejects the object, so every namespace the chart
+# writes into a manifest must come out as a string.
+templates:
+  - clusterrolebinding.yaml
+  - networkpolicy-proxy.yaml
+  - role-config-tls.yaml
+release:
+  namespace: "123"
+set:
+  proxy:
+    tunnelTokenSecretRef:
+      name: tunnel-token-secret
+tests:
+  - it: should render the ClusterRoleBinding subject namespace as a string
+    template: clusterrolebinding.yaml
+    asserts:
+      - equal:
+          path: subjects[0].namespace
+          value: "123"
+
+  - it: should render the proxy NetworkPolicy namespace selector as a string
+    template: networkpolicy-proxy.yaml
+    asserts:
+      - equal:
+          path: spec.ingress[0].from[0].namespaceSelector.matchLabels["kubernetes.io/metadata.name"]
+          value: "123"
+
+  - it: should render the config TLS Role namespace as a string
+    template: role-config-tls.yaml
+    documentSelector:
+      path: kind
+      value: Role
+    asserts:
+      - equal:
+          path: metadata.namespace
+          value: "123"
+
+  - it: should render the config TLS RoleBinding namespace and subject namespace as strings
+    template: role-config-tls.yaml
+    documentSelector:
+      path: kind
+      value: RoleBinding
+    asserts:
+      - equal:
+          path: metadata.namespace
+          value: "123"
+      - equal:
+          path: subjects[0].namespace
+          value: "123"

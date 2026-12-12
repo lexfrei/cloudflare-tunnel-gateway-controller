@@ -668,16 +668,20 @@ func initProxySyncer(
 	)
 }
 
-// sanitiseProxyEndpoints trims whitespace from every endpoint and drops
-// empty entries. Callers pass the result through a `len(...) == 0` check
-// to reject malformed `--proxy-endpoints=` / `--proxy-endpoints=,` shapes
-// that would otherwise survive a raw len() guard.
+// sanitiseProxyEndpoints splits every entry on commas, trims whitespace and
+// drops empty pieces. The comma split is what makes CF_PROXY_ENDPOINTS=a,b
+// work: an environment variable has no list syntax, and viper's
+// GetStringSlice hands it over as one element. Callers pass the result
+// through a `len(...) == 0` check to reject malformed `--proxy-endpoints=` /
+// `--proxy-endpoints=,` shapes that would otherwise survive a raw len() guard.
 func sanitiseProxyEndpoints(endpoints []string) []string {
 	out := make([]string, 0, len(endpoints))
 
-	for _, ep := range endpoints {
-		if trimmed := strings.TrimSpace(ep); trimmed != "" {
-			out = append(out, trimmed)
+	for _, entry := range endpoints {
+		for ep := range strings.SplitSeq(entry, ",") {
+			if trimmed := strings.TrimSpace(ep); trimmed != "" {
+				out = append(out, trimmed)
+			}
 		}
 	}
 
