@@ -5,6 +5,8 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"fmt"
+	"io"
 	"log/slog"
 	"maps"
 	"net"
@@ -12,6 +14,7 @@ import (
 	"net/http/httptest"
 	"net/http/httputil"
 	"net/url"
+	"sync"
 	"sync/atomic"
 	"testing"
 
@@ -21,6 +24,7 @@ import (
 
 	"github.com/cloudflare/cloudflared/connection"
 	"github.com/cloudflare/cloudflared/tracing"
+	"github.com/cloudflare/cloudflared/tunnelrpc/pogs"
 
 	proxypkg "github.com/lexfrei/cloudflare-tunnel-gateway-controller/internal/proxy"
 	"github.com/lexfrei/cloudflare-tunnel-gateway-controller/internal/tunnel"
@@ -855,8 +859,458 @@ func TestGatewayOriginProxy_ProxyHTTP_AbortHandlerIsNotLoggedAsAPanic(t *testing
 	})
 
 	require.Error(t, err, "an aborted response still cannot be answered, so the stream resets")
+	assert.NotContains(t, err.Error(), "panic",
+		"routine http.ErrAbortHandler must not be reported as a handler panic")
 	assert.Empty(t, logged.String(),
 		"a client abort is routine and must not be logged as a panic")
+}
+
+// TestGatewayOriginProxy_ProxyHTTP_AbortHandlerWithoutServerContext pins that
+// when no http.Server / x/net/http2.Server recover boundary exists above
+// ProxyHTTP (e.g. QUIC streams or direct test callers), http.ErrAbortHandler is
+// still contained cleanly without panicking the goroutine, without logging,
+// without synthesizing a 500, and without misreporting the abort as
+// errHandlerPanic.
+func TestGatewayOriginProxy_ProxyHTTP_AbortHandlerWithoutServerContext(t *testing.T) {
+	t.Parallel()
+
+	wrappedAbort := fmt.Errorf("downstream copy aborted: %w", http.ErrAbortHandler)
+
+	tests := []struct {
+		name         string
+		panicVal     any
+		writeHeaders bool
+		websocket    bool
+	}{
+		{name: "plain before headers", panicVal: http.ErrAbortHandler},
+		{name: "plain after headers", panicVal: http.ErrAbortHandler, writeHeaders: true},
+		{name: "upgrade branch", panicVal: http.ErrAbortHandler, websocket: true},
+		{name: "wrapped ErrAbortHandler", panicVal: wrappedAbort, writeHeaders: true},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			var logged bytes.Buffer
+
+			handler := http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				if tt.writeHeaders {
+					w.WriteHeader(http.StatusOK)
+					_, _ = w.Write([]byte("partial"))
+				}
+
+				panic(tt.panicVal)
+			})
+
+			proxy := tunnel.NewGatewayOriginProxy(handler, slog.New(slog.NewTextHandler(&logged, nil)))
+			req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "http://example.com/abort", nil)
+			zlog := zerolog.Nop()
+			writer := newStrictStatusWriter(t)
+
+			var err error
+
+			require.NotPanics(t, func() {
+				err = proxy.ProxyHTTP(writer, tracing.NewTracedHTTPRequest(req, 0, &zlog), tt.websocket)
+			})
+
+			require.Error(t, err)
+			assert.NotContains(t, err.Error(), "panic",
+				"abort without http.ServerContextKey must not misreport as errHandlerPanic")
+			assert.Empty(t, logged.String())
+
+			if !tt.writeHeaders {
+				assert.Zero(t, writer.statusWrites,
+					"aborted handler before WriteHeader must not synthesize a 500 response")
+			}
+		})
+	}
+}
+
+// TestGatewayOriginProxy_ProxyHTTP_AbortHandlerUnderHTTPServerRepanics pins
+// the HTTP/2 server contract: when http.ServerContextKey is present (the
+// context set by x/net/http2.Server via cloudflared's HTTP2Connection),
+// ProxyHTTP re-panics the exact http.ErrAbortHandler sentinel on both
+// proxyRequest and proxyUpgrade so x/net/http2 sends RST_STREAM silently
+// without cloudflared logging "failed to serve incoming request" at ERR level.
+// Real non-abort panics remain contained.
+func TestGatewayOriginProxy_ProxyHTTP_AbortHandlerUnderHTTPServerRepanics(t *testing.T) {
+	t.Parallel()
+
+	wrappedAbort := fmt.Errorf("downstream copy aborted: %w", http.ErrAbortHandler)
+
+	tests := []struct {
+		name         string
+		panicVal     any
+		writeHeaders bool
+		websocket    bool
+		wantRepanic  bool
+		wantErr      bool
+		wantLogged   bool
+	}{
+		{
+			name:         "plain after headers re-panics ErrAbortHandler",
+			panicVal:     http.ErrAbortHandler,
+			writeHeaders: true,
+			wantRepanic:  true,
+		},
+		{
+			name:        "plain before headers re-panics ErrAbortHandler without writing 500",
+			panicVal:    http.ErrAbortHandler,
+			wantRepanic: true,
+		},
+		{
+			name:        "upgrade branch re-panics ErrAbortHandler",
+			panicVal:    http.ErrAbortHandler,
+			websocket:   true,
+			wantRepanic: true,
+		},
+		{
+			name:         "wrapped ErrAbortHandler unwraps to exact http.ErrAbortHandler",
+			panicVal:     wrappedAbort,
+			writeHeaders: true,
+			wantRepanic:  true,
+		},
+		{
+			name:       "real panic on plain branch stays contained",
+			panicVal:   "real handler explosion",
+			wantLogged: true,
+		},
+		{
+			name:       "real panic on upgrade branch stays contained",
+			panicVal:   "real upgrade explosion",
+			websocket:  true,
+			wantErr:    true,
+			wantLogged: true,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			var logged bytes.Buffer
+
+			handler := http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				if tt.writeHeaders {
+					w.WriteHeader(http.StatusOK)
+				}
+
+				panic(tt.panicVal)
+			})
+
+			proxy := tunnel.NewGatewayOriginProxy(handler, slog.New(slog.NewTextHandler(&logged, nil)))
+			ctx := context.WithValue(t.Context(), http.ServerContextKey, &http.Server{})
+			req := httptest.NewRequestWithContext(ctx, http.MethodGet, "http://example.com/h2", nil)
+			zlog := zerolog.Nop()
+			writer := newStrictStatusWriter(t)
+
+			var (
+				err       error
+				repaniced any
+			)
+
+			func() {
+				defer func() {
+					repaniced = recover()
+				}()
+
+				err = proxy.ProxyHTTP(writer, tracing.NewTracedHTTPRequest(req, 0, &zlog), tt.websocket)
+			}()
+
+			if tt.wantRepanic {
+				// x/net/http2 checks `e != http.ErrAbortHandler` by identity,
+				// so the re-panicked value must be the exact sentinel.
+				assert.Equal(t, http.ErrAbortHandler, repaniced)
+				assert.Empty(t, logged.String())
+
+				if !tt.writeHeaders {
+					assert.Zero(t, writer.statusWrites)
+				}
+
+				return
+			}
+
+			require.Nil(t, repaniced)
+
+			if tt.wantErr {
+				require.Error(t, err)
+			} else {
+				require.NoError(t, err)
+			}
+
+			if tt.wantLogged {
+				assert.NotEmpty(t, logged.String())
+			}
+		})
+	}
+}
+
+type syncBuffer struct {
+	mu  sync.Mutex
+	buf bytes.Buffer
+}
+
+func (b *syncBuffer) Write(p []byte) (int, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+
+	n, err := b.buf.Write(p)
+	if err != nil {
+		return n, fmt.Errorf("write buffer: %w", err)
+	}
+
+	return n, nil
+}
+
+func (b *syncBuffer) String() string {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+
+	return b.buf.String()
+}
+
+type testOrchestrator struct {
+	proxy connection.OriginProxy
+}
+
+func (o testOrchestrator) UpdateConfig(int32, []byte) *pogs.UpdateConfigurationResponse {
+	return nil
+}
+
+func (o testOrchestrator) GetConfigJSON() ([]byte, error) {
+	return nil, nil
+}
+
+func (o testOrchestrator) GetOriginProxy() (connection.OriginProxy, error) {
+	return o.proxy, nil
+}
+
+type testControlStreamHandler struct{}
+
+func (testControlStreamHandler) ServeControlStream(
+	context.Context, io.ReadWriteCloser, *pogs.ConnectionOptions, connection.TunnelConfigJSONGetter,
+) error {
+	return nil
+}
+
+func (testControlStreamHandler) IsStopped() bool {
+	return true
+}
+
+type recordingHandler struct {
+	next      http.Handler
+	panicHits atomic.Int32
+}
+
+func (r *recordingHandler) ServeHTTP(w http.ResponseWriter, req *http.Request) {
+	r.next.ServeHTTP(w, req)
+}
+
+func (r *recordingHandler) RecordContainedPanic() {
+	r.panicHits.Add(1)
+}
+
+type http2RunResult struct {
+	zlogOut    string
+	slogOut    string
+	panicCount int32
+	body       []byte
+	readErr    error
+}
+
+// TestGatewayOriginProxy_HTTP2Connection_AbortHandler exercises the full
+// vendored cloudflared HTTP2Connection + x/net/http2.Server chain end-to-end
+// over a net.Pipe() so both halves of the caller contract are proven on wire:
+//
+//   - A mid-body backend drop causes httputil.ReverseProxy to panic with
+//     http.ErrAbortHandler (on both plain HTTP and upgrade-flagged requests);
+//     ProxyHTTP re-panics it so x/net/http2 resets the stream cleanly without
+//     cloudflared emitting an ERR log.
+//   - A real mid-body handler panic stays contained, increments PanicRecorder,
+//     and returns errHandlerPanic so cloudflared logs and resets the stream.
+func TestGatewayOriginProxy_HTTP2Connection_AbortHandler(t *testing.T) {
+	t.Parallel()
+
+	runHTTP2Case := func(t *testing.T, handler http.Handler, extraHeaders http.Header) http2RunResult {
+		t.Helper()
+
+		var (
+			zlogBuf syncBuffer
+			slogBuf syncBuffer
+		)
+
+		recorder := &recordingHandler{next: handler}
+		originProxy := tunnel.NewGatewayOriginProxy(
+			recorder,
+			slog.New(slog.NewTextHandler(&slogBuf, nil)),
+		)
+
+		zlog := zerolog.New(&zlogBuf)
+		observer := connection.NewObserver(&zlog)
+		t.Cleanup(observer.Close)
+
+		clientConn, serverConn := net.Pipe()
+		t.Cleanup(func() {
+			_ = clientConn.Close()
+			_ = serverConn.Close()
+		})
+
+		h2Conn := connection.NewHTTP2Connection(
+			serverConn,
+			testOrchestrator{proxy: originProxy},
+			nil,
+			observer,
+			0,
+			testControlStreamHandler{},
+			&zlog,
+		)
+
+		ctx, cancel := context.WithCancel(t.Context())
+		t.Cleanup(cancel)
+
+		serveDone := make(chan error, 1)
+
+		go func() {
+			serveDone <- h2Conn.Serve(ctx)
+		}()
+
+		var (
+			dialOnce  sync.Once
+			protocols http.Protocols
+		)
+
+		protocols.SetUnencryptedHTTP2(true)
+
+		tr := &http.Transport{
+			Protocols: &protocols,
+			DialContext: func(context.Context, string, string) (net.Conn, error) {
+				var conn net.Conn
+
+				dialOnce.Do(func() {
+					conn = clientConn
+				})
+
+				if conn == nil {
+					return nil, errSecretPanic
+				}
+
+				return conn, nil
+			},
+		}
+		t.Cleanup(tr.CloseIdleConnections)
+
+		req, err := http.NewRequestWithContext(t.Context(), http.MethodGet, "http://example.com/stream", nil)
+		require.NoError(t, err)
+
+		for key, vals := range extraHeaders {
+			req.Header[key] = vals
+		}
+
+		resp, err := tr.RoundTrip(req)
+		require.NoError(t, err)
+
+		body, readErr := io.ReadAll(resp.Body)
+		_ = resp.Body.Close()
+
+		cancel()
+		_ = clientConn.Close()
+		_ = serverConn.Close()
+		<-serveDone
+
+		return http2RunResult{
+			zlogOut:    zlogBuf.String(),
+			slogOut:    slogBuf.String(),
+			panicCount: recorder.panicHits.Load(),
+			body:       body,
+			readErr:    readErr,
+		}
+	}
+
+	newDroppingBackend := func(t *testing.T) *url.URL {
+		t.Helper()
+
+		backend := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			w.Header().Set("Content-Type", "text/plain")
+			w.WriteHeader(http.StatusOK)
+			_, _ = w.Write([]byte("partial"))
+			http.NewResponseController(w).Flush()
+
+			conn, _, hijackErr := http.NewResponseController(w).Hijack()
+			if hijackErr == nil {
+				_ = conn.Close()
+			}
+		}))
+		t.Cleanup(backend.Close)
+
+		target, err := url.Parse(backend.URL)
+		require.NoError(t, err)
+
+		return target
+	}
+
+	t.Run("ReverseProxy mid-body backend drop resets stream without error log", func(t *testing.T) {
+		t.Parallel()
+
+		target := newDroppingBackend(t)
+		rp := &httputil.ReverseProxy{
+			Rewrite:   func(r *httputil.ProxyRequest) { r.SetURL(target) },
+			Transport: &http.Transport{},
+		}
+
+		res := runHTTP2Case(t, rp, nil)
+
+		require.Error(t, res.readErr, "aborted HTTP/2 stream must fail with RST_STREAM, not clean EOF")
+		assert.Equal(t, []byte("partial"), res.body)
+		assert.Zero(t, res.panicCount, "routine http.ErrAbortHandler must not increment PanicRecorder")
+		assert.Empty(t, res.slogOut, "routine http.ErrAbortHandler must not emit slog panic trace")
+		assert.NotContains(t, res.zlogOut, `"level":"error"`,
+			"cloudflared HTTP2Connection must not emit ERR logs on routine client/backend aborts: %s", res.zlogOut)
+		assert.NotContains(t, res.zlogOut, "failed to serve incoming request")
+	})
+
+	t.Run("upgrade-flagged ReverseProxy mid-body backend drop resets stream without error log", func(t *testing.T) {
+		t.Parallel()
+
+		target := newDroppingBackend(t)
+		rp := &httputil.ReverseProxy{
+			Rewrite:   func(r *httputil.ProxyRequest) { r.SetURL(target) },
+			Transport: &http.Transport{},
+		}
+
+		upgradeHeaders := http.Header{
+			connection.InternalUpgradeHeader: []string{connection.WebsocketUpgrade},
+		}
+		res := runHTTP2Case(t, rp, upgradeHeaders)
+
+		require.Error(t, res.readErr, "aborted HTTP/2 upgrade-path stream must fail with RST_STREAM, not clean EOF")
+		assert.Equal(t, []byte("partial"), res.body)
+		assert.Zero(t, res.panicCount)
+		assert.Empty(t, res.slogOut)
+		assert.NotContains(t, res.zlogOut, `"level":"error"`,
+			"cloudflared HTTP2Connection must not emit ERR logs on upgrade-branch aborts: %s", res.zlogOut)
+		assert.NotContains(t, res.zlogOut, "failed to serve incoming request")
+	})
+
+	t.Run("real mid-body handler panic logs and resets stream", func(t *testing.T) {
+		t.Parallel()
+
+		handler := http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			w.WriteHeader(http.StatusOK)
+			_, _ = w.Write([]byte("partial"))
+			http.NewResponseController(w).Flush()
+
+			panic("boom mid-body")
+		})
+
+		res := runHTTP2Case(t, handler, nil)
+
+		require.Error(t, res.readErr, "real mid-body panic must reset the HTTP/2 stream")
+		assert.Equal(t, int32(1), res.panicCount)
+		assert.Contains(t, res.slogOut, "boom mid-body")
+		assert.Contains(t, res.zlogOut, "failed to serve incoming request")
+		assert.Contains(t, res.zlogOut, "panic in request handler")
+	})
 }
 
 // TestGatewayOriginProxy_ProxyHTTP_RealPanicIsLogged is the other half: the
@@ -1083,6 +1537,8 @@ func TestGatewayOriginProxy_ProxyHTTP_ErrorsAreConstantSentinels(t *testing.T) {
 		"error":  errSecretPanic,
 	}
 
+	wrappedAbortWithSecret := fmt.Errorf("%w: %w", errSecretPanic, http.ErrAbortHandler)
+
 	panicAfterStatus := func(value any) http.HandlerFunc {
 		return func(w http.ResponseWriter, _ *http.Request) {
 			w.WriteHeader(http.StatusOK)
@@ -1112,6 +1568,7 @@ func TestGatewayOriginProxy_ProxyHTTP_ErrorsAreConstantSentinels(t *testing.T) {
 		writer    func(t *testing.T) connection.ResponseWriter
 		websocket bool
 		nilTraced bool
+		values    map[string]any
 	}{
 		{
 			name:      "nil traced request, plain",
@@ -1150,10 +1607,38 @@ func TestGatewayOriginProxy_ProxyHTTP_ErrorsAreConstantSentinels(t *testing.T) {
 				return &hijackableWriter{strictStatusWriter: newStrictStatusWriter(t)}
 			},
 		},
+		{
+			name:    "abort before status without server context",
+			handler: panicAtOnce,
+			writer:  func(*testing.T) connection.ResponseWriter { return newTestResponseWriter() },
+			values:  map[string]any{"abort": http.ErrAbortHandler, "wrappedAbort": wrappedAbortWithSecret},
+		},
+		{
+			name:    "abort after status without server context",
+			handler: panicAfterStatus,
+			writer: func(t *testing.T) connection.ResponseWriter {
+				t.Helper()
+
+				return newStrictStatusWriter(t)
+			},
+			values: map[string]any{"abort": http.ErrAbortHandler, "wrappedAbort": wrappedAbortWithSecret},
+		},
+		{
+			name:      "abort on upgrade branch without server context",
+			handler:   panicAtOnce,
+			writer:    func(*testing.T) connection.ResponseWriter { return newTestResponseWriter() },
+			websocket: true,
+			values:    map[string]any{"abort": http.ErrAbortHandler, "wrappedAbort": wrappedAbortWithSecret},
+		},
 	}
 
 	for _, tt := range tests {
-		for kind, value := range panicValues {
+		values := panicValues
+		if tt.values != nil {
+			values = tt.values
+		}
+
+		for kind, value := range values {
 			t.Run(tt.name+"/"+kind, func(t *testing.T) {
 				t.Parallel()
 

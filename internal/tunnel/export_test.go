@@ -4,5 +4,5 @@ package tunnel
 // external tests can pin that nothing else reaches cloudflared. The list is
 // maintained by hand: a new sentinel returned from ProxyHTTP goes here too.
 func ProxyHTTPSentinelsForTest() []error {
-	return []error{errNilTracedRequest, errHandlerPanic}
+	return []error{errNilTracedRequest, errHandlerPanic, errHandlerAborted}
 }
