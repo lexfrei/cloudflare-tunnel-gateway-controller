@@ -879,12 +879,7 @@ func pushPartitionsConcurrently(
 					params.routeSyncer.ClusterDomain, params.routeSyncer.ProxyConfigAPIPort)}
 			}
 
-			plan := &listenerFilterPlan{sealed: partition.Sealed}
-			if partition.Exclusive {
-				plan.chainGateway = partition.Gateway
-			}
-
-			partitionCtx := withListenerFilterPlan(ctx, plan)
+			partitionCtx := withListenerFilterPlan(ctx, partition.listenerFilterPlan())
 
 			results[i].diags, results[i].err = params.proxySyncer.syncPartition(partitionCtx, syncResult.ConfigVersion,
 				key, authToken, endpoints, httpRoutePtrs(partition.HTTPRoutes), grpcRoutePtrs(partition.GRPCRoutes),
@@ -1192,14 +1187,28 @@ func (s *RouteSyncer) SyncAllRoutes(ctx context.Context) (ctrl.Result, *SyncResu
 	// of rebuilding it per route (issue #332).
 	views := newListenerViewCache(s.Client, s.ViewStore)
 
+	// Partition by data plane (#479): the shared plane plus one partition per
+	// Gateway with a dedicated proxy + tunnel. Partition membership IS the
+	// isolation guarantee — each tunnel document below sees only its
+	// partition's routes. Resolved before binding, because the tunnel claims
+	// decide whether a filtered listener admits routes; it reads no route.
+	infra, err := s.resolveInfraGateways(ctx)
+	if err != nil {
+		return ctrl.Result{RequeueAfter: apiErrorRequeueDelay, Priority: new(priorityRoute)}, s.buildResultForError(ctx), err
+	}
+
+	s.applyPlaneRefusals(ctx, infra, resolvedConfig)
+
+	bindCtx := withListenerFilterPlan(ctx, &listenerFilterPlan{exclusive: infra.exclusive})
+
 	// Collect all relevant HTTPRoutes with binding validation
-	httpResult, err := s.getRelevantHTTPRoutes(ctx, views)
+	httpResult, err := s.getRelevantHTTPRoutes(bindCtx, views)
 	if err != nil {
 		return ctrl.Result{}, nil, errors.Wrap(err, "failed to list httproutes")
 	}
 
 	// Collect all relevant GRPCRoutes with binding validation
-	grpcResult, err := s.getRelevantGRPCRoutes(ctx, views)
+	grpcResult, err := s.getRelevantGRPCRoutes(bindCtx, views)
 	if err != nil {
 		return ctrl.Result{}, nil, errors.Wrap(err, "failed to list grpcroutes")
 	}
@@ -1218,17 +1227,6 @@ func (s *RouteSyncer) SyncAllRoutes(ctx context.Context) (ctrl.Result, *SyncResu
 	// left moves to rejected, so it is neither served there nor reported as
 	// accepted.
 	resolveCrossTypeConflicts(httpResult, grpcResult)
-
-	// Partition by data plane (#479): the shared plane plus one partition per
-	// Gateway with a dedicated proxy + tunnel. Partition membership IS the
-	// isolation guarantee — each tunnel document below sees only its
-	// partition's routes.
-	infra, err := s.resolveInfraGateways(ctx)
-	if err != nil {
-		return ctrl.Result{RequeueAfter: apiErrorRequeueDelay, Priority: new(priorityRoute)}, s.buildResultForError(ctx), err
-	}
-
-	s.applyPlaneRefusals(ctx, infra, resolvedConfig)
 
 	partitions := partitionRoutes(httpResult, grpcResult, infra)
 
@@ -2252,7 +2250,9 @@ func (s *RouteSyncer) bindOneParent(
 		Port:        ref.Port,
 	}
 
-	binding, err := resolveRouteParentBinding(ctx, s.Client, s.bindingValidator.WithListenerHostnamePolicy(s.HostnameOwnership), s.ControllerName, ref, routeNamespace, routeInfo, views)
+	validator := servingValidator(ctx, s.bindingValidator.WithListenerHostnamePolicy(s.HostnameOwnership))
+
+	binding, err := resolveRouteParentBinding(ctx, s.Client, validator, s.ControllerName, ref, routeNamespace, routeInfo, views)
 	if err != nil {
 		route := routeNamespace + "/" + routeName
 		level := s.logRepeats.Level(fmt.Sprintf("%s %s/%d", kind, route, refIdx), err.Error(), slog.LevelError)

@@ -108,7 +108,7 @@ func withEffectiveHostnames(
 	}
 
 	views = views.orNew(cli)
-	validator := routebinding.NewValidator(cli).WithListenerHostnamePolicy(policy)
+	validator := servingValidator(ctx, routebinding.NewValidator(cli).WithListenerHostnamePolicy(policy))
 	out := make([]*gatewayv1.HTTPRoute, 0, len(routes))
 	attached := make(routeListeners, len(routes))
 
@@ -184,7 +184,7 @@ func withEffectiveHostnamesGRPC(
 	}
 
 	views = views.orNew(cli)
-	validator := routebinding.NewValidator(cli).WithListenerHostnamePolicy(policy)
+	validator := servingValidator(ctx, routebinding.NewValidator(cli).WithListenerHostnamePolicy(policy))
 	out := make([]*gatewayv1.GRPCRoute, 0, len(routes))
 	attached := make(routeListeners, len(routes))
 

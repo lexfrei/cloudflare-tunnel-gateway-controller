@@ -1559,8 +1559,8 @@ func (r *GatewayReconciler) SetupWithManager(mgr ctrl.Manager) error {
 	}
 
 	//nolint:wrapcheck // controller-runtime builder pattern
-	return r.watchNamespaceLabels(ctrl.NewControllerManagedBy(mgr).
-		For(&gatewayv1.Gateway{})).
+	return r.watchFilteredListenerTunnels(r.watchNamespaceLabels(ctrl.NewControllerManagedBy(mgr).
+		For(&gatewayv1.Gateway{}))).
 		// Watch GatewayClass for parametersRef changes
 		Watches(
 			&gatewayv1.GatewayClass{},
@@ -1588,17 +1588,6 @@ func (r *GatewayReconciler) SetupWithManager(mgr ctrl.Manager) error {
 			&gatewayv1.Gateway{},
 			r.classConflictHandler(),
 			builder.WithPredicates(predicate.GenerationChangedPredicate{}),
-		).
-		// A filtered listener's verdict depends on whether its Gateway is alone
-		// on its tunnel, which any other Gateway or GatewayConfig can change.
-		Watches(
-			&gatewayv1.Gateway{},
-			handler.EnqueueRequestsFromMapFunc(r.filteredListenerGateways),
-			builder.WithPredicates(predicate.GenerationChangedPredicate{}),
-		).
-		Watches(
-			&v1alpha1.GatewayConfig{},
-			handler.EnqueueRequestsFromMapFunc(r.filteredListenerGateways),
 		).
 		// Watch GatewayConfig (per-Gateway data planes) so an edit that does
 		// not change the rendered Deployment still refreshes the Gateway's

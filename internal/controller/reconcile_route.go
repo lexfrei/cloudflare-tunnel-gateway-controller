@@ -212,7 +212,7 @@ func routeWatches(params *routeControllerSetupParams) []routeWatch {
 			// attach through a ListenerSet has none.
 			object: &gatewayv1.Gateway{},
 			handler: handler.EnqueueRequestsFromMapFunc(
-				managedGatewayRoutes(params.k8sClient, params.controllerName, params.getAllRelevantRoutes)),
+				managedGatewayRoutes(params.k8sClient, params.controllerName, params.getAllRelevantRoutes, params.getRoutesHoldingOwnStatus)),
 			predicates: []predicate.Predicate{gatewayVerdictChanged()},
 		},
 		{
@@ -243,21 +243,9 @@ func routeWatches(params *routeControllerSetupParams) []routeWatch {
 			handler:    handler.EnqueueRequestsFromMapFunc(params.findRoutesForRefGrant),
 			predicates: generationChanged,
 		},
-		{
-			// A filtered Gateway listener's chain is built in the route sync
-			// and resolves its authorization Service through these objects,
-			// which no route references.
-			object: &gatewayv1beta1.ReferenceGrant{},
-			handler: handler.EnqueueRequestsFromMapFunc(
-				listenerChainInputRoutes(params.k8sClient, params.controllerName, params.getAllRelevantRoutes)),
-			predicates: generationChanged,
-		},
-		{
-			object: &corev1.Service{},
-			handler: handler.EnqueueRequestsFromMapFunc(
-				listenerChainInputRoutes(params.k8sClient, params.controllerName, params.getAllRelevantRoutes)),
-		},
 	}
+
+	watches = append(watches, listenerChainWatches(params)...)
 
 	if params.watchNamespaceLabels {
 		watches = append(watches, routeWatch{
@@ -324,15 +312,18 @@ func conditionVerdicts(conditions []metav1.Condition) map[string]string {
 }
 
 // managedGatewayRoutes enqueues the relevant routes when a Gateway of one of
-// this controller's classes changes; any one of them runs the full sync.
-func managedGatewayRoutes(cli client.Client, controllerName string, getAll RequestsFunc) handler.MapFunc {
+// this controller's classes changes; any one of them runs the full sync. The
+// routes carrying this controller's status are enqueued too: the relevant set
+// is chosen by binding, which reads the verdicts that just changed, so a route
+// the change detached may no longer be in it.
+func managedGatewayRoutes(cli client.Client, controllerName string, getAll, getHoldingOwnStatus RequestsFunc) handler.MapFunc {
 	return func(ctx context.Context, obj client.Object) []reconcile.Request {
 		gateway, ok := obj.(*gatewayv1.Gateway)
 		if !ok || !isGatewayManagedByController(ctx, cli, gateway, controllerName) {
 			return nil
 		}
 
-		return getAll(ctx)
+		return append(getAll(ctx), getHoldingOwnStatus(ctx)...)
 	}
 }
 
@@ -437,4 +428,21 @@ func clusterTrustBundleRouteWatches(params *routeControllerSetupParams) []routeW
 			return params.getAllRelevantRoutes(ctx)
 		}),
 	}}
+}
+
+// listenerChainWatches wake the route sync for the objects a filtered Gateway
+// listener's chain resolves its authorization Service through: the chain is
+// built in the route sync, and no route references them.
+func listenerChainWatches(params *routeControllerSetupParams) []routeWatch {
+	inputs := handler.EnqueueRequestsFromMapFunc(
+		listenerChainInputRoutes(params.k8sClient, params.controllerName, params.getAllRelevantRoutes))
+
+	return []routeWatch{
+		{
+			object:     &gatewayv1beta1.ReferenceGrant{},
+			handler:    inputs,
+			predicates: []predicate.Predicate{predicate.GenerationChangedPredicate{}},
+		},
+		{object: &corev1.Service{}, handler: inputs},
+	}
 }

@@ -39,6 +39,12 @@ func filteredIsolationGateway(accepted metav1.ConditionStatus) *gatewayv1.Gatewa
 	return gateway
 }
 
+// aloneOnItsTunnel is the plan of the plane of a Gateway the tunnel claims
+// show alone on its tunnel.
+func aloneOnItsTunnel(gateway *gatewayv1.Gateway) *listenerFilterPlan {
+	return &listenerFilterPlan{chainGateway: gateway, exclusive: map[string]bool{gateway.Namespace + "/" + gateway.Name: true}}
+}
+
 func ruleThrough(t *testing.T, cfg *proxy.Config, listener proxy.Listener) *proxy.RouteRule {
 	t.Helper()
 
@@ -65,7 +71,7 @@ func TestProxySyncer_ListenerChainOnTheChainGateway(t *testing.T) {
 	gateway := filteredIsolationGateway(metav1.ConditionTrue)
 	syncer := NewProxySyncer("cluster.local", "token", "", isolationClient(t, gateway), nil)
 
-	ctx := withListenerFilterPlan(context.Background(), &listenerFilterPlan{chainGateway: gateway})
+	ctx := withListenerFilterPlan(context.Background(), aloneOnItsTunnel(gateway))
 	cfg := syncer.buildProxyConfig(ctx, []*gatewayv1.HTTPRoute{
 		isolationRoute("guarded", "abc-foo"), isolationRoute("wild", "wildcard"),
 	}, nil, nil, nil, clientCertParents{})
@@ -91,14 +97,16 @@ func TestProxySyncer_ListenerChainOnTheChainGateway(t *testing.T) {
 
 // TestProxySyncer_GuardedRuleWithoutChainGateway pins that a rule attached
 // through a filtered listener is guarded on every plane, also one that runs
-// no chain, so it answers 500 there instead of being served unfiltered.
+// no chain for that listener, so it answers 500 there instead of being served
+// unfiltered.
 func TestProxySyncer_GuardedRuleWithoutChainGateway(t *testing.T) {
 	t.Parallel()
 
 	gateway := filteredIsolationGateway(metav1.ConditionTrue)
 	syncer := NewProxySyncer("cluster.local", "token", "", isolationClient(t, gateway), nil)
 
-	cfg := syncer.buildProxyConfig(context.Background(), []*gatewayv1.HTTPRoute{isolationRoute("guarded", "abc-foo")},
+	ctx := withListenerFilterPlan(context.Background(), &listenerFilterPlan{exclusive: map[string]bool{filteredGatewayKey: true}})
+	cfg := syncer.buildProxyConfig(ctx, []*gatewayv1.HTTPRoute{isolationRoute("guarded", "abc-foo")},
 		nil, nil, nil, clientCertParents{})
 
 	assert.Empty(t, cfg.ListenerChains)
@@ -117,25 +125,26 @@ func TestProxySyncer_ChainGatewayWithoutRoutesCarriesItsListeners(t *testing.T) 
 	gateway := filteredIsolationGateway(metav1.ConditionTrue)
 	syncer := NewProxySyncer("cluster.local", "token", "", isolationClient(t, gateway), nil)
 
-	ctx := withListenerFilterPlan(context.Background(), &listenerFilterPlan{chainGateway: gateway})
+	ctx := withListenerFilterPlan(context.Background(), aloneOnItsTunnel(gateway))
 	cfg := syncer.buildProxyConfig(ctx, nil, nil, nil, nil, clientCertParents{})
 
 	assert.Contains(t, cfg.GatewayListeners[filteredGatewayKey], guardedProxyListener)
 	assert.Len(t, cfg.ListenerChains[filteredGatewayKey], 1)
 }
 
-// TestProxySyncer_ChainForAListenerTheStatusRefuses pins that a filtered
-// listener the Gateway's status does not accept gets no chain.
-func TestProxySyncer_ChainForAListenerTheStatusRefuses(t *testing.T) {
+// TestProxySyncer_ChainIgnoresTheListenerStatus pins that the chain plane's
+// filtered listener gets its chain from the tunnel claims alone: a status that
+// refuses the listener changes nothing on the serving path.
+func TestProxySyncer_ChainIgnoresTheListenerStatus(t *testing.T) {
 	t.Parallel()
 
 	gateway := filteredIsolationGateway(metav1.ConditionFalse)
 	syncer := NewProxySyncer("cluster.local", "token", "", isolationClient(t, gateway), nil)
 
-	ctx := withListenerFilterPlan(context.Background(), &listenerFilterPlan{chainGateway: gateway})
+	ctx := withListenerFilterPlan(context.Background(), aloneOnItsTunnel(gateway))
 	cfg := syncer.buildProxyConfig(ctx, nil, nil, nil, nil, clientCertParents{})
 
-	assert.Empty(t, cfg.ListenerChains[filteredGatewayKey])
+	assert.Len(t, cfg.ListenerChains[filteredGatewayKey], 1)
 }
 
 // TestProxySyncer_ChainThatCannotBeBuiltAnswers500 pins that a filtered
@@ -154,7 +163,7 @@ func TestProxySyncer_ChainThatCannotBeBuiltAnswers500(t *testing.T) {
 
 	syncer := NewProxySyncer("cluster.local", "token", "", isolationClient(t, gateway), nil)
 
-	ctx := withListenerFilterPlan(context.Background(), &listenerFilterPlan{chainGateway: gateway})
+	ctx := withListenerFilterPlan(context.Background(), aloneOnItsTunnel(gateway))
 	cfg := syncer.buildProxyConfig(ctx, nil, nil, nil, nil, clientCertParents{})
 
 	require.Len(t, cfg.ListenerChains[filteredGatewayKey], 1)

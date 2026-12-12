@@ -6,12 +6,16 @@ import (
 
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"sigs.k8s.io/controller-runtime/pkg/builder"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/handler"
+	"sigs.k8s.io/controller-runtime/pkg/predicate"
 	"sigs.k8s.io/controller-runtime/pkg/reconcile"
 	gatewayv1 "sigs.k8s.io/gateway-api/apis/v1"
 	gatewayv1beta1 "sigs.k8s.io/gateway-api/apis/v1beta1"
 
+	"github.com/lexfrei/cloudflare-tunnel-gateway-controller/api/v1alpha1"
+	"github.com/lexfrei/cloudflare-tunnel-gateway-controller/internal/logging"
 	"github.com/lexfrei/cloudflare-tunnel-gateway-controller/internal/routebinding"
 )
 
@@ -114,18 +118,28 @@ func listenerWasAccepted(gateway *gatewayv1.Gateway, name gatewayv1.SectionName)
 // its tunnel depends on every other Gateway's claim, in any namespace and
 // under any GatewayConfig, and none of those writes the Gateway itself.
 func (r *GatewayReconciler) filteredListenerGateways(ctx context.Context, _ client.Object) []reconcile.Request {
+	var gateways gatewayv1.GatewayList
+	if err := r.List(ctx, &gateways); err != nil {
+		logging.FromContext(ctx).Warn("failed to list Gateways for filtered listeners", "error", err)
+
+		return nil
+	}
+
+	classNames, err := managedClassNames(ctx, r.Client, r.ControllerName)
+	if err != nil {
+		logging.FromContext(ctx).Warn("failed to get managed class names for filtered listeners", "error", err)
+
+		return nil
+	}
+
 	var requests []reconcile.Request
 
-	for _, request := range r.getAllManagedGateways(ctx) {
-		var gateway gatewayv1.Gateway
-		if err := r.Get(ctx, request.NamespacedName, &gateway); err != nil {
-			continue
-		}
+	for idx := range gateways.Items {
+		gateway := &gateways.Items[idx]
 
-		if slices.ContainsFunc(gateway.Spec.Listeners, func(listener gatewayv1.Listener) bool {
-			return routebinding.ListenerFiltersSet(listener.Filters)
-		}) {
-			requests = append(requests, request)
+		if classNames[string(gateway.Spec.GatewayClassName)] && slices.ContainsFunc(gateway.Spec.Listeners,
+			func(listener gatewayv1.Listener) bool { return routebinding.ListenerFiltersSet(listener.Filters) }) {
+			requests = append(requests, reconcile.Request{NamespacedName: client.ObjectKeyFromObject(gateway)})
 		}
 	}
 
@@ -189,4 +203,20 @@ func listenerChainReads(gateway *gatewayv1.Gateway, obj client.Object) bool {
 	}
 
 	return false
+}
+
+// watchFilteredListenerTunnels adds the watches behind a filtered listener's
+// verdict: whether its Gateway is alone on its tunnel can change with any
+// other Gateway or any GatewayConfig.
+func (r *GatewayReconciler) watchFilteredListenerTunnels(bldr *builder.Builder) *builder.Builder {
+	return bldr.
+		Watches(
+			&gatewayv1.Gateway{},
+			handler.EnqueueRequestsFromMapFunc(r.filteredListenerGateways),
+			builder.WithPredicates(predicate.GenerationChangedPredicate{}),
+		).
+		Watches(
+			&v1alpha1.GatewayConfig{},
+			handler.EnqueueRequestsFromMapFunc(r.filteredListenerGateways),
+		)
 }

@@ -21,12 +21,21 @@ type listenerFilterPlan struct {
 	chainGateway *gatewayv1.Gateway
 	// sealed are the routes this plane answers 500 for; see sealedRoute.
 	sealed []sealedRoute
+	// exclusive is the tunnel claims' verdict per Gateway. Every binding on
+	// the serving path decides filtered listeners by it, never by status.
+	exclusive map[string]bool
 }
 
 type listenerFilterPlanKey struct{}
 
 func withListenerFilterPlan(ctx context.Context, plan *listenerFilterPlan) context.Context {
 	return context.WithValue(ctx, listenerFilterPlanKey{}, plan)
+}
+
+// servingValidator makes v decide filtered listeners by the tunnel claims of
+// ctx's plan; without a plan no Gateway counts as alone on its tunnel.
+func servingValidator(ctx context.Context, v *routebinding.Validator) *routebinding.Validator {
+	return v.WithExclusiveGateways(listenerFilterPlanFrom(ctx).exclusive)
 }
 
 func listenerFilterPlanFrom(ctx context.Context) *listenerFilterPlan {
@@ -81,8 +90,9 @@ func (s *ProxySyncer) carryGatewayListeners(ctx context.Context, cfg *proxy.Conf
 	cfg.GatewayListeners[key] = listeners
 }
 
-// listenerChains converts the chain of every filtered listener the Gateway's
-// status accepts. A chain that cannot be built this sync answers 500.
+// listenerChains converts the chain of every filtered listener of the
+// Gateway, which the tunnel claims show alone on its tunnel, whose filters the
+// proxy can run. A chain that cannot be built this sync answers 500.
 func (s *ProxySyncer) listenerChains(ctx context.Context, gateway *gatewayv1.Gateway) []proxy.ListenerChain {
 	key := gateway.Namespace + "/" + gateway.Name
 	clientCert := s.gatewayCertLoader(ctx, client.ObjectKeyFromObject(gateway))
@@ -91,7 +101,7 @@ func (s *ProxySyncer) listenerChains(ctx context.Context, gateway *gatewayv1.Gat
 
 	for idx := range gateway.Spec.Listeners {
 		listener := &gateway.Spec.Listeners[idx]
-		if !routebinding.ListenerFiltersSet(listener.Filters) || !routebinding.FilteredListenerAccepted(gateway, listener.Name) {
+		if routebinding.UnsupportedListenerFilter(listener.Filters) != "" || !routebinding.ListenerFiltersSet(listener.Filters) {
 			continue
 		}
 

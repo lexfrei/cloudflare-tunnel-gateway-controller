@@ -623,8 +623,18 @@ func TestApplyTunnelOwnership_RecordsWhoIsAloneOnItsTunnel(t *testing.T) {
 	assert.False(t, infra.exclusive["team-a/second"])
 
 	exclusive := make(map[string]bool)
+
 	for _, partition := range partitionRoutes(&httpRouteResult{}, &grpcRouteResult{}, infra) {
 		exclusive[partition.Key] = partition.Exclusive
+
+		plan := partition.listenerFilterPlan()
+		assert.Equal(t, infra.exclusive, plan.exclusive, "every plane binds by the same claims")
+
+		if partition.Exclusive {
+			assert.Same(t, partition.Gateway, plan.chainGateway)
+		} else {
+			assert.Nil(t, plan.chainGateway, partition.Key)
+		}
 	}
 
 	assert.Equal(t, map[string]bool{sharedPartitionKey: false, "team-a/alone": true, "team-a/first": false, "team-a/second": false},

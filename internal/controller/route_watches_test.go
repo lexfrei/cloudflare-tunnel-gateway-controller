@@ -296,6 +296,10 @@ func TestRouteWatches_GatewayClassUpdateReachesQueue(t *testing.T) {
 		"the class status write that follows every class reconcile enqueues nothing")
 }
 
+// verdictFlipRequests is what a Gateway verdict change enqueues: the full
+// relevant set and the routes holding this controller's status.
+var verdictFlipRequests = []reconcile.Request{watchTestRoute, watchOwnStatusRoute}
+
 // TestRouteWatches_GatewayConditionFlipReachesQueue pins that a Gateway status
 // verdict change wakes the routes. A refusal that clears, or a data plane that
 // goes away, flips the Gateway's conditions without touching its spec. The
@@ -325,12 +329,12 @@ func TestRouteWatches_GatewayConditionFlipReachesQueue(t *testing.T) {
 	accepted := gateway(ours, 4, metav1.ConditionTrue, "Accepted", 1)
 	refused := gateway(ours, 4, metav1.ConditionFalse, "InvalidParameters", 1)
 
-	assert.Equal(t, []reconcile.Request{watchTestRoute}, updateReachesQueue(t, refused, accepted),
+	assert.ElementsMatch(t, verdictFlipRequests, updateReachesQueue(t, refused, accepted),
 		"a refusal clearing must run the full route sync")
-	assert.Equal(t, []reconcile.Request{watchTestRoute}, updateReachesQueue(t, accepted, refused),
+	assert.ElementsMatch(t, verdictFlipRequests, updateReachesQueue(t, accepted, refused),
 		"a Gateway losing its data plane must run the full route sync")
 
-	assert.Equal(t, []reconcile.Request{watchTestRoute},
+	assert.ElementsMatch(t, verdictFlipRequests,
 		updateReachesQueue(t, accepted, gateway(ours, 4, metav1.ConditionFalse, "Accepted", 1)),
 		"a status flip under an unchanged reason is still a verdict change")
 
@@ -357,7 +361,7 @@ func TestRouteWatches_GatewayConditionFlipReachesQueue(t *testing.T) {
 		Type: string(gatewayv1.ListenerConditionAccepted), Status: metav1.ConditionFalse,
 		Reason: ListenerReasonFiltersRequireDedicatedTunnel, ObservedGeneration: 4,
 	}}
-	assert.Equal(t, []reconcile.Request{watchTestRoute}, updateReachesQueue(t, accepted, listenerFlip),
+	assert.ElementsMatch(t, verdictFlipRequests, updateReachesQueue(t, accepted, listenerFlip),
 		"a listener verdict flip under an unchanged Gateway verdict runs the full route sync")
 }
 
@@ -389,8 +393,30 @@ func TestRouteWatches_ListenerVerdictCatchingUpReachesQueue(t *testing.T) {
 		}
 	}
 
-	assert.Equal(t, []reconcile.Request{watchTestRoute}, updateReachesQueue(t, withListener(1), withListener(1, acceptedAt(1))),
+	assert.ElementsMatch(t, verdictFlipRequests, updateReachesQueue(t, withListener(1), withListener(1, acceptedAt(1))),
 		"the first listener verdict runs the route sync")
-	assert.Equal(t, []reconcile.Request{watchTestRoute}, updateReachesQueue(t, withListener(2, acceptedAt(1)), withListener(2, acceptedAt(2))),
+	assert.ElementsMatch(t, verdictFlipRequests, updateReachesQueue(t, withListener(2, acceptedAt(1)), withListener(2, acceptedAt(2))),
 		"a verdict observed at the new generation runs the route sync")
+}
+
+// TestRouteWatches_GatewayVerdictFlipWakesRoutesHoldingOurStatus pins that a
+// Gateway verdict change also wakes the routes that carry this controller's
+// status. The relevant set is chosen by binding, which reads the very
+// verdicts that just changed: a route bound only through a listener that is
+// now refused is no longer in it, and its status would never be rewritten.
+func TestRouteWatches_GatewayVerdictFlipWakesRoutesHoldingOurStatus(t *testing.T) {
+	t.Parallel()
+
+	gateway := func(reason string) *gatewayv1.Gateway {
+		return &gatewayv1.Gateway{
+			ObjectMeta: metav1.ObjectMeta{Name: "edge", Namespace: "default", Generation: 1},
+			Spec:       gatewayv1.GatewaySpec{GatewayClassName: "cloudflare-tunnel"},
+			Status: gatewayv1.GatewayStatus{Listeners: []gatewayv1.ListenerStatus{{Name: "http", Conditions: []metav1.Condition{{
+				Type: string(gatewayv1.ListenerConditionAccepted), Status: metav1.ConditionFalse, Reason: reason, ObservedGeneration: 1,
+			}}}}},
+		}
+	}
+
+	assert.Contains(t, updateReachesQueue(t, gateway("Accepted"), gateway(ListenerReasonFiltersRequireDedicatedTunnel)),
+		watchOwnStatusRoute)
 }
