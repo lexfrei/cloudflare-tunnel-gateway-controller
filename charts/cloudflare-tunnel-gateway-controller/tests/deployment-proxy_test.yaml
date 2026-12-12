@@ -253,6 +253,38 @@ tests:
             mountPath: /etc/cf-proxy/tunnel-token
             readOnly: true
 
+  # A Secret name or key YAML reads as a number or a boolean must still render
+  # as a string, or the apiserver cannot decode the object. isType pins the
+  # type: an equal assertion would also accept the bare integer 123.
+  - it: should render a numeric token Secret name and a boolean-looking key as strings in the env form
+    set:
+      proxy:
+        tunnelTokenSecretRef:
+          name: "123"
+          key: "true"
+    asserts:
+      - isType:
+          path: spec.template.spec.containers[0].env[?(@.name == "TUNNEL_TOKEN")].valueFrom.secretKeyRef.name
+          type: string
+      - isType:
+          path: spec.template.spec.containers[0].env[?(@.name == "TUNNEL_TOKEN")].valueFrom.secretKeyRef.key
+          type: string
+
+  - it: should render a numeric token Secret name and a boolean-looking key as strings in the file form
+    set:
+      proxy:
+        tunnelTokenFromFile: true
+        tunnelTokenSecretRef:
+          name: "123"
+          key: "true"
+    asserts:
+      - isType:
+          path: spec.template.spec.volumes[?(@.name == "tunnel-token")].secret.secretName
+          type: string
+      - isType:
+          path: spec.template.spec.volumes[?(@.name == "tunnel-token")].secret.items[0].key
+          type: string
+
   # Config API TLS has its own volume and mount; with it off, the token file
   # must still render, alone, and nothing of the TLS wiring may linger.
   - it: should render only the token volume, mount and env when tunnelTokenFromFile is set and config API TLS is off
