@@ -7,8 +7,10 @@ import (
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"sigs.k8s.io/controller-runtime/pkg/client"
+	"sigs.k8s.io/controller-runtime/pkg/handler"
 	"sigs.k8s.io/controller-runtime/pkg/reconcile"
 	gatewayv1 "sigs.k8s.io/gateway-api/apis/v1"
+	gatewayv1beta1 "sigs.k8s.io/gateway-api/apis/v1beta1"
 
 	"github.com/lexfrei/cloudflare-tunnel-gateway-controller/internal/routebinding"
 )
@@ -88,7 +90,9 @@ func (r *GatewayReconciler) warnListenerLostTunnel(gateway *gatewayv1.Gateway, n
 }
 
 // listenerWasAccepted reports whether the Gateway's current status, before
-// this reconcile writes it, has the listener Accepted=True.
+// this reconcile writes it, has the listener Accepted=True for the spec being
+// reconciled. A verdict from an earlier generation judged another spec, such
+// as the listener before filters were added, so it does not count.
 func listenerWasAccepted(gateway *gatewayv1.Gateway, name gatewayv1.SectionName) bool {
 	for idx := range gateway.Status.Listeners {
 		if gateway.Status.Listeners[idx].Name != name {
@@ -97,7 +101,7 @@ func listenerWasAccepted(gateway *gatewayv1.Gateway, name gatewayv1.SectionName)
 
 		for _, condition := range gateway.Status.Listeners[idx].Conditions {
 			if condition.Type == string(gatewayv1.ListenerConditionAccepted) {
-				return condition.Status == metav1.ConditionTrue
+				return condition.Status == metav1.ConditionTrue && condition.ObservedGeneration == gateway.Generation
 			}
 		}
 	}
@@ -126,4 +130,63 @@ func (r *GatewayReconciler) filteredListenerGateways(ctx context.Context, _ clie
 	}
 
 	return requests
+}
+
+// listenerChainInputRoutes runs the full route sync when a ReferenceGrant or
+// Service that a managed Gateway's filtered listener chain reads changes: the
+// chain is built in the route sync, and neither object is a route's own
+// reference, so the route watches would otherwise miss it.
+func listenerChainInputRoutes(cli client.Client, controllerName string, getAll RequestsFunc) handler.MapFunc {
+	return func(ctx context.Context, obj client.Object) []reconcile.Request {
+		var gateways gatewayv1.GatewayList
+		if err := cli.List(ctx, &gateways); err != nil {
+			return nil
+		}
+
+		for idx := range gateways.Items {
+			gateway := &gateways.Items[idx]
+			if listenerChainReads(gateway, obj) && isGatewayManagedByController(ctx, cli, gateway, controllerName) {
+				return getAll(ctx)
+			}
+		}
+
+		return nil
+	}
+}
+
+// listenerChainReads reports whether a filtered listener of gateway resolves
+// an authorization backendRef through obj: a ReferenceGrant in the namespace
+// a cross-namespace reference points into, or the Service it names.
+func listenerChainReads(gateway *gatewayv1.Gateway, obj client.Object) bool {
+	for idx := range gateway.Spec.Listeners {
+		filters := gateway.Spec.Listeners[idx].Filters
+		if !routebinding.ListenerFiltersSet(filters) {
+			continue
+		}
+
+		for filterIdx := range filters.Requests {
+			auth := filters.Requests[filterIdx].ExternalAuth
+			if auth == nil {
+				continue
+			}
+
+			namespace := gateway.Namespace
+			if auth.BackendRef.Namespace != nil {
+				namespace = string(*auth.BackendRef.Namespace)
+			}
+
+			switch obj.(type) {
+			case *gatewayv1beta1.ReferenceGrant:
+				if namespace != gateway.Namespace && namespace == obj.GetNamespace() {
+					return true
+				}
+			case *corev1.Service:
+				if namespace == obj.GetNamespace() && string(auth.BackendRef.Name) == obj.GetName() {
+					return true
+				}
+			}
+		}
+	}
+
+	return false
 }

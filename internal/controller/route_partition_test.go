@@ -588,3 +588,45 @@ func quotaClaimsFrom(infra *infraGateways, broken ...dataPlaneClaim) []dataPlane
 
 	return append(claims, broken...)
 }
+
+// TestApplyTunnelOwnership_RecordsWhoIsAloneOnItsTunnel pins that the plane
+// refusals record which dedicated Gateways are alone on their tunnel, and that
+// partitionRoutes hands that verdict to each partition.
+func TestApplyTunnelOwnership_RecordsWhoIsAloneOnItsTunnel(t *testing.T) {
+	t.Parallel()
+
+	const (
+		shared = "22222222-2222-2222-2222-222222222222"
+		own    = "33333333-3333-3333-3333-333333333333"
+	)
+
+	dedicated := func(namespace, name string, age int, tunnel string) *infraGateway {
+		return &infraGateway{
+			gateway:    gatewayWithAge(namespace, name, age),
+			perGateway: &config.PerGatewayConfig{ResolvedConfig: config.ResolvedConfig{TunnelID: tunnel}},
+		}
+	}
+
+	infra := &infraGateways{
+		resolved: map[string]*infraGateway{
+			"team-a/alone":  dedicated("team-a", "alone", 0, own),
+			"team-a/first":  dedicated("team-a", "first", 1, shared),
+			"team-a/second": dedicated("team-a", "second", 2, shared),
+		},
+		broken: map[string]bool{},
+	}
+
+	applyTunnelOwnership(infra, "11111111-1111-1111-1111-111111111111", false, claimsFrom(infra))
+
+	assert.True(t, infra.exclusive["team-a/alone"])
+	assert.False(t, infra.exclusive["team-a/first"])
+	assert.False(t, infra.exclusive["team-a/second"])
+
+	exclusive := make(map[string]bool)
+	for _, partition := range partitionRoutes(&httpRouteResult{}, &grpcRouteResult{}, infra) {
+		exclusive[partition.Key] = partition.Exclusive
+	}
+
+	assert.Equal(t, map[string]bool{sharedPartitionKey: false, "team-a/alone": true, "team-a/first": false, "team-a/second": false},
+		exclusive)
+}

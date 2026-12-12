@@ -6,12 +6,15 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/client-go/tools/events"
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/client"
+	"sigs.k8s.io/controller-runtime/pkg/reconcile"
 	gatewayv1 "sigs.k8s.io/gateway-api/apis/v1"
+	gatewayv1beta1 "sigs.k8s.io/gateway-api/apis/v1beta1"
 
 	"github.com/lexfrei/cloudflare-tunnel-gateway-controller/api/v1alpha1"
 	"github.com/lexfrei/cloudflare-tunnel-gateway-controller/internal/cfmetrics"
@@ -198,4 +201,81 @@ func TestFilteredListenerGatewaysMapper(t *testing.T) {
 	} {
 		assert.Equal(t, []string{"default/pg-gateway"}, requestKeys(reconciler.filteredListenerGateways(context.Background(), event)), name)
 	}
+}
+
+// TestListenerChainInputRoutes pins the route sync's trigger for a listener
+// chain's inputs: a ReferenceGrant in the namespace a filtered listener's
+// backendRef points into, or the Service it names, runs the full route sync,
+// and an unrelated grant or Service does not.
+func TestListenerChainInputRoutes(t *testing.T) {
+	t.Parallel()
+
+	filters := servableListenerFilters()
+	filters.Requests[0].ExternalAuth.BackendRef.Namespace = new(gatewayv1.Namespace("auth"))
+
+	objects := withListenerFilters(perGatewayStatusFixtures(t), filters)
+
+	foreign := objects[0].(*gatewayv1.Gateway).DeepCopy()
+	foreign.Name, foreign.Spec.GatewayClassName = "pg-foreign", "someone-elses-class"
+	foreign.Spec.Listeners[0].Filters = servableListenerFilters()
+	foreign.Spec.Listeners[0].Filters.Requests[0].ExternalAuth.BackendRef.Namespace = new(gatewayv1.Namespace("foreign-auth"))
+
+	fakeClient := setupGatewayFakeClient(append(objects, foreign)...)
+	everything := []reconcile.Request{{NamespacedName: types.NamespacedName{Namespace: "team", Name: "route"}}}
+	mapper := listenerChainInputRoutes(fakeClient, "test-controller", func(context.Context) []reconcile.Request { return everything })
+
+	grant := func(namespace string) client.Object {
+		return &gatewayv1beta1.ReferenceGrant{ObjectMeta: metav1.ObjectMeta{Name: "g", Namespace: namespace}}
+	}
+	service := func(namespace, name string) client.Object {
+		return &corev1.Service{ObjectMeta: metav1.ObjectMeta{Name: name, Namespace: namespace}}
+	}
+
+	assert.Equal(t, everything, mapper(context.Background(), grant("auth")))
+	assert.Equal(t, everything, mapper(context.Background(), service("auth", "authz")))
+	assert.Empty(t, mapper(context.Background(), grant("elsewhere")))
+	assert.Empty(t, mapper(context.Background(), grant("foreign-auth")), "another controller's Gateway runs no chain here")
+	assert.Empty(t, mapper(context.Background(), service("auth", "other")))
+	assert.Empty(t, mapper(context.Background(), service("default", "authz")))
+}
+
+// TestGatewayListenerStatus_AddingFiltersOnTheSharedPlaneRaisesNoEvent pins
+// that the lost-tunnel Warning Event fires only for a listener whose filters
+// were already accepted: adding filters to an accepted unfiltered listener of
+// a shared-plane Gateway is a spec change, refused in status, with no event
+// claiming a tunnel was lost.
+func TestGatewayListenerStatus_AddingFiltersOnTheSharedPlaneRaisesNoEvent(t *testing.T) {
+	t.Parallel()
+
+	objects := perGatewayStatusFixtures(t)
+	objects[0].(*gatewayv1.Gateway).Spec.Infrastructure = nil
+	fakeClient := setupGatewayFakeClient(objects...)
+	recorder := events.NewFakeRecorder(10)
+
+	reconciler := &GatewayReconciler{
+		Client:         fakeClient,
+		Scheme:         fakeClient.Scheme(),
+		ControllerName: "test-controller",
+		ConfigResolver: config.NewResolver(fakeClient, "default", cfmetrics.NewNoopCollector(), verifiedClaims()),
+		ProxyImage:     "ghcr.io/example/proxy:v1",
+		Recorder:       recorder,
+		ViewStore:      newMergeViewStore(),
+	}
+
+	ctx := context.Background()
+	request := ctrl.Request{NamespacedName: types.NamespacedName{Name: "pg-gateway", Namespace: "default"}}
+
+	_, err := reconciler.Reconcile(ctx, request)
+	require.NoError(t, err)
+	drainEvents(recorder)
+
+	var gateway gatewayv1.Gateway
+	require.NoError(t, fakeClient.Get(ctx, request.NamespacedName, &gateway))
+	gateway.Spec.Listeners[0].Filters = servableListenerFilters()
+	gateway.Generation++
+	require.NoError(t, fakeClient.Update(ctx, &gateway))
+
+	_, err = reconciler.Reconcile(ctx, request)
+	require.NoError(t, err)
+	assert.Empty(t, drainEvents(recorder))
 }

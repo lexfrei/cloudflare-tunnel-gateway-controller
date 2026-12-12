@@ -32,6 +32,9 @@ type routePartition struct {
 	// PerGateway carries the resolved tunnel identity, connector token, and
 	// push auth for the dedicated plane; nil for the shared partition.
 	PerGateway *config.PerGatewayConfig
+	// Exclusive is set for a dedicated plane whose Gateway is alone on its
+	// tunnel: only such a plane runs listener filter chains.
+	Exclusive bool
 
 	HTTPRoutes []gatewayv1.HTTPRoute
 	GRPCRoutes []gatewayv1.GRPCRoute
@@ -121,6 +124,10 @@ type infraGateways struct {
 	// reconcile requeued so a newly-joined pod is not stranded configless until
 	// an unrelated event.
 	transient map[string]bool
+	// exclusive names the Gateways alone on their tunnel, by
+	// tunnelownership.Exclusive over the claims the refusals judged. Only
+	// their planes run listener filter chains.
+	exclusive map[string]bool
 	// listed is the managedInfraGateways listing this view was built from.
 	// The plane refusals derive their claim sets from it, so they judge the
 	// same Gateways the partitioner does.
@@ -183,6 +190,8 @@ func applyTunnelOwnership(
 	// others' routes, so it waives the contest — but not the proof: a claim
 	// Cloudflare does not confirm is refused either way.
 	rejections := tunnelownership.Arbitrate(sharedTunnelID, allowSharedTunnels, claims)
+	infra.exclusive = tunnelownership.Exclusive(sharedTunnelID, claims, rejections)
+
 	if len(rejections) == 0 {
 		return
 	}
@@ -475,6 +484,7 @@ func partitionRoutes(
 				Key:        key,
 				Gateway:    &entry.gateway,
 				PerGateway: entry.perGateway,
+				Exclusive:  infra.exclusive[key],
 			}
 		}
 	}

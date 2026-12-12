@@ -879,7 +879,12 @@ func pushPartitionsConcurrently(
 					params.routeSyncer.ClusterDomain, params.routeSyncer.ProxyConfigAPIPort)}
 			}
 
-			results[i].diags, results[i].err = params.proxySyncer.syncPartition(ctx, syncResult.ConfigVersion,
+			partitionCtx := ctx
+			if partition.Exclusive {
+				partitionCtx = withListenerFilterPlan(ctx, &listenerFilterPlan{chainGateway: partition.Gateway})
+			}
+
+			results[i].diags, results[i].err = params.proxySyncer.syncPartition(partitionCtx, syncResult.ConfigVersion,
 				key, authToken, endpoints, httpRoutePtrs(partition.HTTPRoutes), grpcRoutePtrs(partition.GRPCRoutes),
 				syncResult.HTTPFailedRefs, syncResult.GRPCFailedRefs, partition.CertParents)
 

@@ -243,6 +243,20 @@ func routeWatches(params *routeControllerSetupParams) []routeWatch {
 			handler:    handler.EnqueueRequestsFromMapFunc(params.findRoutesForRefGrant),
 			predicates: generationChanged,
 		},
+		{
+			// A filtered Gateway listener's chain is built in the route sync
+			// and resolves its authorization Service through these objects,
+			// which no route references.
+			object: &gatewayv1beta1.ReferenceGrant{},
+			handler: handler.EnqueueRequestsFromMapFunc(
+				listenerChainInputRoutes(params.k8sClient, params.controllerName, params.getAllRelevantRoutes)),
+			predicates: generationChanged,
+		},
+		{
+			object: &corev1.Service{},
+			handler: handler.EnqueueRequestsFromMapFunc(
+				listenerChainInputRoutes(params.k8sClient, params.controllerName, params.getAllRelevantRoutes)),
+		},
 	}
 
 	if params.watchNamespaceLabels {
