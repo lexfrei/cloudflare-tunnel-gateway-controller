@@ -1,4 +1,7 @@
 {{- if .Values.gatewayClassConfig.create }}
+{{- if and (ne (include "cf-tunnel-gw-ctrl.perGatewayPlanesEnabled" .) "true") (dig "perGatewayDataPlanes" "defaultGatewayConfigName" "" .Values.gatewayClassConfig) }}
+{{- fail "gatewayClassConfig.perGatewayDataPlanes.defaultGatewayConfigName gives every Gateway of the class a dedicated data plane, but perGatewayDataPlanes.enabled=false refuses every such Gateway. Clear the default name or set perGatewayDataPlanes.enabled=true." }}
+{{- end }}
 apiVersion: cf.k8s.lex.la/v1alpha1
 kind: GatewayClassConfig
 metadata:

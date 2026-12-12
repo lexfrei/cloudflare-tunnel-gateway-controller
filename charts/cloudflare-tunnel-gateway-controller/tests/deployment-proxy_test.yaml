@@ -198,6 +198,160 @@ tests:
                 name: my-tunnel-secret
                 key: tunnel-token
 
+  - it: should not render a token volume or TUNNEL_TOKEN_FILE by default
+    # proxy.tunnelTokenFromFile is off: the pod template is what proxy images
+    # from before TUNNEL_TOKEN_FILE existed expect. Config API TLS is off here
+    # only so its own volume does not mask the absence of a token one.
+    set:
+      proxy:
+        configAPITLS:
+          enabled: false
+        tunnelTokenSecretRef:
+          name: my-tunnel-secret
+    asserts:
+      - notExists:
+          path: spec.template.spec.volumes
+      - notExists:
+          path: spec.template.spec.containers[0].volumeMounts
+      # any: true matches by name alone, so no TUNNEL_TOKEN_FILE of any value
+      # slips through.
+      - notContains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: TUNNEL_TOKEN_FILE
+          any: true
+
+  # With proxy.tunnelTokenFromFile the connector token is delivered as a
+  # mounted Secret file read via TUNNEL_TOKEN_FILE, never a secretKeyRef env,
+  # which would sit in /proc/<pid>/environ for the pod's whole life.
+  - it: should mount the tunnel token file from the secret when tunnelTokenFromFile is set
+    set:
+      proxy:
+        tunnelTokenFromFile: true
+        tunnelTokenSecretRef:
+          name: my-tunnel-secret
+          key: my-key
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: TUNNEL_TOKEN_FILE
+            value: /etc/cf-proxy/tunnel-token/tunnel-token
+      - contains:
+          path: spec.template.spec.volumes
+          content:
+            name: tunnel-token
+            secret:
+              secretName: my-tunnel-secret
+              items:
+                - key: my-key
+                  path: tunnel-token
+      - contains:
+          path: spec.template.spec.containers[0].volumeMounts
+          content:
+            name: tunnel-token
+            mountPath: /etc/cf-proxy/tunnel-token
+            readOnly: true
+
+  # Config API TLS has its own volume and mount; with it off, the token file
+  # must still render, alone, and nothing of the TLS wiring may linger.
+  - it: should render only the token volume, mount and env when tunnelTokenFromFile is set and config API TLS is off
+    set:
+      proxy:
+        tunnelTokenFromFile: true
+        configAPITLS:
+          enabled: false
+        tunnelTokenSecretRef:
+          name: my-tunnel-secret
+    asserts:
+      - lengthEqual:
+          path: spec.template.spec.volumes
+          count: 1
+      - equal:
+          path: spec.template.spec.volumes[0].name
+          value: tunnel-token
+      - lengthEqual:
+          path: spec.template.spec.containers[0].volumeMounts
+          count: 1
+      - equal:
+          path: spec.template.spec.containers[0].volumeMounts[0]
+          value:
+            name: tunnel-token
+            mountPath: /etc/cf-proxy/tunnel-token
+            readOnly: true
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: TUNNEL_TOKEN_FILE
+            value: /etc/cf-proxy/tunnel-token/tunnel-token
+      - notContains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: PROXY_CONFIG_TLS_CERT_FILE
+          any: true
+      - equal:
+          path: spec.template.spec.containers[0].livenessProbe.httpGet.scheme
+          value: HTTP
+
+  - it: should keep the token and config TLS volumes and mounts distinct when both are on
+    set:
+      proxy:
+        tunnelTokenFromFile: true
+        tunnelTokenSecretRef:
+          name: my-tunnel-secret
+    asserts:
+      - lengthEqual:
+          path: spec.template.spec.volumes
+          count: 2
+      - lengthEqual:
+          path: spec.template.spec.containers[0].volumeMounts
+          count: 2
+      - equal:
+          path: spec.template.spec.volumes[0].name
+          value: tunnel-token
+      - equal:
+          path: spec.template.spec.volumes[1].name
+          value: config-tls
+      - equal:
+          path: spec.template.spec.containers[0].volumeMounts[0].mountPath
+          value: /etc/cf-proxy/tunnel-token
+      - equal:
+          path: spec.template.spec.containers[0].volumeMounts[1].mountPath
+          value: /etc/cf-proxy/config-tls
+
+  - it: should project the default tunnel token key to the fixed file name when tunnelTokenFromFile is set
+    set:
+      proxy:
+        tunnelTokenFromFile: true
+        tunnelTokenSecretRef:
+          name: my-tunnel-secret
+    asserts:
+      - contains:
+          path: spec.template.spec.volumes
+          content:
+            name: tunnel-token
+            secret:
+              secretName: my-tunnel-secret
+              items:
+                - key: tunnel-token
+                  path: tunnel-token
+
+  - it: should never wire the token through the TUNNEL_TOKEN env when tunnelTokenFromFile is set
+    set:
+      proxy:
+        tunnelTokenFromFile: true
+        tunnelTokenSecretRef:
+          name: my-tunnel-secret
+          key: my-key
+    asserts:
+      # any: true matches by name alone, so no TUNNEL_TOKEN of any source
+      # slips through.
+      - notContains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: TUNNEL_TOKEN
+          any: true
+
   - it: should set config API and proxy ports
     set:
       proxy:
