@@ -1,0 +1,188 @@
+name: Conformance (live tunnel)
+
+# The official Gateway API conformance suite against the live test tunnel, run
+# from GitHub's network for a branch of this repository. Started by hand only:
+# the suite holds the shared tunnel for over an hour, and a feature branch has
+# no business filing issues, so nothing here schedules itself or writes back.
+on:
+  workflow_dispatch:
+    inputs:
+      branch:
+        # The copy of this file on the default branch can test a branch cut
+        # before the file existed, which `--ref <branch>` cannot: that runs the
+        # branch's own copy of the workflow.
+        description: Branch of this repository to test (empty = the branch the run was dispatched on)
+        type: string
+        default: ''
+      mode:
+        description: Data-plane mode
+        type: choice
+        options:
+          - shared
+          - per-gateway-planes
+        default: shared
+
+# One literal group for every workflow on the shared test tunnel (see
+# scheduled-e2e.yaml): two runs at once split its traffic between two clusters
+# and both flake. A group holds one running and one pending run, and a newer
+# dispatch cancels the pending one, even when that is a scheduled e2e run.
+concurrency:
+  group: live-test-tunnel
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  conformance:
+    name: Conformance (${{ inputs.mode }})
+    if: github.repository == 'lexfrei/cloudflare-tunnel-gateway-controller'
+    runs-on: ubuntu-latest
+    # Setup takes about 20 minutes; the suite's own go test timeout is 60m
+    # (shared) or 90m (per-gateway-planes).
+    timeout-minutes: 140
+    steps:
+      # Only a name under refs/heads/ of this repository reaches the checkout,
+      # so neither a fork's pull ref nor an arbitrary commit can be named here.
+      - name: Validate branch input
+        env:
+          BRANCH: ${{ inputs.branch }}
+        run: |
+          set -euo pipefail
+          if [[ -n "${BRANCH}" ]] && ! git check-ref-format "refs/heads/${BRANCH}"; then
+            echo "::error::'${BRANCH}' is not a valid branch name"
+            exit 1
+          fi
+
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          ref: ${{ inputs.branch != '' && format('refs/heads/{0}', inputs.branch) || github.sha }}
+          persist-credentials: false
+
+      # The scrub and summary scripts come from this workflow's own commit: a
+      # branch cut before they existed has no copy.
+      - name: Checkout workflow scripts
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          ref: ${{ github.sha }}
+          path: .ci-tools
+          sparse-checkout: |
+            hack/scrub-secrets.sh
+            hack/conformance-summary.sh
+          sparse-checkout-cone-mode: false
+          persist-credentials: false
+
+      # From the tested branch's go.mod rather than a literal: the branch
+      # decides which toolchain its code needs. No cache: a run dispatched
+      # from the default branch saves into the cache scope every branch and
+      # pull request restores from, and the tested branch's code would fill it.
+      - name: Setup Go
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7
+        with:
+          go-version-file: go.mod
+          cache: false
+
+      # Built from source for the same reason as in scheduled-e2e.yaml: the Go
+      # checksum database attests the module contents.
+      - name: Install kind
+        run: |
+          set -euo pipefail
+
+          # renovate: datasource=github-releases depName=kubernetes-sigs/kind
+          KIND_VERSION="v0.33.0"
+
+          for attempt in 1 2 3; do
+            if go install "sigs.k8s.io/kind@${KIND_VERSION}"; then
+              break
+            fi
+            [[ "${attempt}" -lt 3 ]] || exit 1
+            echo "go install failed (attempt ${attempt}); retrying in 5s..."
+            sleep 5
+          done
+          echo "$(go env GOPATH)/bin" >> "$GITHUB_PATH"
+          "$(go env GOPATH)/bin/kind" version
+
+      # One attempt, unlike scheduled-e2e.yaml's two: someone is watching this
+      # run and can re-run it, and an automatic retry would hold the tunnel for
+      # another hour and hide the flake they are trying to judge.
+      #
+      # per-gateway-planes keeps every replica count at one: Cloudflare caps a
+      # tunnel at 25 replicas, every plane registers on the one test tunnel,
+      # and the vendored cloudflared retires a connection slot for good once
+      # the edge answers that the tunnel is at its limit, so overshooting the
+      # cap loses capacity for the rest of the run instead of retrying.
+      #
+      # The job log masks secrets; an artifact does not. Only a copy that has
+      # passed through the scrub reaches the uploaded directory, so a step
+      # killed midway uploads nothing.
+      - name: Setup cluster and run conformance
+        id: suite
+        env:
+          CF_API_TOKEN: ${{ secrets.CF_API_TOKEN }}
+          CF_ACCOUNT_ID: ${{ secrets.CF_ACCOUNT_ID }}
+          CF_TUNNEL_ID: ${{ secrets.CF_TUNNEL_ID }}
+          CF_TUNNEL_TOKEN: ${{ secrets.CF_TUNNEL_TOKEN }}
+          CF_TUNNEL_HOSTNAME: ${{ secrets.CF_TUNNEL_HOSTNAME }}
+          MODE: ${{ inputs.mode }}
+        run: |
+          set -euo pipefail
+          case "${MODE}" in
+            shared) args=(--test) ;;
+            per-gateway-planes) args=(--test --per-gateway-planes) ;;
+            *) echo "::error::unknown mode '${MODE}'"; exit 1 ;;
+          esac
+
+          raw="${RUNNER_TEMP}/conformance-raw"
+          results="${RUNNER_TEMP}/conformance-results"
+          mkdir -p "${raw}" "${results}"
+
+          status=0
+          CONFORMANCE_REPORT_OUTPUT="${raw}/report.yaml" \
+            ./hack/conformance-setup.sh "${args[@]}" 2>&1 | tee "${raw}/conformance.log" || status=$?
+
+          for file in conformance.log report.yaml; do
+            [[ -f "${raw}/${file}" ]] || continue
+            .ci-tools/hack/scrub-secrets.sh "${raw}/${file}" "${results}/${file}" \
+              CF_API_TOKEN CF_ACCOUNT_ID CF_TUNNEL_ID CF_TUNNEL_TOKEN CF_TUNNEL_HOSTNAME
+          done
+          exit "${status}"
+
+      # continue-on-error here and below: the job's result is the suite's, not
+      # the reporting's.
+      - name: Write job summary
+        if: always()
+        continue-on-error: true
+        env:
+          BRANCH: ${{ inputs.branch || github.ref_name }}
+          MODE: ${{ inputs.mode }}
+          OUTCOME: ${{ steps.suite.outcome }}
+        run: |
+          set -euo pipefail
+          {
+            echo "## Conformance: ${MODE}"
+            echo ""
+            echo "Branch \`${BRANCH}\` at \`$(git rev-parse HEAD)\`. Suite step: ${OUTCOME}."
+            echo ""
+            bash .ci-tools/hack/conformance-summary.sh "${RUNNER_TEMP}/conformance-results/conformance.log"
+            echo ""
+            echo "The full log, cluster diagnostics on failure, and the YAML conformance report are in this run's artifact."
+          } >> "${GITHUB_STEP_SUMMARY}"
+
+      - name: Upload log and report
+        if: always()
+        continue-on-error: true
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: conformance-${{ inputs.mode }}-attempt-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/conformance-results/
+          if-no-files-found: warn
+          retention-days: 7
+
+      - name: Cleanup kind clusters
+        if: always()
+        continue-on-error: true
+        run: |
+          for cluster in $(kind get clusters 2>/dev/null | grep '^v2-test' || true); do
+            kind delete cluster --name "${cluster}"
+          done

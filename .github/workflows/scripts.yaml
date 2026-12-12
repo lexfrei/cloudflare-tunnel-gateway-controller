@@ -29,8 +29,15 @@ on:
       - hack/probe-ttlsh.sh
       - hack/release-changelog.sh
       - hack/release-changelog_test.sh
+      - hack/conformance-summary.sh
+      - hack/conformance-summary_test.sh
+      - hack/live-tunnel-workflows_test.sh
+      - hack/scrub-secrets.sh
+      - hack/scrub-secrets_test.sh
       - .github/workflows/pr.yaml
       - .github/workflows/pr-privileged.yaml
+      - .github/workflows/conformance.yaml
+      - .github/workflows/scheduled-e2e.yaml
       # labels.yml is included so the drift-pin tests
       # (TYPE_TO_KIND/SCOPE_TO_AREA/SIZE_BUCKETS ↔ labels.yml) re-run
       # when labels.yml changes. Cost: the reflow job also fires on
@@ -66,8 +73,15 @@ on:
       - hack/probe-ttlsh.sh
       - hack/release-changelog.sh
       - hack/release-changelog_test.sh
+      - hack/conformance-summary.sh
+      - hack/conformance-summary_test.sh
+      - hack/live-tunnel-workflows_test.sh
+      - hack/scrub-secrets.sh
+      - hack/scrub-secrets_test.sh
       - .github/workflows/pr.yaml
       - .github/workflows/pr-privileged.yaml
+      - .github/workflows/conformance.yaml
+      - .github/workflows/scheduled-e2e.yaml
       # labels.yml is included so the drift-pin tests
       # (TYPE_TO_KIND/SCOPE_TO_AREA/SIZE_BUCKETS ↔ labels.yml) re-run
       # when labels.yml changes. Cost: the reflow job also fires on
@@ -188,3 +202,37 @@ jobs:
       # Pins the commit-subject parser both changelog steps in release.yaml call.
       - name: Run release-changelog tests
         run: bash hack/release-changelog_test.sh
+
+  conformance-summary:
+    name: Conformance-summary test
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+
+      # Pins the job summary conformance.yaml writes from the suite's log.
+      - name: Run conformance-summary tests
+        run: bash hack/conformance-summary_test.sh
+
+  scrub-secrets:
+    name: Scrub-secrets test
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+
+      # Pins the scrub conformance.yaml runs on everything it uploads.
+      - name: Run scrub-secrets tests
+        run: bash hack/scrub-secrets_test.sh
+
+  live-tunnel-workflows:
+    name: Live-tunnel workflows guard test
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+
+      # Pins the shared concurrency group, secret scoping and result reporting
+      # of the workflows that run against the live test tunnel.
+      - name: Run live-tunnel workflows guard tests
+        run: bash hack/live-tunnel-workflows_test.sh
