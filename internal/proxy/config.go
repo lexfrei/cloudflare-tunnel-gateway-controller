@@ -55,6 +55,11 @@ type Config struct {
 	// routes can attach to. Together with RouteRule.Listeners it implements
 	// Gateway API listener isolation.
 	GatewayListeners map[string][]Listener `json:"gatewayListeners,omitempty"`
+	// ListenerChains maps a Gateway to the pre-routing filter chains of its
+	// listeners. The controller sends chains only for a Gateway alone on its
+	// tunnel; the proxy runs none unless this config carries exactly that
+	// one Gateway's listeners and every rule carries listener data.
+	ListenerChains map[string][]ListenerChain `json:"listenerChains,omitempty"`
 	// HasGRPCRoute is true when at least one GRPCRoute contributed to this
 	// config. The proxy reads it at startup to upgrade an "auto"/unset edge
 	// transport to http2: gRPC requires http2 because cloudflared drops HTTP
@@ -87,6 +92,26 @@ type Listener struct {
 	Scheme   string `json:"scheme,omitempty"`
 }
 
+// ListenerChain is the pre-routing filter chain of one listener. It runs, in
+// order, for every request its listener owns, before routing.
+// UnavailableStatus, when non-zero, answers every such request with that
+// status instead, as does a chain this proxy cannot compile.
+type ListenerChain struct {
+	Listener          Listener      `json:"listener"`
+	Requests          []RouteFilter `json:"requests,omitempty"`
+	UnavailableStatus int           `json:"unavailableStatus,omitempty"`
+}
+
+// RuleGuard ties a rule to the listener chain it must pass. A guarded rule
+// carries UnavailableStatus 500, which a proxy that does not know guards
+// serves; this proxy answers Status instead only for a request whose owning
+// listener on Gateway is Listener and whose chain allowed it.
+type RuleGuard struct {
+	Gateway  string   `json:"gateway"`
+	Listener Listener `json:"listener"`
+	Status   int      `json:"status,omitempty"`
+}
+
 // RouteRule represents a single routing rule derived from a Gateway API HTTPRoute.
 // Each rule maps a set of hostnames + match conditions to a set of backends.
 type RouteRule struct {
@@ -116,6 +141,9 @@ type RouteRule struct {
 	// Rules sharing a served hostname rank by it before their matches; a
 	// missing entry ranks by the served hostname.
 	DeclaredHostnames map[string]string `json:"declaredHostnames,omitempty"`
+	// Guard, when set, makes the rule answer only after a listener chain
+	// allowed the request; see RuleGuard.
+	Guard *RuleGuard `json:"guard,omitempty"`
 }
 
 // RouteMatch defines conditions that must all be true for a request to match.
