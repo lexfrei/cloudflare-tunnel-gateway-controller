@@ -1,6 +1,6 @@
 # External Authorization
 
-The proxy can ask an authorization service about every request an HTTPRoute rule matches, before it serves the rule, through the Gateway API `ExternalAuth` filter in the rule's `filters`. It is an Experimental-channel filter type of Gateway API v1.7: a Standard-channel CRD rejects it. Only the `HTTP` protocol is implemented. The filter on a Gateway listener (`filters.requests`) is not supported yet: such a listener is refused, see [limitations](../gateway-api/limitations.md#pre-routing-listener-filters-are-refused).
+The proxy can ask an authorization service about every request an HTTPRoute rule matches, before it serves the rule, through the Gateway API `ExternalAuth` filter in the rule's `filters`. It is an Experimental-channel filter type of Gateway API v1.7: a Standard-channel CRD rejects it. Only the `HTTP` protocol is implemented. The same filter on a Gateway listener (`filters.requests`) runs before routing, for a Gateway alone on its dedicated tunnel; see [On a listener](#on-a-listener).
 
 ## How a request is decided
 
@@ -48,6 +48,42 @@ spec:
 
 The `backendRef` must be a core `Service` with a port. In another namespace it needs a `ReferenceGrant` from the HTTPRoute to that Service. A rule whose filter cannot run (another protocol, a forwarded body, an `http.path` with a dot segment or an encoded `?` or `#`, a reference that is not a Service with a port, or a cross-namespace reference without a `ReferenceGrant`) answers 500 and says why on the route status. Such a rule never holds up the rest of the configuration. A missing Service is not reported on the route: the call then fails and every request is denied with 403.
 
+## On a listener
+
+The same filter in a Gateway listener's `filters.requests` runs before routing, for every request that listener owns, and the listener's routes are matched once after it. The listener runs it only when its Gateway has a [dedicated data plane](per-gateway-isolation.md) and is the only Gateway on that plane's tunnel. Anywhere else the listener is refused with `Accepted=False` and reason `ListenerFiltersRequireDedicatedTunnel` and admits no route. A ListenerSet entry with filters is always refused.
+
+```yaml
+apiVersion: gateway.networking.k8s.io/v1
+kind: Gateway
+metadata:
+  name: internal
+  namespace: apps
+spec:
+  gatewayClassName: cloudflare-tunnel
+  infrastructure:
+    parametersRef:
+      group: cf.k8s.lex.la
+      kind: GatewayConfig
+      name: internal
+  listeners:
+    - name: admin
+      hostname: admin.example.com
+      port: 80
+      protocol: HTTP
+      filters:
+        requests:
+          - type: ExternalAuth
+            externalAuth:
+              protocol: HTTP
+              backendRef:
+                name: authz
+                port: 8080
+              http:
+                allowedResponseHeaders: ["X-User"]
+```
+
+A header the service sets in an allowing answer can select a route, for example with a header match on `X-User`. The `backendRef` resolves in the Gateway's namespace, and one in another namespace needs a `ReferenceGrant` from the Gateway. If the chain cannot be built, every request the listener owns gets 500. Give the Gateway its own GatewayConfig and tunnel: a second Gateway on the same tunnel turns the listener off, and its routes then answer 500; see [Pre-routing listener filters](../gateway-api/limitations.md#pre-routing-listener-filters) for who can cause that and the other limits.
+
 ## Protect the credentials on the way to the service
 
 The proxy forwards the client's `Authorization` header, and any header you allow, to the authorization service. Without a BackendTLSPolicy that hop is cleartext inside the cluster, unless the Service port is 443. Attach a [BackendTLSPolicy](../gateway-api/limitations.md#backend-mtls-backendtlspolicy) to the authorization Service and the proxy calls it over TLS and verifies its certificate. A Service port that declares `appProtocol: https` without such a policy is never called in cleartext: the rule answers 500 and the route says why.
@@ -59,4 +95,4 @@ The proxy forwards the client's `Authorization` header, and any header you allow
 
 ## Rolling upgrade
 
-A proxy older than this feature does not know the filter type and answers 500 for a rule that carries it, so while a rollout replaces such proxy pods the rule is never served without the filter.
+A proxy older than this feature does not know the filter type and answers 500 for a rule that carries it, so while a rollout replaces such proxy pods the rule is never served without the filter. The same holds for a route behind a filtered listener: an older proxy answers it with 500.

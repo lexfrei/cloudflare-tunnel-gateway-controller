@@ -25,7 +25,7 @@ Gateway API v1.7.0 for the rows the v1.6.3 → v1.7.0 diff touches or added, v1.
 | GW-87 | SHOULD | HONOURED-TESTED | `gateway_addresses.go` unservedMessage; tests TestGatewayStatus_UnusableHostnameIsPrescriptive, TestGatewayStatus_UnservableRoutabilityIsPrescriptive | The message names each unserved entry and the tunnel CNAME, and says how to fix the spec. |
 | GW-104 | SHOULD | N-A | internal/listenermerge/merge.go `annotateOverlappingTLS` detects hostnames only | Binds only a controller that detects both overlap reasons; this one detects overlapping hostnames (GW-101) and not overlapping certificates (GW-102), so OverlappingHostnames is the only reason it sets. |
 | GW-114 | SHOULD | N-A | apiserver object-name validation | Advice to whoever names a Gateway (RFC 1035, at most 63 characters); nothing for the controller to do. A longer name is truncated where it becomes a label value (`render.GatewayLabelValue`). Added in the v1.6.2 sync. |
-| GW-117 | SHOULD | N-A | internal/routebinding/filters.go `ListenerFiltersSet` | Experimental channel; no listener filter runs, a listener with one is refused, so no filter can modify `Host`. |
+| GW-117 | SHOULD | MET | internal/proxy/router.go `prepare`; `TestListenerChain_OwnerNotRecomputedAfterChain` | Experimental channel; a `Host` change from a filter is ignored: the listener is chosen before the chain, and an ExternalAuth answer never copies `Host`. |
 
 ## TASK B — MAY (inventory)
 
