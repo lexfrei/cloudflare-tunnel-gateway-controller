@@ -166,7 +166,7 @@ A `PROXY_AUTH_TOKEN` that is set but empty is a different problem — see [Confi
 **Symptoms**:
 
 - A proxy pod is `Running` but `0/1 Ready` for longer than expected after a restart or node reboot, with a low or zero `RESTARTS` count in `kubectl get pods` — this is the tell that distinguishes the new behavior from the old crash loop an operator might be expecting
-- Logs repeat `tunnel bootstrap dial failed, retrying`, one line per attempt, or `tunnel bootstrap: the edge rejected this connector's registration, retrying; check the tunnel token and that the tunnel still exists` when the Cloudflare edge answered the registration with a refusal
+- Logs repeat `tunnel bootstrap dial failed, retrying`, one line per attempt, or `tunnel bootstrap: the edge rejected this connector's registration, retrying; check the tunnel token and that the tunnel still exists` when the Cloudflare edge answered the registration with a refusal, or `tunnel bootstrap: the tunnel is at its connection limit, retrying` when the edge refused the registration because the tunnel has reached its connection limit
 
 **Cause**: this is expected, not a bug. The proxy retries the tunnel's bootstrap dial instead of exiting on a transient failure — cluster DNS not yet reachable while the CNI is still wiring pods up after a reboot, or the Cloudflare edge briefly unreachable. Each retry waits a random duration between 0 and an exponentially growing cap (2s up to 30s, jittered so that replicas which failed at the same instant do not all retry in lockstep), so the logged `backoff` value moves around rather than climbing in a straight line. `/readyz` stays false for the whole retry window; the pod does not crash-loop.
 
@@ -181,7 +181,28 @@ kubectl logs --namespace cloudflare-tunnel-system \
 
 - A DNS/dial/edge-unreachable error clears on its own once connectivity is restored — no action needed.
 - `the edge rejected this connector's registration` means the edge answered the registration with a refusal, which is what a revoked token, a deleted tunnel or a wrong secret produces. A registration that timed out or lost its connection logs the generic line instead. The pod keeps retrying rather than exiting, because cloudflared treats an Unauthorized rejection as possibly transient: a tunnel created moments ago can be refused until it propagates across the edge, and that case clears on its own. If the line keeps repeating, check that the tunnel still exists in the Cloudflare Zero Trust Dashboard, then regenerate the connector token and update `proxy.tunnelTokenSecretRef`.
+- `the tunnel is at its connection limit` means the token is valid but the tunnel has reached the connection limit Cloudflare sets for one tunnel. Every proxy replica is a connector that opens several connections, and so is any other `cloudflared` running with the same token. The pod retries until connections free up; to clear it, lower `proxy.replicas` or stop the extra connectors.
 - A malformed token (fails to decode) makes the pod exit immediately instead of retrying.
+
+### Proxy Pod Ready but Running on Fewer Tunnel Connections
+
+**Symptoms**:
+
+- A proxy pod is `Ready` and serving, but `cloudflared_tunnel_ha_connections` on its `/metrics` reads less than 4
+- The pod's logs carry `Connection terminated` with a `RateLimitExceeded: tunnel connection limit exceeded` error, and no later `Registered tunnel connection` for the same `connIndex`
+
+The gauge alone is not the symptom: it also dips below 4 for a moment while an ordinary reconnect waits out its backoff. Look for the log line as well.
+
+**Cause**: each proxy pod opens 4 connections to the Cloudflare edge. When the edge refuses one of them because the tunnel has reached its connection limit, cloudflared stops that connection and does not try it again. This happens when a pod starts in a tunnel that is close to the limit: its first connection registers, so the pod turns `Ready`, and the edge refuses the rest. It also happens when a running pod loses a connection and the edge refuses the reconnect. The pod keeps serving on its remaining connections. If all of them end this way, the proxy exits and Kubernetes restarts it.
+
+**Solution**: free connections on the tunnel by lowering `proxy.replicas` or stopping other connectors that use the same token, then restart the affected pods so they open all 4 connections again:
+
+```bash
+kubectl rollout restart deployment/cloudflare-tunnel-gateway-controller-proxy \
+  --namespace cloudflare-tunnel-system
+```
+
+For a Gateway with its own data plane, lower `replicas` or `autoscaling.maxReplicas` in its `GatewayConfig` instead, and restart the Deployment `cf-proxy-<gateway-name>` in the Gateway's namespace.
 
 ### Proxy Pod Restarting Without a Config
 

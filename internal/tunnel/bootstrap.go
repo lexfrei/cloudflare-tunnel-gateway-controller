@@ -250,9 +250,10 @@ func StartTunnel(ctx context.Context, cfg *Config) error {
 // preference between connected.Wait() and ctx.Done() when both are ready in
 // the same instant, so a connect that lands at the exact moment this
 // specific attempt is giving up remains a real, if vanishingly narrow, race
-// -- unreachable in practice because cloudflared's own shutdown sequence
-// (supervisor.Run() unwinding every HA connection's retry budget) takes
-// seconds to minutes, far longer than a goroutine needs to be scheduled.
+// -- unreachable in practice because a failing attempt reaches that point
+// only after the first connection failed with an error cloudflared does not
+// retry at startup, which takes far longer than a goroutine needs to be
+// scheduled.
 func startWaitConnected(
 	ctx context.Context,
 	connected *cfdsignal.Signal,
