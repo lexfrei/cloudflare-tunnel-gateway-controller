@@ -2,18 +2,22 @@ package tracing
 
 import (
 	"context"
+	"fmt"
 	"net/http"
 	"testing"
 	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
-	"go.opentelemetry.io/contrib/instrumentation/net/http/otelhttp"
 	"go.opentelemetry.io/otel"
 	"go.opentelemetry.io/otel/attribute"
 	sdktrace "go.opentelemetry.io/otel/sdk/trace"
 	"go.opentelemetry.io/otel/sdk/trace/tracetest"
 )
+
+// otelhttp.NewTransport returns an unexported type, so the wrap is detected by
+// its type name.
+const otelhttpTransportType = "*otelhttp.transport"
 
 // saveGlobals captures the process-global TracerProvider and propagator so a
 // test can restore them afterwards. These tests mutate process-global OTel
@@ -195,8 +199,7 @@ func TestWrapTransport(t *testing.T) {
 	require.NotNil(t, wrapped)
 	assert.NotSame(t, base, wrapped, "enabled must return a new wrapping round tripper")
 
-	_, ok := wrapped.(*otelhttp.Transport)
-	assert.True(t, ok, "enabled must wrap with *otelhttp.Transport")
+	assert.Equal(t, otelhttpTransportType, fmt.Sprintf("%T", wrapped), "enabled must wrap with the otelhttp transport")
 }
 
 // TestWrapTransport_NilBaseEnabled confirms a nil base defaults to
@@ -207,6 +210,5 @@ func TestWrapTransport_NilBaseEnabled(t *testing.T) {
 	wrapped := WrapTransport(nil, true)
 	require.NotNil(t, wrapped)
 
-	_, ok := wrapped.(*otelhttp.Transport)
-	assert.True(t, ok)
+	assert.Equal(t, otelhttpTransportType, fmt.Sprintf("%T", wrapped))
 }
