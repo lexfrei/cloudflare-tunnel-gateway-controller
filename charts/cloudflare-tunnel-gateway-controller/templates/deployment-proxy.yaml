@@ -57,8 +57,8 @@ spec:
             - name: TUNNEL_TOKEN
               valueFrom:
                 secretKeyRef:
-                  name: {{ required "proxy.tunnelTokenSecretRef.name is required" .Values.proxy.tunnelTokenSecretRef.name }}
-                  key: {{ .Values.proxy.tunnelTokenSecretRef.key | default "tunnel-token" }}
+                  name: {{ required "proxy.tunnelTokenSecretRef.name is required" .Values.proxy.tunnelTokenSecretRef.name | quote }}
+                  key: {{ .Values.proxy.tunnelTokenSecretRef.key | default "tunnel-token" | quote }}
             {{- end }}
             - name: PROXY_CONFIG_ADDR
               value: ":{{ .Values.proxy.configAPIPort }}"
@@ -201,9 +201,9 @@ spec:
         # mounted path independent of the (configurable) Secret key.
         - name: tunnel-token
           secret:
-            secretName: {{ required "proxy.tunnelTokenSecretRef.name is required" .Values.proxy.tunnelTokenSecretRef.name }}
+            secretName: {{ required "proxy.tunnelTokenSecretRef.name is required" .Values.proxy.tunnelTokenSecretRef.name | quote }}
             items:
-              - key: {{ .Values.proxy.tunnelTokenSecretRef.key | default "tunnel-token" }}
+              - key: {{ .Values.proxy.tunnelTokenSecretRef.key | default "tunnel-token" | quote }}
                 path: tunnel-token
         {{- end }}
         {{- if (eq (include "cf-tunnel-gw-ctrl.configAPITLSEnabled" .) "true") }}
