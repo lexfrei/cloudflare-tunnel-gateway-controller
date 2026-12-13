@@ -1027,7 +1027,7 @@ func joinBackendBasePath(base, reqPath string) string {
 //
 // The wrap is applied here at the use site, NOT stored in the pool: the pool
 // caches the underlying *http.Transport, which is what
-// PruneTransports needs to reach for CloseIdleConnections. otelhttp.Transport
+// PruneTransports needs to reach for CloseIdleConnections. The otelhttp wrapper
 // does not expose CloseIdleConnections, so caching the wrapper would leak idle
 // connections on eviction.
 func (h *Handler) backendTransport(host string, protocol BackendProtocol, backendTLS *BackendTLSConfig, headerTimeout time.Duration) http.RoundTripper {

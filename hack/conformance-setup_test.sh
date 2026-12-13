@@ -963,9 +963,9 @@ else
 fi
 for gated in "Download SARIF artifact" "Upload SARIF to GitHub Security" "Check if first build" \
   "Check whether the run published" "Remove Container Available label" "Download image references" "Read and validate image references" "Comment on PR"; do
-  if grep --after-context=3 --fixed-strings -- "- name: ${gated}" \
-    "${repo_root}/.github/workflows/pr-privileged.yaml" \
-    | grep --quiet --fixed-strings "steps.match.outputs.current == 'true'"; then
+  if grep --quiet --fixed-strings "steps.match.outputs.current == 'true'" \
+    <<< "$(grep --after-context=3 --fixed-strings -- "- name: ${gated}" \
+      "${repo_root}/.github/workflows/pr-privileged.yaml")"; then
     pass "pr-privileged.yaml '${gated}' runs only for the PR this run built"
   else
     flunk "pr-privileged.yaml '${gated}' runs only for the PR this run built"

@@ -8,6 +8,7 @@ package tracing
 import (
 	"context"
 	"net/http"
+	"net/url"
 	"strings"
 
 	"github.com/cockroachdb/errors"
@@ -17,7 +18,7 @@ import (
 	"go.opentelemetry.io/otel/propagation"
 	"go.opentelemetry.io/otel/sdk/resource"
 	sdktrace "go.opentelemetry.io/otel/sdk/trace"
-	semconv "go.opentelemetry.io/otel/semconv/v1.43.0"
+	semconv "go.opentelemetry.io/otel/semconv/v1.45.0"
 )
 
 // Config configures distributed tracing for a binary.
@@ -98,9 +99,7 @@ func newExporter(ctx context.Context, cfg Config) (sdktrace.SpanExporter, error)
 	case cfg.Endpoint == "":
 		// Honor the standard OTEL_EXPORTER_OTLP_* environment variables.
 	case strings.Contains(cfg.Endpoint, "://"):
-		// A scheme is present: let the exporter parse http:// (plaintext) vs
-		// https:// (TLS) from the URL.
-		opts = append(opts, otlptracegrpc.WithEndpointURL(cfg.Endpoint))
+		opts = append(opts, endpointURLOptions(cfg.Endpoint)...)
 	default:
 		// Bare host:port defaults to plaintext gRPC, matching the common
 		// in-cluster otel-collector:4317 deployment.
@@ -115,12 +114,27 @@ func newExporter(ctx context.Context, cfg Config) (sdktrace.SpanExporter, error)
 	return exporter, nil
 }
 
+// endpointURLOptions lets the exporter parse http:// (plaintext) vs https://
+// (TLS). WithEndpointURL hands any other scheme to the gRPC dialer as the whole
+// URL, and one gRPC has no resolver for (grpc://) never dials, so every other
+// scheme keeps dialing its host:port in plaintext.
+func endpointURLOptions(endpoint string) []otlptracegrpc.Option {
+	u, err := url.Parse(endpoint)
+	if err != nil || u.Scheme == "http" || u.Scheme == "https" {
+		return []otlptracegrpc.Option{otlptracegrpc.WithEndpointURL(endpoint)}
+	}
+
+	return []otlptracegrpc.Option{otlptracegrpc.WithEndpoint(u.Host), otlptracegrpc.WithInsecure()}
+}
+
 // newTracerProvider builds a TracerProvider from an exporter and config. It is
 // separated from Setup so tests can drive it with an in-memory exporter.
 func newTracerProvider(exporter sdktrace.SpanExporter, cfg Config) (*sdktrace.TracerProvider, error) {
 	res, err := resource.Merge(
 		resource.Default(),
 		resource.NewWithAttributes(
+			// The semconv import must match the version resource.Default()
+			// uses: a different schema URL makes Merge fail.
 			semconv.SchemaURL,
 			semconv.ServiceName(cfg.ServiceName),
 			semconv.ServiceVersion(cfg.Version),

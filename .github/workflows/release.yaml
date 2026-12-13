@@ -62,7 +62,7 @@ jobs:
 
           # Artifact Hub CLI, extracted from the upstream image.
           # renovate: datasource=docker depName=artifacthub/ah
-          AH_IMAGE="artifacthub/ah:v1.24.0@sha256:97a90dba76f9cf550f0f93187222505ba104e3af72ab4a7bbe63b370aebaa6e7"
+          AH_IMAGE="artifacthub/ah:v1.25.0@sha256:9933780f59b74b630a4053c7198d5a0efae7fe4f0461e547b22e0978f3c849a9"
           docker create --name ah-tmp "${AH_IMAGE}"
           sudo docker cp ah-tmp:/usr/local/bin/ah /usr/local/bin/ah
           docker rm ah-tmp

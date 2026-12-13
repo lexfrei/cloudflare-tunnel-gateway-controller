@@ -1,11 +1,15 @@
 package controller
 
 import (
+	"fmt"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
-	"go.opentelemetry.io/contrib/instrumentation/net/http/otelhttp"
 )
+
+// otelhttp.NewTransport returns an unexported type, so the wrap is detected by
+// its type name.
+const otelhttpTransportType = "*otelhttp.transport"
 
 // TestProxyPushClient_TracingTogglesTransport pins that the config-push client
 // wraps its transport with otelhttp only when tracing is enabled. Transport
@@ -16,13 +20,11 @@ func TestProxyPushClient_TracingTogglesTransport(t *testing.T) {
 
 	plain := proxyPushClient(false)
 
-	_, plainWrapped := plain.Transport.(*otelhttp.Transport)
-	assert.False(t, plainWrapped, "tracing disabled must not wrap the transport with otelhttp")
+	assert.NotEqual(t, otelhttpTransportType, fmt.Sprintf("%T", plain.Transport), "tracing disabled must not wrap the transport with otelhttp")
 
 	traced := proxyPushClient(true)
 
-	_, ok := traced.Transport.(*otelhttp.Transport)
-	assert.True(t, ok, "tracing enabled must wrap the transport with otelhttp")
+	assert.Equal(t, otelhttpTransportType, fmt.Sprintf("%T", traced.Transport), "tracing enabled must wrap the transport with otelhttp")
 }
 
 // TestWithSyncerTracing_SetsFlag pins the option wiring.
