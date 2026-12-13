@@ -401,7 +401,7 @@ One request's handler panicked and the proxy contained it: that request got a 50
 
 This is a bug worth reporting with the stack.
 
-A client that closes mid-download is a different thing and never produces this line: when running over an HTTP server (such as HTTP/2), `httputil.ReverseProxy` raises `http.ErrAbortHandler`, which the proxy re-panics into `x/net/http2` so the stream resets silently without emitting an error log or stack. On QUIC, `http.ServerContextKey` is absent so `httputil.ReverseProxy` returns without panicking; if a handler raises `http.ErrAbortHandler` without an HTTP server boundary, the proxy contains it and returns `request handler aborted` (`Request failed` on QUIC, with no stack or panic count).
+A client that closes the connection mid-download is a different thing and never produces this line or counts as a panic. On the `http2` tunnel transport it produces no log line at all: the stream to the edge is reset silently.
 
 A panic inside a WebSocket session logs `websocket: panic while copying, closing the session`, and only that session ends. A panic during the upgrade itself — the backend dial, the handshake — happens before the copy starts and logs the ordinary line above.
 
