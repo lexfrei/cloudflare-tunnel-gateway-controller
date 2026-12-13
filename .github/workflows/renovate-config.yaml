@@ -33,7 +33,7 @@ jobs:
         run: |
           set -euo pipefail
           # renovate: datasource=docker depName=ghcr.io/renovatebot/renovate
-          RENOVATE_IMAGE="ghcr.io/renovatebot/renovate:45.30.4@sha256:c0de10c72ec1dd1cabbda2ffaae125e4ac8e64ea907e004360fe81f6a8293039"
+          RENOVATE_IMAGE="ghcr.io/renovatebot/renovate:45.30.11@sha256:c19e5755d8c068a53ede6f69948ce2c76f49f019c8264c147a55d4750ef76cca"
           docker run --rm \
             --volume "${GITHUB_WORKSPACE}/renovate.json:/usr/src/app/renovate.json:ro" \
             --workdir /usr/src/app \
