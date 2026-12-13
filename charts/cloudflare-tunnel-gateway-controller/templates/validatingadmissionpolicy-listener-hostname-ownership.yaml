@@ -1,0 +1,84 @@
+{{- if and (.Values.hostnameOwnershipPolicy | default dict).enabled .Values.hostnameOwnershipPolicy.admissionPolicy }}
+# Per-namespace hostname-ownership policy for listener hostnames (admission
+# layer). A Gateway listener or ListenerSet entry is judged by the namespace
+# of the object that declares it, with the same suffix label and comparison
+# as routes. A listener without a hostname is not judged.
+#
+# The controller applies the same rule (internal/hostnameownership
+# ListenerVectors): a listener outside the suffix is refused and owns no host
+# even when this policy is absent.
+#
+# Separate from the route policy because its "routes must declare hostnames"
+# validation does not apply to listeners. Policy and binding ship in one
+# template, policy first, for the reason given in the route policy.
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
+  name: {{ include "cf-tunnel-gw-ctrl.fullname" . }}-listener-hostname-ownership
+  labels:
+    {{- include "cf-tunnel-gw-ctrl.labels" . | nindent 4 }}
+spec:
+  failurePolicy: Fail
+  matchConstraints:
+    resourceRules:
+      - apiGroups: ["gateway.networking.k8s.io"]
+        # Wildcard for the reason given in the route policy.
+        apiVersions: ["*"]
+        operations: ["CREATE", "UPDATE"]
+        resources: ["gateways", "listenersets"]
+  variables:
+    # The namespace's allowed hostname suffix, lowercased ('' = label absent).
+    - name: suffix
+      expression: >-
+        has(namespaceObject.metadata.labels) &&
+        {{ .Values.hostnameOwnershipPolicy.labelKey | quote }} in namespaceObject.metadata.labels
+        ? namespaceObject.metadata.labels[{{ .Values.hostnameOwnershipPolicy.labelKey | quote }}].lowerAscii()
+        : ''
+  validations:
+    # An object being deleted is let through while its listeners stay as they
+    # were: removing its finalizers is an update, and denying it would leave
+    # the object stuck. A listener changed during deletion is judged.
+    #
+    # A listener hostname in a policed namespace needs the ownership label.
+    - expression: >-
+        (has(object.metadata.deletionTimestamp) && oldObject != null &&
+          object.spec.listeners == oldObject.spec.listeners) ||
+        variables.suffix != '' ||
+        !has(object.spec.listeners) ||
+        object.spec.listeners.all(l, !has(l.hostname))
+      message: >-
+        Namespace is policed by the hostname-ownership policy but carries no
+        {{ .Values.hostnameOwnershipPolicy.labelKey }} label, so its listeners
+        may not set a hostname; label the namespace with its allowed hostname
+        suffix or exclude it via the policy binding's namespaceSelector.
+      reason: Forbidden
+    # Every listener hostname (after stripping a leading "*.") must equal the
+    # suffix or be a subdomain of it, with the "." boundary.
+    - expression: >-
+        (has(object.metadata.deletionTimestamp) && oldObject != null &&
+          object.spec.listeners == oldObject.spec.listeners) ||
+        variables.suffix == '' ||
+        !has(object.spec.listeners) ||
+        object.spec.listeners.all(l, !has(l.hostname) ||
+          (l.hostname.lowerAscii().startsWith('*.') ? l.hostname.lowerAscii().substring(2) : l.hostname.lowerAscii()) == variables.suffix ||
+          (l.hostname.lowerAscii().startsWith('*.') ? l.hostname.lowerAscii().substring(2) : l.hostname.lowerAscii()).endsWith('.' + variables.suffix))
+      messageExpression: >-
+        'All listener hostnames must equal or be subdomains of the namespace allowed suffix "' + variables.suffix + '"'
+      reason: Forbidden
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata:
+  name: {{ include "cf-tunnel-gw-ctrl.fullname" . }}-listener-hostname-ownership
+  labels:
+    {{- include "cf-tunnel-gw-ctrl.labels" . | nindent 4 }}
+spec:
+  policyName: {{ include "cf-tunnel-gw-ctrl.fullname" . }}-listener-hostname-ownership
+  validationActions:
+    - Deny
+  {{- with .Values.hostnameOwnershipPolicy.namespaceSelector }}
+  matchResources:
+    namespaceSelector:
+      {{- toYaml . | nindent 6 }}
+  {{- end }}
+{{- end }}

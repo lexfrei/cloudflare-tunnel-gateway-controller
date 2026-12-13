@@ -378,16 +378,18 @@ ruleNameUniquenessPolicy:
 
 # -- Per-namespace hostname-ownership policy (multi-tenant isolation). When
 # enabled, a namespace is bound to ONE allowed hostname suffix via the
-# labelKey namespace label, and routes claiming hostnames outside it are
-# blocked TWICE (defence in depth): fail-fast by a ValidatingAdmissionPolicy
-# and authoritatively by the controller at binding time
-# (never programmed into the proxy or the Cloudflare ingress document).
-# Fail-closed inside the policed scope: unlabelled policed namespaces and
-# routes without explicit hostnames are rejected. Label values cannot contain
+# labelKey namespace label, and routes and listeners (Gateway listeners,
+# ListenerSet entries) claiming hostnames outside it are blocked TWICE
+# (defence in depth): fail-fast by ValidatingAdmissionPolicies and
+# authoritatively by the controller (never programmed into the proxy or the
+# Cloudflare ingress document). Fail-closed inside the policed scope:
+# unlabelled policed namespaces, routes without explicit hostnames and
+# hostnamed listeners in unlabelled namespaces are rejected. Label values cannot contain
 # '*' or ',' — one lowercase suffix per namespace.
 hostnameOwnershipPolicy:
-  # -- Master switch: installs the admission policy AND enables the
-  # controller-side enforcement flags.
+  # -- Master switch: installs the admission policies (route hostnames, and
+  # Gateway/ListenerSet listener hostnames) AND enables the controller-side
+  # enforcement flags.
   enabled: false
   # -- Namespace label carrying the tenant's allowed hostname suffix
   # (lowercase, e.g. "team-a.example.com").
@@ -397,15 +399,16 @@ hostnameOwnershipPolicy:
   # flag, derived from this same value). Empty polices EVERY namespace —
   # fail-closed everywhere; scope it to tenant namespaces, e.g.
   # matchExpressions excluding kube-system and the controller namespace.
-  # NOTE: the admission layer matches ALL HTTPRoute/GRPCRoute writes in
-  # policed namespaces, including routes for OTHER Gateway implementations
-  # (admission cannot resolve parentRefs); the controller layer polices only
-  # routes binding to this controller's Gateways. On multi-implementation
+  # NOTE: the admission layer matches ALL HTTPRoute/GRPCRoute, Gateway and
+  # ListenerSet writes in policed namespaces, including those of OTHER
+  # Gateway implementations (admission cannot resolve parentRefs or
+  # GatewayClasses); the controller layer polices only routes and listeners
+  # of this controller's Gateways. On multi-implementation
   # clusters scope the selector accordingly or set admissionPolicy: false.
   namespaceSelector: {}
-  # -- Render the ValidatingAdmissionPolicy. Set false to keep only the
+  # -- Render the ValidatingAdmissionPolicies. Set false to keep only the
   # controller-side layer, for example when other Gateway implementations'
-  # routes live in the policed namespaces.
+  # objects live in the policed namespaces.
   admissionPolicy: true
 
 # -- L7 Proxy configuration (enhanced-cloudflared data plane).

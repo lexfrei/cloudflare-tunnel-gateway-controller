@@ -38,7 +38,8 @@ type BindingResult struct {
 	Message          string
 	MatchedListeners []gatewayv1.SectionName
 	// RefusedListeners names the listeners that select the route but refuse
-	// it for their pre-routing filters. The route is not served through
+	// it for their pre-routing filters or for a hostname the
+	// hostname-ownership policy does not allow. The route is not served through
 	// them, but it is attached to them for AttachedRoutes, which follows
 	// allowedRoutes and parentRefs whatever the listener's status.
 	RefusedListeners []gatewayv1.SectionName
@@ -119,15 +120,17 @@ type entryMatch struct {
 // decidedRefusal reports an entry error that is a property of the entry
 // itself, so the entry refuses the route instead of staying undecided.
 func decidedRefusal(err error) bool {
-	return errors.Is(err, errInvalidSelector) || errors.Is(err, errListenerFilters)
+	return errors.Is(err, errInvalidSelector) || errors.Is(err, errListenerFilters) ||
+		errors.Is(err, errListenerHostnameNotPermitted)
 }
 
 // refuse records an entry that refused the route for a property of its own.
-// A filters refusal is not logged: the listener's own status reports it.
+// A filters or hostname refusal is not logged: the listener's own status
+// reports it.
 func (m *entryMatch) refuse(entryKind string, name gatewayv1.SectionName, err error) {
 	m.invalid = append(m.invalid, fmt.Sprintf("%s %q %s", entryKind, name, refusalPhrase(err)))
 
-	if errors.Is(err, errListenerFilters) {
+	if errors.Is(err, errListenerFilters) || errors.Is(err, errListenerHostnameNotPermitted) {
 		m.refused = append(m.refused, name)
 
 		return
@@ -176,8 +179,9 @@ func makeBindingResult(outcome *entryMatch) BindingResult {
 // An entry with an unparseable namespace selector admits nothing. Its error
 // is returned in detail, and, when no entry matched, its name and cause in
 // invalid. An entry that would admit the route but for its pre-routing
-// filters is refused the same way, without a log entry, and is also listed in
-// refused. Neither stops the loop: a sibling entry may still admit the route.
+// filters or a hostname the policy does not allow is refused the same way,
+// without a log entry, and is also listed in refused. Neither stops the
+// loop: a sibling entry may still admit the route.
 // Any other evaluation error, such as a failed namespace read, leaves that
 // entry undecided: it is added to detail, the loop goes on, and the first
 // such error is returned with whatever the other entries matched.
@@ -286,8 +290,18 @@ func (v *Validator) evaluateListenerBinding(
 		return gatewayv1.RouteReasonNotAllowedByListeners, nil
 	}
 
-	// Checked last: only a route the listener selects is attached to it, and
-	// refused for the filters.
+	// Checked last: only a route the listener selects is attached to it and
+	// refused. The hostname comes before the filters so that a listener the
+	// policy does not allow is always reported, and handled, as such.
+	verdict, err := v.ListenerHostnameVerdict(ctx, parentNamespace, listenerHostname)
+	if err != nil {
+		return "", err
+	}
+
+	if !verdict.Allowed {
+		return "", errListenerHostnameNotPermitted
+	}
+
 	if ListenerFiltersSet(filters) {
 		return "", errListenerFilters
 	}
@@ -300,6 +314,10 @@ func (v *Validator) evaluateListenerBinding(
 func refusalPhrase(err error) string {
 	if errors.Is(err, errListenerFilters) {
 		return "sets pre-routing filters, which this controller does not support"
+	}
+
+	if errors.Is(err, errListenerHostnameNotPermitted) {
+		return "has a hostname outside its namespace's allowed hostname suffix"
 	}
 
 	return "has an invalid allowedRoutes selector"

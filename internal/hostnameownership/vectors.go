@@ -3,9 +3,16 @@ package hostnameownership
 // Shared fixture names for the vector table (hoisted for goconst; RFC 2606
 // documentation domains).
 const (
-	vectorSuffix      = "team-a.example.com"
-	vectorInsideHost  = "app.team-a.example.com"
-	vectorForeignHost = "app.team-b.example.com"
+	vectorSuffix       = "team-a.example.com"
+	vectorInsideHost   = "app.team-a.example.com"
+	vectorForeignHost  = "app.team-b.example.com"
+	vectorDeepHost     = "x.y.team-a.example.com"
+	vectorInsideWild   = "*.team-a.example.com"
+	vectorMixedCase    = "Team-A.Example.COM"
+	vectorSuffixTrick  = "evilteam-a.example.com"
+	vectorForeignZone  = "team-a.example.com.evil.net"
+	vectorEscapingWild = "*.example.com"
+	vectorParentZone   = "example.com"
 )
 
 // Vector is one shared semantic test case for the hostname-ownership rule.
@@ -49,13 +56,13 @@ func allowedVectors() []Vector {
 		{
 			Name:        "deep subdomain allowed",
 			Suffix:      vectorSuffix,
-			Hostnames:   []string{"x.y.team-a.example.com"},
+			Hostnames:   []string{vectorDeepHost},
 			WantAllowed: true,
 		},
 		{
 			Name:        "wildcard within suffix allowed",
 			Suffix:      vectorSuffix,
-			Hostnames:   []string{"*.team-a.example.com"},
+			Hostnames:   []string{vectorInsideWild},
 			WantAllowed: true,
 		},
 		{
@@ -73,7 +80,7 @@ func allowedVectors() []Vector {
 			// (the CRD rejects it before admission), so the controller-side
 			// case-insensitivity is pinned by TestPolicy_UppercaseHostnameNormalised.
 			Name:        "uppercase suffix label normalized",
-			Suffix:      "Team-A.Example.COM",
+			Suffix:      vectorMixedCase,
 			Hostnames:   []string{vectorInsideHost},
 			WantAllowed: true,
 		},
@@ -90,7 +97,7 @@ func deniedVectors() []Vector {
 		{
 			Name:      "suffix-string trick denied",
 			Suffix:    vectorSuffix,
-			Hostnames: []string{"evilteam-a.example.com"},
+			Hostnames: []string{vectorSuffixTrick},
 		},
 		{
 			// The classic suffix-as-a-label-of-a-foreign-zone confusion: the
@@ -98,17 +105,17 @@ func deniedVectors() []Vector {
 			// domain. The "."-boundary suffix match denies it in both layers.
 			Name:      "suffix as prefix of foreign zone denied",
 			Suffix:    vectorSuffix,
-			Hostnames: []string{"team-a.example.com.evil.net"},
+			Hostnames: []string{vectorForeignZone},
 		},
 		{
 			Name:      "wildcard escaping the suffix denied",
 			Suffix:    vectorSuffix,
-			Hostnames: []string{"*.example.com"},
+			Hostnames: []string{vectorEscapingWild},
 		},
 		{
 			Name:      "parent zone denied",
 			Suffix:    vectorSuffix,
-			Hostnames: []string{"example.com"},
+			Hostnames: []string{vectorParentZone},
 		},
 		{
 			Name:      "mixed in and out denied",
@@ -135,5 +142,39 @@ func deniedVectors() []Vector {
 			Suffix:    "",
 			Hostnames: []string{vectorInsideHost},
 		},
+	}
+}
+
+// ListenerVector is one shared case for a listener hostname: a Gateway
+// listener or a ListenerSet entry, judged by the namespace of the object that
+// declares it. Hostname "" means the listener sets none. Like Vector, the
+// table runs against Policy.EvaluateListener and the rendered admission
+// policy.
+type ListenerVector struct {
+	Name        string
+	Suffix      string
+	Hostname    string
+	WantAllowed bool
+}
+
+// ListenerVectors returns the shared contract for listener hostnames. A
+// listener without a hostname is allowed with or without the label: it takes
+// only the hosts no other listener of its Gateway matches, and the routes
+// behind it are bounded by the route rule.
+func ListenerVectors() []ListenerVector {
+	return []ListenerVector{
+		{Name: "listener exact suffix allowed", Suffix: vectorSuffix, Hostname: vectorSuffix, WantAllowed: true},
+		{Name: "listener subdomain allowed", Suffix: vectorSuffix, Hostname: vectorInsideHost, WantAllowed: true},
+		{Name: "listener deep subdomain allowed", Suffix: vectorSuffix, Hostname: vectorDeepHost, WantAllowed: true},
+		{Name: "listener wildcard within suffix allowed", Suffix: vectorSuffix, Hostname: vectorInsideWild, WantAllowed: true},
+		{Name: "listener with uppercase suffix label allowed", Suffix: vectorMixedCase, Hostname: vectorInsideHost, WantAllowed: true},
+		{Name: "listener without hostname allowed in a labelled namespace", Suffix: vectorSuffix, WantAllowed: true},
+		{Name: "listener without hostname allowed in an unlabelled policed namespace", WantAllowed: true},
+		{Name: "listener foreign hostname denied", Suffix: vectorSuffix, Hostname: vectorForeignHost},
+		{Name: "listener suffix-string trick denied", Suffix: vectorSuffix, Hostname: vectorSuffixTrick},
+		{Name: "listener suffix as prefix of foreign zone denied", Suffix: vectorSuffix, Hostname: vectorForeignZone},
+		{Name: "listener wildcard escaping the suffix denied", Suffix: vectorSuffix, Hostname: vectorEscapingWild},
+		{Name: "listener parent zone denied", Suffix: vectorSuffix, Hostname: vectorParentZone},
+		{Name: "listener hostname in an unlabelled policed namespace denied", Hostname: vectorInsideHost},
 	}
 }

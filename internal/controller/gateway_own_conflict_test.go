@@ -230,7 +230,7 @@ func TestGatewayInvalidListeners_NoAcceptedListeners(t *testing.T) {
 
 	listeners := ownConflictListeners()[:2]
 
-	anyInvalid, allInvalid, message := gatewayInvalidListeners(listeners, map[gatewayv1.SectionName]bool{"c1": true, "c2": true})
+	anyInvalid, allInvalid, message := gatewayInvalidListeners(listeners, map[gatewayv1.SectionName]bool{"c1": true, "c2": true}, nil)
 	assert.True(t, anyInvalid)
 	assert.True(t, allInvalid)
 	assert.NotContains(t, message, "accepted listeners")

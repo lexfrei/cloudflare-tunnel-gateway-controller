@@ -272,7 +272,7 @@ func (r *GRPCRouteReconciler) updateRouteStatus(
 }
 
 func (r *GRPCRouteReconciler) SetupWithManager(mgr ctrl.Manager) error {
-	r.bindingValidator = routebinding.NewValidator(r.Client)
+	r.bindingValidator = routebinding.NewValidator(r.Client).WithListenerHostnamePolicy(r.RouteSyncer.HostnameOwnership)
 
 	return setupRouteController(mgr, &routeControllerSetupParams{
 		routeObject:              &gatewayv1.GRPCRoute{},

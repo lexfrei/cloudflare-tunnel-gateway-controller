@@ -177,7 +177,7 @@ func (r *HTTPRouteReconciler) updateRouteStatus(
 }
 
 func (r *HTTPRouteReconciler) SetupWithManager(mgr ctrl.Manager) error {
-	r.bindingValidator = routebinding.NewValidator(r.Client)
+	r.bindingValidator = routebinding.NewValidator(r.Client).WithListenerHostnamePolicy(r.RouteSyncer.HostnameOwnership)
 
 	return setupRouteController(mgr, &routeControllerSetupParams{
 		routeObject:                  &gatewayv1.HTTPRoute{},

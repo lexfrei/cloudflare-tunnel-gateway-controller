@@ -90,7 +90,7 @@ helm template test charts/cloudflare-tunnel-gateway-controller --values charts/c
 
 - **Route partitioning** (`internal/controller/route_partition.go`): Accepted routes are split per data plane (shared + one partition per opted-in Gateway). The Cloudflare sync writes one ingress document per TUNNEL (same-tunnel partitions merge); the proxy push delivers each partition's config to its own endpoints, with same-tunnel partitions receiving the union (the edge load-balances a tunnel's requests across all its connectors). Partition membership is the isolation guarantee.
 
-- **Hostname ownership** (`internal/hostnameownership/`): Controller-side layer of the per-namespace hostname-ownership policy (#475). A namespace label binds it to one allowed hostname suffix; violating routes are rejected at binding (`HostnameNotPermitted`) and never programmed. The CEL ValidatingAdmissionPolicy in the chart is the fail-fast twin; both implement ONE semantic contract defined by the shared vector table in `vectors.go` — extend the vectors first when changing semantics.
+- **Hostname ownership** (`internal/hostnameownership/`): Controller-side layer of the per-namespace hostname-ownership policy (#475). A namespace label binds it to one allowed hostname suffix; violating routes are rejected at binding (`HostnameNotPermitted`) and never programmed, and a Gateway listener or ListenerSet entry whose hostname violates the suffix of the namespace that declares it is refused, admits no route and owns no host. The CEL ValidatingAdmissionPolicy in the chart is the fail-fast twin; both implement ONE semantic contract defined by the shared vector table in `vectors.go` — extend the vectors first when changing semantics.
 
 ### Custom Resource Definitions
 
