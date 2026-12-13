@@ -117,23 +117,7 @@ func skipWithoutSecondTunnel(t *testing.T) {
 func setupPerPlaneGateways(ctx context.Context, t *testing.T, k8sClient client.Client, cfg testConfig) {
 	t.Helper()
 
-	var source corev1.Secret
-	require.NoError(t, k8sClient.Get(ctx,
-		types.NamespacedName{Name: secondTunnelTokenSecret, Namespace: cfg.Namespace}, &source),
-		"%s is set but the second tunnel's token Secret is missing (created by hack/conformance-setup.sh from CF_TUNNEL_2_TOKEN)",
-		secondTunnelHostnameEnvVar)
-
-	tokenSecret := &corev1.Secret{
-		ObjectMeta: metav1.ObjectMeta{Name: "tunnel-2-token", Namespace: cfg.TestNamespace},
-		Data:       source.Data,
-	}
-	gwConfig := &v1alpha1.GatewayConfig{
-		ObjectMeta: metav1.ObjectMeta{Name: "mtls-tunnel-2", Namespace: cfg.TestNamespace},
-		Spec: v1alpha1.GatewayConfigSpec{
-			TunnelTokenSecretRef: v1alpha1.LocalSecretReference{Name: tokenSecret.Name},
-			Replicas:             new(int32(1)),
-		},
-	}
+	tokenSecret, gwConfig := secondTunnelPlane(ctx, t, k8sClient, cfg, "mtls-tunnel-2")
 
 	shared := buildMTLSGateway(cfg.TestNamespace, planeSharedGateway, mtlsClientA)
 	dedicated := buildMTLSGateway(cfg.TestNamespace, planeDedicatedGateway, mtlsClientB)
@@ -155,4 +139,33 @@ func setupPerPlaneGateways(ctx context.Context, t *testing.T, k8sClient client.C
 	for _, gateway := range []*gatewayv1.Gateway{shared, dedicated} {
 		waitForGatewayProgrammed(ctx, t, k8sClient, types.NamespacedName{Name: gateway.Name, Namespace: gateway.Namespace})
 	}
+}
+
+// secondTunnelPlane returns a copy of the second tunnel's connector token in
+// the test namespace and a one-replica GatewayConfig named configName that
+// connects to it.
+func secondTunnelPlane(
+	ctx context.Context, t *testing.T, k8sClient client.Client, cfg testConfig, configName string,
+) (*corev1.Secret, *v1alpha1.GatewayConfig) {
+	t.Helper()
+
+	var source corev1.Secret
+	require.NoError(t, k8sClient.Get(ctx,
+		types.NamespacedName{Name: secondTunnelTokenSecret, Namespace: cfg.Namespace}, &source),
+		"%s is set but the second tunnel's token Secret is missing (created by hack/conformance-setup.sh from CF_TUNNEL_2_TOKEN)",
+		secondTunnelHostnameEnvVar)
+
+	tokenSecret := &corev1.Secret{
+		ObjectMeta: metav1.ObjectMeta{Name: configName + "-token", Namespace: cfg.TestNamespace},
+		Data:       source.Data,
+	}
+	gwConfig := &v1alpha1.GatewayConfig{
+		ObjectMeta: metav1.ObjectMeta{Name: configName, Namespace: cfg.TestNamespace},
+		Spec: v1alpha1.GatewayConfigSpec{
+			TunnelTokenSecretRef: v1alpha1.LocalSecretReference{Name: tokenSecret.Name},
+			Replicas:             new(int32(1)),
+		},
+	}
+
+	return tokenSecret, gwConfig
 }

@@ -27,6 +27,9 @@ type compiledRule struct {
 	// closedErr is the first filter compile error that made failClosed answer
 	// HTTP 500 for all or part of the rule; nil when every filter compiled.
 	closedErr error
+	// guard is the listener whose chain must have allowed a request before
+	// the rule answers with its own status; nil for an unguarded rule.
+	guard *chainKey
 }
 
 // matchEntry is one of a rule's ORed matches, ranked on its own because the
@@ -47,6 +50,10 @@ type routingTable struct {
 	defaultRules  []matchEntry
 	owners        listenerOwners
 	version       int64
+	// chainGateway is the one Gateway whose listener chains run, "" when none
+	// do; chains holds them by owning listener.
+	chainGateway string
+	chains       map[Listener]*compiledChain
 }
 
 // wildcardEntry maps a wildcard suffix to its match entries.
@@ -182,42 +189,14 @@ type RouteResult struct {
 	// the raw request Host), which is what makes it safe as a metric label
 	// value — clients cannot mint new series by varying the Host header.
 	MatchedHostname string
+	// guard is the compiled rule's guard; see guardSatisfied.
+	guard *chainKey
 }
 
 // Route finds the best matching rule for the request and selects a backend.
 // Returns nil if no match.
 func (r *Router) Route(req *http.Request) *RouteResult {
-	table := r.table.Load()
-	host := extractHost(req)
-	hosts := &hostOwners{owners: table.owners, host: host, port: requestPort(req), scheme: requestScheme(req)}
-
-	// Try exact host match first. The map key only matches when the request
-	// host equals a configured hostname, so it is config-bounded.
-	if rules, ok := table.exactHosts[host]; ok {
-		if result := matchRules(rules, req, hosts); result != nil {
-			result.MatchedHostname = host
-
-			return result
-		}
-	}
-
-	// Try wildcard host matches (longest suffix first).
-	for _, wildcard := range table.wildcardHosts {
-		if matchesWildcard(host, wildcard.suffix) {
-			if result := matchRules(wildcard.rules, req, hosts); result != nil {
-				result.MatchedHostname = "*" + wildcard.suffix
-
-				return result
-			}
-		}
-	}
-
-	// Try default (no hostname) rules; MatchedHostname stays "".
-	if result := matchRules(table.defaultRules, req, hosts); result != nil {
-		return result
-	}
-
-	return nil
+	return r.routeWith(req, r.prepare(req))
 }
 
 // UpdateConfig compiles a new routing table from the config and atomically swaps it in.
@@ -271,6 +250,51 @@ func (r *Router) UpdateConfig(cfg *Config) error {
 	})
 
 	r.warnGRPCRestartIfNeeded(cfg)
+
+	return nil
+}
+
+// prepare fixes what routing reads from req before any listener chain runs.
+func (r *Router) prepare(req *http.Request) *routeInput {
+	table := r.table.Load()
+
+	return &routeInput{
+		table: table,
+		hosts: &hostOwners{owners: table.owners, host: extractHost(req), port: requestPort(req), scheme: requestScheme(req)},
+	}
+}
+
+// routeWith routes req on input's table, with the owning listeners input fixed
+// before any listener chain ran: a chain never changes which listener owns a
+// request.
+func (r *Router) routeWith(req *http.Request, input *routeInput) *RouteResult {
+	table, hosts, host := input.table, input.hosts, input.hosts.host
+
+	// Try exact host match first. The map key only matches when the request
+	// host equals a configured hostname, so it is config-bounded.
+	if rules, ok := table.exactHosts[host]; ok {
+		if result := matchRules(rules, req, hosts); result != nil {
+			result.MatchedHostname = host
+
+			return result
+		}
+	}
+
+	// Try wildcard host matches (longest suffix first).
+	for _, wildcard := range table.wildcardHosts {
+		if matchesWildcard(host, wildcard.suffix) {
+			if result := matchRules(wildcard.rules, req, hosts); result != nil {
+				result.MatchedHostname = "*" + wildcard.suffix
+
+				return result
+			}
+		}
+	}
+
+	// Try default (no hostname) rules; MatchedHostname stays "".
+	if result := matchRules(table.defaultRules, req, hosts); result != nil {
+		return result
+	}
 
 	return nil
 }
@@ -334,6 +358,8 @@ func extractActiveTransportKeys(cfg *Config) map[string]bool {
 		collectMirrorTransportKeys(keys, rule.Filters)
 		collectExternalAuthTransportKeys(keys, rule.Filters)
 	}
+
+	collectListenerChainTransportKeys(keys, cfg)
 
 	return keys
 }
@@ -517,6 +543,8 @@ func compileRoutingTable(cfg *Config, env filterEnv) *routingTable {
 
 	report.summarize(len(cfg.Rules))
 
+	table.chainGateway, table.chains = compileListenerChains(cfg, env)
+
 	return table
 }
 
@@ -577,6 +605,17 @@ func (r *compileReport) summarize(rules int) {
 // compileRule compiles a single RouteRule into a compiledRule. env is
 // forwarded to compileFilters for the mirror filter.
 func compileRule(rule *RouteRule, ruleIndex int, env filterEnv) (*compiledRule, error) {
+	// Unwrapped before failClosed below, so a filter that fails to compile
+	// still answers 500 once the guard is satisfied.
+	var guard *chainKey
+
+	if rule.Guard != nil {
+		guard = &chainKey{gateway: rule.Guard.Gateway, listener: normalizeListener(rule.Guard.Listener)}
+		served := *rule
+		served.UnavailableStatus = rule.Guard.Status
+		rule = &served
+	}
+
 	var matches []*CompiledMatch
 
 	for matchIdx := range rule.Matches {
@@ -625,6 +664,7 @@ func compileRule(rule *RouteRule, ruleIndex int, env filterEnv) (*compiledRule, 
 		ruleIndex:      ruleIndex,
 		listeners:      compileRuleListeners(rule.Listeners),
 		closedErr:      closedErr,
+		guard:          guard,
 	}, nil
 }
 
@@ -802,6 +842,7 @@ func matchRules(entries []matchEntry, req *http.Request, hosts *hostOwners) *Rou
 		}
 
 		return &RouteResult{
+			guard:          compiled.guard,
 			Rule:           compiled.rule,
 			Filters:        compiled.filters,
 			BackendFilters: backendFilters,

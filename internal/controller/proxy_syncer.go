@@ -60,16 +60,19 @@ const configMapKind = "ConfigMap"
 // pushes run lock-free, so a recorder must check that the document it
 // pushed is still the cached one before writing anything derived from it.
 type ProxySyncer struct {
-	clusterDomain        string
-	logger               *slog.Logger
-	pusher               *proxy.ConfigPusher
-	k8sClient            client.Client
-	backendValidator     proxy.BackendRefValidator
-	grpcBackendValidator proxy.BackendRefValidator
-	protocolResolver     proxy.BackendProtocolResolver
-	tlsResolver          proxy.BackendTLSResolver
-	gatewayCertLoader    gatewayClientCertLoader
-	syncMu               sync.Mutex
+	clusterDomain    string
+	logger           *slog.Logger
+	pusher           *proxy.ConfigPusher
+	k8sClient        client.Client
+	backendValidator proxy.BackendRefValidator
+	// gatewayBackendValidator checks a listener filter's cross-namespace
+	// reference, which a Gateway declares.
+	gatewayBackendValidator proxy.BackendRefValidator
+	grpcBackendValidator    proxy.BackendRefValidator
+	protocolResolver        proxy.BackendProtocolResolver
+	tlsResolver             proxy.BackendTLSResolver
+	gatewayCertLoader       gatewayClientCertLoader
+	syncMu                  sync.Mutex
 	// recordSeq is issued once per recorded outcome across every partition,
 	// under syncMu, and never reused, so a value observed by a replay cannot
 	// reappear on a partition recreated under the same key. Guarded by syncMu.
@@ -223,22 +226,23 @@ func NewProxySyncer(
 	refGrantValidator := referencegrant.NewValidator(k8sClient)
 
 	return &ProxySyncer{
-		clusterDomain:        clusterDomain,
-		logger:               logger.With("component", "proxy-syncer"),
-		defaultAuthToken:     authToken,
-		targets:              make(map[string]*pushTarget),
-		pusher:               proxy.NewConfigPusher(proxyPushClient(settings.tracing), authToken),
-		k8sClient:            k8sClient,
-		backendValidator:     newBackendRefValidator(refGrantValidator, "HTTPRoute"),
-		grpcBackendValidator: newBackendRefValidator(refGrantValidator, "GRPCRoute"),
-		protocolResolver:     recordingProtocolResolver(newBackendProtocolResolver(k8sClient)),
-		tlsResolver:          recordingTLSResolver(newBackendTLSResolver(k8sClient, settings.clusterTrustBundles)),
-		gatewayCertLoader:    newGatewayClientCertLoader(k8sClient, controllerName),
-		controllerName:       controllerName,
-		configAuthority:      settings.configAuthority,
-		tracing:              settings.tracing,
-		tlsPushers:           make(map[string]tlsPushTarget),
-		lookupHost:           net.DefaultResolver.LookupHost,
+		clusterDomain:           clusterDomain,
+		logger:                  logger.With("component", "proxy-syncer"),
+		defaultAuthToken:        authToken,
+		targets:                 make(map[string]*pushTarget),
+		pusher:                  proxy.NewConfigPusher(proxyPushClient(settings.tracing), authToken),
+		k8sClient:               k8sClient,
+		backendValidator:        newBackendRefValidator(refGrantValidator, "HTTPRoute"),
+		grpcBackendValidator:    newBackendRefValidator(refGrantValidator, "GRPCRoute"),
+		gatewayBackendValidator: newBackendRefValidator(refGrantValidator, "Gateway"),
+		protocolResolver:        recordingProtocolResolver(newBackendProtocolResolver(k8sClient)),
+		tlsResolver:             recordingTLSResolver(newBackendTLSResolver(k8sClient, settings.clusterTrustBundles)),
+		gatewayCertLoader:       newGatewayClientCertLoader(k8sClient, controllerName),
+		controllerName:          controllerName,
+		configAuthority:         settings.configAuthority,
+		tracing:                 settings.tracing,
+		tlsPushers:              make(map[string]tlsPushTarget),
+		lookupHost:              net.DefaultResolver.LookupHost,
 	}
 }
 
@@ -1597,6 +1601,10 @@ func (s *ProxySyncer) buildProxyConfig(
 	// flags. Status/observability only: the diagnostics ride the existing
 	// pipeline into a dedicated condition + Warning Event on the losing route.
 	cfg.Diagnostics = append(cfg.Diagnostics, proxy.DetectShadowedRules(cfg)...)
+
+	// After shadow detection: the guarded copies this makes of a rule share
+	// its matches and must not be reported as shadowing one another.
+	s.applyListenerFilters(ctx, cfg, views)
 
 	return cfg
 }

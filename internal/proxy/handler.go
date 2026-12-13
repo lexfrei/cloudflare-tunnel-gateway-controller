@@ -412,19 +412,7 @@ func writeUnavailable(writer http.ResponseWriter, req *http.Request, status int,
 
 // ServeHTTP implements http.Handler.
 func (h *Handler) ServeHTTP(writer http.ResponseWriter, req *http.Request) {
-	// Stripped here rather than at each read so no downstream path — routing,
-	// the backend Host, the WebSocket upgrade clone — can reintroduce trust in
-	// a client-supplied header. See WithAllowXOriginalHost.
-	if !h.allowXOriginalHost {
-		req.Header.Del(originalHostHeader)
-		req.Header.Del(originalProtoHeader)
-		req.Header.Del(originalPortHeader)
-	}
-
-	// The rewrite marker is proxy-owned: a URLRewrite filter sets it later in
-	// this same call to record that it chose the Host. Dropping any inbound
-	// copy first keeps a client from forging that decision.
-	req.Header.Del(hostRewrittenHeader)
+	dropUntrustedHeaders(req, h.allowXOriginalHost)
 
 	writer, req, finishInstrumentation, metricsState := h.instrumentRequest(writer, req)
 
@@ -433,7 +421,13 @@ func (h *Handler) ServeHTTP(writer http.ResponseWriter, req *http.Request) {
 	// After instrumentation, so the access log and span keep the path as sent.
 	canonicalizeRequestPath(req.URL)
 
-	result := h.router.Route(req)
+	input := h.router.prepare(req)
+
+	if runListenerChain(writer, req, input) {
+		return
+	}
+
+	result := h.router.routeWith(req, input)
 	if result == nil {
 		// A gRPC client reads its status from the grpc-status trailer, not the
 		// HTTP status; a bare HTTP 404 reaches it as "stream closed without
@@ -455,7 +449,7 @@ func (h *Handler) ServeHTTP(writer http.ResponseWriter, req *http.Request) {
 	// (nil-safe; "" when metrics are disabled or no hostname matched).
 	metricsState.setHostname(result.MatchedHostname)
 
-	if writeRuleUnavailable(writer, req, result.Rule) {
+	if writeMatchedRuleUnavailable(writer, req, result, input) {
 		return
 	}
 
@@ -496,6 +490,36 @@ func (h *Handler) ServeHTTP(writer http.ResponseWriter, req *http.Request) {
 	}
 
 	h.proxyToBackend(writer, req, result)
+}
+
+// dropUntrustedHeaders removes the headers a client must not be able to set.
+func dropUntrustedHeaders(req *http.Request, allowXOriginalHost bool) {
+	// Stripped here rather than at each read so no downstream path — routing,
+	// the backend Host, the WebSocket upgrade clone — can reintroduce trust in
+	// a client-supplied header. See WithAllowXOriginalHost.
+	if !allowXOriginalHost {
+		req.Header.Del(originalHostHeader)
+		req.Header.Del(originalProtoHeader)
+		req.Header.Del(originalPortHeader)
+	}
+
+	// The rewrite marker is proxy-owned: a URLRewrite filter sets it later in
+	// this same call to record that it chose the Host. Dropping any inbound
+	// copy first keeps a client from forging that decision.
+	req.Header.Del(hostRewrittenHeader)
+}
+
+// writeMatchedRuleUnavailable answers a matched rule that must not be served:
+// a guarded rule whose listener chain did not allow this request, or a rule
+// with an UnavailableStatus. It reports whether it answered.
+func writeMatchedRuleUnavailable(writer http.ResponseWriter, req *http.Request, result *RouteResult, input *routeInput) bool {
+	if !guardSatisfied(result.guard, input) {
+		writeUnavailable(writer, req, http.StatusInternalServerError, listenerChainUnavailable)
+
+		return true
+	}
+
+	return writeRuleUnavailable(writer, req, result.Rule)
 }
 
 // grpcStatusUnimplemented is the gRPC status code (google.golang.org/grpc/codes

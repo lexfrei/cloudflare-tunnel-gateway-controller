@@ -22,6 +22,10 @@ type Validator struct {
 	// listenerPolicy, when set, refuses a listener whose hostname the
 	// hostname-ownership policy does not allow in its namespace.
 	listenerPolicy *hostnameownership.Policy
+	// claims, when set, names the Gateways ("namespace/name") the tunnel
+	// claims show alone on their tunnel; only their filtered listeners admit
+	// routes, and status is not read. Unset, the Gateway's status decides.
+	claims *map[string]bool
 	// unevaluatedLevel is the level listeners whose allowedRoutes cannot be
 	// evaluated are logged at. Several passes of one sync evaluate the same
 	// listeners, so only the route binding pass warns.
@@ -52,6 +56,20 @@ func (v *Validator) WithListenerHostnamePolicy(policy *hostnameownership.Policy)
 
 	judged := *v
 	judged.listenerPolicy = policy
+
+	return &judged
+}
+
+// WithExclusiveGateways returns a copy of v that decides filtered Gateway
+// listeners by exclusive, the tunnel claims' verdict, instead of by status.
+// The serving path uses it; a Gateway exclusive does not name is not alone.
+func (v *Validator) WithExclusiveGateways(exclusive map[string]bool) *Validator {
+	if v == nil {
+		return nil
+	}
+
+	judged := *v
+	judged.claims = &exclusive
 
 	return &judged
 }

@@ -150,7 +150,7 @@ spec:
 | `Accepted` | `False` | `HostnameConflict` | Same `(port, hostname)` claimed by a Gateway listener or by an entry of an earlier ListenerSet |
 | `Accepted` | `False` | `ProtocolConflict` | Different protocol claimed for the same port |
 | `Accepted` | `False` | `UnsupportedValue` | `allowedRoutes.namespaces.from` is `Selector` and the selector is missing or does not parse, so the entry admits no route. The message says the selector is invalid without quoting it; `Programmed` is `False` with reason `Invalid` |
-| `Accepted` | `False` | `UnsupportedValue` | The entry's `filters.requests` lists a pre-routing filter, which this controller does not run, so the entry admits no route ([details](limitations.md#pre-routing-listener-filters-are-refused)); `Programmed` is `False` with reason `Invalid` |
+| `Accepted` | `False` | `UnsupportedValue` | The entry's `filters.requests` lists a pre-routing filter, which this controller does not run on a ListenerSet entry, so the entry admits no route ([details](limitations.md#pre-routing-listener-filters)); `Programmed` is `False` with reason `Invalid` |
 | `Programmed` | `True` | `Programmed` | Entry programmed; routes can bind |
 | `Conflicted` | `True` | `HostnameConflict` / `ProtocolConflict` | Conflict surfaced |
 | `Conflicted` | `False` | `NoConflicts` | Entry has no conflicts |

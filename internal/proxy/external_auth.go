@@ -7,7 +7,6 @@ import (
 	"log/slog"
 	"net/http"
 	"net/url"
-	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -15,6 +14,8 @@ import (
 
 	"github.com/cockroachdb/errors"
 	"google.golang.org/grpc/codes"
+
+	"github.com/lexfrei/cloudflare-tunnel-gateway-controller/internal/routebinding"
 )
 
 const (
@@ -62,10 +63,6 @@ var (
 	errExternalAuthPath     = errors.New("externalAuth path is not a valid path prefix")
 	errExternalAuthAnswer   = errors.New("authorization answer exceeds the proxy's bounds")
 	errExternalAuthNoDialer = errors.New("externalAuth needs the handler's transport pool")
-
-	// externalAuthPathPattern is the HTTPAuthConfig.Path validation pattern
-	// of the Gateway API (httproute_types.go, HTTPAuthConfig.Path).
-	externalAuthPathPattern = regexp.MustCompile(`^(?:[-A-Za-z0-9/._~!$&'()*+,;=:@]|%[0-9a-fA-F]{2})+$`)
 )
 
 // externalAuthOwnedHeader reports a header never copied from an
@@ -110,32 +107,11 @@ func validateExternalAuth(cfg *ExternalAuthConfig) error {
 		return errors.Wrapf(errExternalAuthURL, "%q", cfg.URL)
 	}
 
-	if cfg.Path != "" && !validExternalAuthPath(cfg.Path) {
+	if cfg.Path != "" && !routebinding.ValidExternalAuthPath(cfg.Path) {
 		return errors.Wrapf(errExternalAuthPath, "%q", cfg.Path)
 	}
 
 	return nil
-}
-
-// validExternalAuthPath accepts the spec's character set and refuses a dot
-// segment, which would let the prefix step outside itself on the service.
-func validExternalAuthPath(prefix string) bool {
-	if !externalAuthPathPattern.MatchString(prefix) {
-		return false
-	}
-
-	decoded, err := url.PathUnescape(prefix)
-	if err != nil {
-		return false
-	}
-
-	for segment := range strings.SplitSeq(decoded, "/") {
-		if segment == dotSegment || segment == dotDotSegment {
-			return false
-		}
-	}
-
-	return !strings.ContainsAny(decoded, "?#")
 }
 
 // externalAuthFilter runs one HTTP ExternalAuth filter.

@@ -32,6 +32,16 @@ type routePartition struct {
 	// PerGateway carries the resolved tunnel identity, connector token, and
 	// push auth for the dedicated plane; nil for the shared partition.
 	PerGateway *config.PerGatewayConfig
+	// Exclusive is set for a dedicated plane whose Gateway is alone on its
+	// tunnel: only such a plane runs listener filter chains.
+	Exclusive bool
+	// ExclusiveGateways is the tunnel claims' verdict for every dedicated
+	// Gateway, shared read-only by all partitions: it decides which filtered
+	// listeners admit routes when the plane's config is built.
+	ExclusiveGateways map[string]bool
+	// Sealed are the routes this plane answers 500 for, of every Gateway on
+	// its tunnel; see sealedRoute.
+	Sealed []sealedRoute
 
 	HTTPRoutes []gatewayv1.HTTPRoute
 	GRPCRoutes []gatewayv1.GRPCRoute
@@ -121,6 +131,10 @@ type infraGateways struct {
 	// reconcile requeued so a newly-joined pod is not stranded configless until
 	// an unrelated event.
 	transient map[string]bool
+	// exclusive names the Gateways alone on their tunnel, by
+	// tunnelownership.Exclusive over the claims the refusals judged. Only
+	// their planes run listener filter chains.
+	exclusive map[string]bool
 	// listed is the managedInfraGateways listing this view was built from.
 	// The plane refusals derive their claim sets from it, so they judge the
 	// same Gateways the partitioner does.
@@ -183,6 +197,8 @@ func applyTunnelOwnership(
 	// others' routes, so it waives the contest — but not the proof: a claim
 	// Cloudflare does not confirm is refused either way.
 	rejections := tunnelownership.Arbitrate(sharedTunnelID, allowSharedTunnels, claims)
+	infra.exclusive = tunnelownership.Exclusive(sharedTunnelID, claims, rejections)
+
 	if len(rejections) == 0 {
 		return
 	}
@@ -465,19 +481,7 @@ func partitionRoutes(
 	grpcResult *grpcRouteResult,
 	infra *infraGateways,
 ) []routePartition {
-	byKey := map[string]*routePartition{
-		sharedPartitionKey: {Key: sharedPartitionKey},
-	}
-
-	if infra != nil {
-		for key, entry := range infra.resolved {
-			byKey[key] = &routePartition{
-				Key:        key,
-				Gateway:    &entry.gateway,
-				PerGateway: entry.perGateway,
-			}
-		}
-	}
+	byKey := emptyPartitions(infra)
 
 	for i := range httpResult.accepted {
 		route := &httpResult.accepted[i]
@@ -552,9 +556,12 @@ type routeUnion struct {
 	seenHTTP map[string]bool
 	seenGRPC map[string]bool
 	parents  clientCertParents
+	sealed   []sealedRoute
 }
 
 func (union *routeUnion) add(partition *routePartition) {
+	union.sealed = append(union.sealed, partition.Sealed...)
+
 	for routeIdx := range partition.HTTPRoutes {
 		key := partition.HTTPRoutes[routeIdx].Namespace + "/" + partition.HTTPRoutes[routeIdx].Name
 		if union.seenHTTP[key] {
@@ -624,6 +631,7 @@ func unionPartitionRoutes(partitions []routePartition, sharedTunnelID string) []
 		out[i].HTTPRoutes = union.http
 		out[i].GRPCRoutes = union.grpc
 		out[i].CertParents = union.parents
+		out[i].Sealed = union.sealed
 	}
 
 	return out
@@ -661,4 +669,45 @@ func applyGatewayRefusals(infra *infraGateways) {
 		delete(infra.resolved, key)
 		delete(infra.transient, key)
 	}
+}
+
+// listenerFilterPlan is what this plane's config build needs about listener
+// filters: the tunnel claims for every binding, the plane's own Gateway as the
+// chain Gateway when it is alone on its tunnel, and the sealed routes.
+func (partition *routePartition) listenerFilterPlan() *listenerFilterPlan {
+	plan := &listenerFilterPlan{sealed: partition.Sealed, exclusive: partition.ExclusiveGateways}
+	if partition.Exclusive {
+		plan.chainGateway = partition.Gateway
+	}
+
+	return plan
+}
+
+// emptyPartitions returns the shared partition and one per resolved dedicated
+// Gateway, keyed like partitionRoutes, with no routes yet.
+func emptyPartitions(infra *infraGateways) map[string]*routePartition {
+	var exclusive map[string]bool
+	if infra != nil {
+		exclusive = infra.exclusive
+	}
+
+	byKey := map[string]*routePartition{
+		sharedPartitionKey: {Key: sharedPartitionKey, ExclusiveGateways: exclusive},
+	}
+
+	if infra == nil {
+		return byKey
+	}
+
+	for key, entry := range infra.resolved {
+		byKey[key] = &routePartition{
+			Key:               key,
+			Gateway:           &entry.gateway,
+			PerGateway:        entry.perGateway,
+			Exclusive:         infra.exclusive[key],
+			ExclusiveGateways: exclusive,
+		}
+	}
+
+	return byKey
 }

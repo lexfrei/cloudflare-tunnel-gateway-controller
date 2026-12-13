@@ -55,7 +55,7 @@ func TestPlaneRefusals_ListingFailureIsAnError(t *testing.T) {
 	status := &GatewayReconciler{
 		Client: failing, Scheme: failing.Scheme(), ControllerName: "test-controller", ConfigResolver: resolver,
 	}
-	_, handled, err := status.refuseDedicatedPlane(context.Background(), &gateway, true)
+	_, handled, _, err := status.refuseDedicatedPlane(context.Background(), &gateway, true)
 	require.ErrorIs(t, err, errSimulatedCacheMiss)
 	assert.True(t, handled, "the caller must not go on to write Accepted with the verdict unknown")
 
@@ -86,7 +86,7 @@ func TestPlaneRefusals_ListManagedGatewaysOnce(t *testing.T) {
 		var gateway gatewayv1.Gateway
 		require.NoError(t, counting.Get(context.Background(), client.ObjectKey{Namespace: "tenant", Name: "gw-old"}, &gateway))
 
-		_, handled, err := reconciler.refuseDedicatedPlane(context.Background(), &gateway, true)
+		_, handled, _, err := reconciler.refuseDedicatedPlane(context.Background(), &gateway, true)
 		require.NoError(t, err)
 		require.False(t, handled, "the oldest Gateway is within the cap and owns its tunnel")
 		assert.Equal(t, int32(1), lists.Load())
@@ -137,4 +137,42 @@ func TestPlaneRefusals_ListManagedGatewaysOnce(t *testing.T) {
 		assert.Equal(t, int32(1), lists.Load(),
 			"the refusals must reuse the listing the partitioner was built from")
 	})
+}
+
+// TestRouteSyncer_PlaneRefusalsReadNoRoutes pins that the plane refusals,
+// which decide whether a filtered listener admits routes and so run before
+// route binding, read no route: with every route list failing they still
+// complete and judge the Gateways.
+func TestRouteSyncer_PlaneRefusalsReadNoRoutes(t *testing.T) {
+	t.Parallel()
+
+	capacity := new(int32(2))
+	noRoutes := interceptor.NewClient(quotaFixtures(t, capacity), interceptor.Funcs{
+		List: func(ctx context.Context, cli client.WithWatch, list client.ObjectList, opts ...client.ListOption) error {
+			switch list.(type) {
+			case *gatewayv1.HTTPRouteList, *gatewayv1.GRPCRouteList:
+				return errInjectedRead
+			}
+
+			return cli.List(ctx, list, opts...)
+		},
+	})
+
+	syncer := &RouteSyncer{
+		Client:         noRoutes,
+		ControllerName: "test-controller",
+		ConfigResolver: config.NewResolver(noRoutes, "default", cfmetrics.NewNoopCollector(), verifiedClaims()),
+	}
+
+	ctx := context.Background()
+
+	infra, err := syncer.resolveInfraGateways(ctx)
+	require.NoError(t, err)
+
+	syncer.applyPlaneRefusals(ctx, infra, &config.ResolvedConfig{
+		TunnelID: "12345678-1234-1234-1234-123456789abc", MaxDataPlanesPerNamespace: capacity,
+	})
+
+	_, refused := infra.quotaRefusal("tenant/gw-new")
+	assert.True(t, refused)
 }

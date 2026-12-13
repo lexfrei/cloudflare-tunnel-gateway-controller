@@ -16,14 +16,14 @@ Counts are the current `rows-*.md` verdicts (`cat rows-*.md | grep -E '^\| [A-Z]
 
 | Status | Count |
 | --- | --- |
-| MET | 294 |
+| MET | 297 |
 | PARTIAL | 18 |
 | REFUTED | 1 |
 | DOWNGRADE-NA | 1 |
 | DOWNGRADE-MET | 1 |
 | DOWNGRADE-CONDITIONAL | 1 |
 | DOWNGRADE-DOCUMENTED | 6 |
-| N/A (tunnel architecture / exempt / MAY not taken) | 97 |
+| N/A (tunnel architecture / exempt / MAY not taken) | 94 |
 
 DOWNGRADE-DOCUMENTED marks a recommendation the controller does not follow on purpose, with the reason in limitations.md: OR-03 (ExternalName Services), since the v1.6.2 sync BTLS-04 (a policy may list several targetRefs), SH-78 (Pending with Accepted=False for a permanent refusal), since the v1.7.0 refresh HR-77 (since moved), and since retries were narrowed HR-81 (no retry after a backendRequest timeout, which HR-77 asks for), and GEP-17 and GEP-18 in `02-gep-notes.md` (the tunnel CNAME stays in `status.addresses` when it matches no entry; `AddressNotUsable` where GEP-5093 names `AddressNotAssigned`), and HR-84 and GR-56 (`GatewayRouteHostnameIntersectionPrecedence` supported but not claimed). It is the rows' spelling of DEVIATED-DOCUMENTED in the `shouldmay-*.md` tables.
 
@@ -75,7 +75,7 @@ Read against the upstream v1.7.0 release notes and the v1.6.3 → v1.7.0 diff of
 | Route precedence by original route hostnames (SHOULD, Extended feature GatewayRouteHostnameIntersectionPrecedence) for HTTPRoute, GRPCRoute, TLSRoute | #5212 | Implemented for HTTPRoute and GRPCRoute: routes sharing a served hostname rank by the hostnames they declared, before match specificity. Not claimed: the conformance tests need a separate address per Gateway. TLSRoute is not served. Upstream expects the feature to move to Core. | HR-83..HR-85, GR-55..GR-57, OTHER-48; `test/conformance/conformance_test.go`; limitations.md "Route Conflict Resolution", "Gateways share the tunnel address". |
 | GRPCRoute godoc: cross-type hostname conflict is MAY-reject, with MUST accept exactly one when rejecting | (tag diff) | The godoc now matches the v1.6.0 site docs; the controller's rejection is the permitted option. | Inventory GR-14; `rows-GR.md` GR-14. |
 | Rule `name` uniqueness CEL in the Standard CRDs | #5009 | Enforced at admission by v1.7.0 CRDs; the opt-in admission policy covers older ones. | HR-04, GR-16 PARTIAL → MET; limitations.md "Route rule name uniqueness". |
-| Pre-routing listener filters on Gateway and ListenerSet listeners (Experimental) | #5315, #5370 | The proxy runs none. A listener that lists one is refused with `Accepted=False`, `UnsupportedValue`, and admits no route, so an ignored ExternalAuth filter cannot open the listener. It keeps its hostname for listener isolation, so a wildcard or hostname-less sibling does not serve that hostname either. | GW-116..GW-119; limitations.md "Pre-routing listener filters are refused". |
+| Pre-routing listener filters on Gateway and ListenerSet listeners (Experimental) | #5315, #5370 | HTTP ExternalAuth runs on a Gateway listener of a Gateway alone on its dedicated tunnel, before routing and in list order; everything else is refused (`UnsupportedValue` or `ListenerFiltersRequireDedicatedTunnel`) and admits no route, and a ListenerSet entry with filters is always refused. A refused listener keeps its hostname for listener isolation. | GW-116..GW-119; limitations.md "Pre-routing listener filters". |
 | ClusterTrustBundle in `caCertificateRefs` (Experimental) | #5272, #5356 | Frontend validation is refused. A BackendTLSPolicy CA ref of that kind resolves by name to the bundle's trust anchors when the cluster serves `certificates.k8s.io/v1`, and is `InvalidCACertificateRef` otherwise. The feature is not claimed: the v1.7.0 suite has no test for it, and BackendTLSPolicy itself is unclaimed. The clause adds no keyword, so no row was added. | GW-120; BTLS-14 and BTLS-16 evidence; limitations.md "Backend mTLS (BackendTLSPolicy)". |
 | SessionPersistence reshaped (`sessionName` removed, `cookie`/`header`), XBackend, XTelemetryPolicy (Experimental) | #4873, #5046, #5287, #5323 | Not implemented; no controller surface. | SH-77 moved, SH-79..SH-82 NA. |
 | Gateway address `routability`, the `AddressesAssigned` condition, features GatewayAddressRoutability and GatewayAddressRoutabilityCluster (Experimental) | #5304 | The godoc carries no keyword; the obligations are GEP-5093's, read at the v1.7.0 tag. A Hostname entry asking for a routability the tunnel lacks is unserved, `AddressesAssigned` is reported, and a partly served Gateway stays programmed. Both features are exempt: the tunnel has no IP address and no ClusterIP. The v1.7.0 suite has no test gated on either feature. | GEP-17..GEP-19 in `02-gep-notes.md`; GW-31, GW-87; limitations.md "Address routability". |
