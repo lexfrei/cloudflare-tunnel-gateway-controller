@@ -6,14 +6,25 @@ metadata:
   labels:
     {{- include "cf-tunnel-gw-ctrl.labels" . | nindent 4 }}
 spec:
+  {{- if .Values.gatewayClassConfig.noAPIMode }}
+  {{- with .Values.gatewayClassConfig.cloudflareCredentialsSecretRef }}
+  {{- if or .name .namespace .key }}
+  {{- fail "gatewayClassConfig.noAPIMode is true, so gatewayClassConfig.cloudflareCredentialsSecretRef.name, .namespace and .key must be empty" }}
+  {{- end }}
+  {{- end }}
+  {{- if .Values.gatewayClassConfig.accountId }}
+  {{- fail "gatewayClassConfig.noAPIMode is true, so gatewayClassConfig.accountId must be empty: without credentials nothing uses an account ID" }}
+  {{- end }}
+  {{- else }}
   cloudflareCredentialsSecretRef:
-    name: {{ required "gatewayClassConfig.cloudflareCredentialsSecretRef.name is required" .Values.gatewayClassConfig.cloudflareCredentialsSecretRef.name }}
+    name: {{ required "gatewayClassConfig.cloudflareCredentialsSecretRef.name is required (or set gatewayClassConfig.noAPIMode=true to run without Cloudflare API credentials)" .Values.gatewayClassConfig.cloudflareCredentialsSecretRef.name | quote }}
     {{- if .Values.gatewayClassConfig.cloudflareCredentialsSecretRef.namespace }}
-    namespace: {{ .Values.gatewayClassConfig.cloudflareCredentialsSecretRef.namespace }}
+    namespace: {{ .Values.gatewayClassConfig.cloudflareCredentialsSecretRef.namespace | quote }}
     {{- end }}
     {{- if .Values.gatewayClassConfig.cloudflareCredentialsSecretRef.key }}
-    key: {{ .Values.gatewayClassConfig.cloudflareCredentialsSecretRef.key }}
+    key: {{ .Values.gatewayClassConfig.cloudflareCredentialsSecretRef.key | quote }}
     {{- end }}
+  {{- end }}
   {{- if .Values.gatewayClassConfig.accountId }}
   accountId: {{ .Values.gatewayClassConfig.accountId | quote }}
   {{- end }}

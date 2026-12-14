@@ -20,7 +20,7 @@ proxy:
     name: cloudflare-tunnel-token
 ```
 
-The `cloudflare-credentials` Secret must contain an `api-token` key; the `cloudflare-tunnel-token` Secret must contain a `tunnel-token` key. See [GatewayClassConfig](gatewayclassconfig.md) for the full credential layout.
+The `cloudflare-credentials` Secret must contain an `api-token` key; the `cloudflare-tunnel-token` Secret must contain a `tunnel-token` key. `cloudflareCredentialsSecretRef` is optional only with `gatewayClassConfig.noAPIMode: true`, which renders a GatewayClassConfig without it and runs in [no-API mode](gatewayclassconfig.md#no-api-mode); the flag fails the render if the reference or `accountId` is also set, and without the flag an empty `name` fails it. See [GatewayClassConfig](gatewayclassconfig.md) for the full credential layout.
 
 ### Controller Configuration
 
