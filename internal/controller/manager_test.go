@@ -86,6 +86,11 @@ func TestSanitiseProxyEndpoints(t *testing.T) {
 		{"single valid", []string{"http://proxy:8081/config"}, []string{"http://proxy:8081/config"}},
 		{"trimmed", []string{"  http://proxy:8081/config  "}, []string{"http://proxy:8081/config"}},
 		{"mixed", []string{"http://p1:8081", "", "http://p2:8081", "   "}, []string{"http://p1:8081", "http://p2:8081"}},
+		// viper hands CF_PROXY_ENDPOINTS=a,b over as ONE element: an env var
+		// has no list syntax, and GetStringSlice splits on whitespace only.
+		{"env comma joined", []string{"http://p1:8081/config,http://p2:8081/config"}, []string{"http://p1:8081/config", "http://p2:8081/config"}},
+		{"env comma joined with spaces and empties", []string{" http://p1:8081 , ,http://p2:8081,"}, []string{"http://p1:8081", "http://p2:8081"}},
+		{"only commas", []string{",", " , "}, []string{}},
 	}
 
 	for _, tt := range tests {
