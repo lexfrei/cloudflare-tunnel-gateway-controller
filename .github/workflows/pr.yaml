@@ -112,7 +112,7 @@ jobs:
         # `version: latest` would invalidate the cache on every upstream
         # release. The action also persists ~/.cache/golangci-lint
         # automatically when version is pinned (see action docs).
-        uses: golangci/golangci-lint-action@ba0d7d2ec06a0ea1cb5fa41b2e4a3ab91d21278a # v9
+        uses: golangci/golangci-lint-action@7ea8a6a1a5d2fe712d3dd4b2c555144a110eb5b6 # v10.0.0
         # A run without a warm cache peaks near 17 GB unbounded, more than
         # the 16 GB runner has, and the runner dies mid-step. The soft limit
         # keeps it near 9 GB at the cost of extra GC time, which a 5m
