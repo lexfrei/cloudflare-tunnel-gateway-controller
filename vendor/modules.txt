@@ -404,7 +404,7 @@ github.com/go-viper/mapstructure/v2/internal/errors
 # github.com/gobwas/httphead v0.1.0
 ## explicit; go 1.15
 github.com/gobwas/httphead
-# github.com/gobwas/ws v1.5.0
+# github.com/gobwas/ws v1.6.0
 ## explicit; go 1.26
 github.com/gobwas/ws
 github.com/gobwas/ws/internal/pool
