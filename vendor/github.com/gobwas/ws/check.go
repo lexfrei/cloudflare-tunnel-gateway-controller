@@ -133,6 +133,11 @@ func CheckCloseFrameData(code StatusCode, reason string) error {
 	case code == StatusNoMeaningYet:
 		return ErrProtocolStatusCodeNoMeaning
 
+	// RFC6455 section 5.5.1: the code must be one defined in section 7.4,
+	// which defines nothing above the private range.
+	case code > StatusRangePrivate.Max:
+		return ErrProtocolStatusCodeUnknown
+
 	case code.IsProtocolSpec() && !code.IsProtocolDefined():
 		return ErrProtocolStatusCodeUnknown
 
