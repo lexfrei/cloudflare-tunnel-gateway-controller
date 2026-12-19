@@ -567,7 +567,7 @@ Always assign a milestone when creating issues. Use the lowest-numbered open `vX
 
 ### Overview
 
-Official Gateway API conformance suite (`sigs.k8s.io/gateway-api/conformance` v1.7.0) runs against a kind cluster with a real Cloudflare Tunnel.
+Official Gateway API conformance suite (`sigs.k8s.io/gateway-api/conformance` v1.7.1) runs against a kind cluster with a real Cloudflare Tunnel.
 
 ### Cloudflare Edge Constraints
 

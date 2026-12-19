@@ -1486,7 +1486,7 @@ sigs.k8s.io/controller-runtime/pkg/webhook/admission/metrics
 sigs.k8s.io/controller-runtime/pkg/webhook/conversion
 sigs.k8s.io/controller-runtime/pkg/webhook/conversion/metrics
 sigs.k8s.io/controller-runtime/pkg/webhook/internal/metrics
-# sigs.k8s.io/gateway-api v1.7.0
+# sigs.k8s.io/gateway-api v1.7.1
 ## explicit; go 1.27.0
 sigs.k8s.io/gateway-api/apis/v1
 sigs.k8s.io/gateway-api/apis/v1beta1
@@ -1498,7 +1498,7 @@ sigs.k8s.io/gateway-api/pkg/features
 sigs.k8s.io/gateway-api-conformance-images/echo-basic/grpcechoserver
 sigs.k8s.io/gateway-api-conformance-images/echo-basic/tcpserver
 sigs.k8s.io/gateway-api-conformance-images/echo-basic/udpechoserver
-# sigs.k8s.io/gateway-api/conformance v1.7.0
+# sigs.k8s.io/gateway-api/conformance v1.7.1
 ## explicit; go 1.27.0
 sigs.k8s.io/gateway-api/conformance
 sigs.k8s.io/gateway-api/conformance/apis/v1
