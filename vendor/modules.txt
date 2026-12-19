@@ -1,4 +1,4 @@
-# cel.dev/cel-go v0.33.4
+# cel.dev/cel-go v0.33.5
 ## explicit; go 1.23.0
 cel.dev/cel-go/cel
 cel.dev/cel-go/cel/async
@@ -1493,7 +1493,7 @@ sigs.k8s.io/gateway-api/apis/v1beta1
 sigs.k8s.io/gateway-api/apisx/v1alpha1
 sigs.k8s.io/gateway-api/pkg/consts
 sigs.k8s.io/gateway-api/pkg/features
-# sigs.k8s.io/gateway-api-conformance-images v0.3.0
+# sigs.k8s.io/gateway-api-conformance-images v0.4.0
 ## explicit; go 1.26.4
 sigs.k8s.io/gateway-api-conformance-images/echo-basic/grpcechoserver
 sigs.k8s.io/gateway-api-conformance-images/echo-basic/tcpserver
