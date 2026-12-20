@@ -185,7 +185,7 @@ A duration written as zero, such as `"0s"` or `"0h0m0s"`, fails schema validatio
 | `proxy.service.annotations` | object | `{}` | Service annotations |
 | `proxy.metrics.enabled` | bool | `true` | Expose request-level proxy metrics on the config-API port |
 | `proxy.networkPolicy.enabled` | bool | `true` | Render the proxy NetworkPolicy (ingress-only; locks the config-API port to the controller pod) |
-| `proxy.networkPolicy.egressRestricted` | bool | `false` | Also restrict egress to DNS, the Cloudflare edge on TCP 443 and UDP 7844, and TCP to pods in any namespace. It does not admit the `http2` tunnel transport, external backends or an out-of-cluster collector; see [Proxy Egress Requirements](../reference/security.md#proxy-egress-requirements) |
+| `proxy.networkPolicy.egressRestricted` | bool | `false` | Also restrict egress to DNS, the Cloudflare ranges on TCP 443 and on TCP and UDP 7844, and TCP to pods in any namespace. Backends, authorization services and trace collectors outside the cluster are not admitted unless they sit in those ranges on those ports or listen on 53; see [Proxy Egress Requirements](../reference/security.md#proxy-egress-requirements) |
 | `proxy.networkPolicy.ingress.from` | list | `[]` | Extra namespaces/pods allowed to reach the config-API port, admitted alongside the controller pod |
 | `proxy.networkPolicy.monitoringNamespaceSelector` | object | `{}` | LabelSelector for namespaces additionally allowed to reach the per-Gateway proxies' config-API/metrics port |
 | `proxy.authTokenSecretRef.name` | string | `""` | Secret name for the controller→proxy config-API Bearer token; leave empty to let the controller generate and manage the token automatically at startup (the config API is always authenticated) |
