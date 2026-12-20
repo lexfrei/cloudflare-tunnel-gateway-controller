@@ -117,7 +117,7 @@
             },
             "endpoint": {
               "type": "string",
-              "description": "OTLP/gRPC collector endpoint. Bare host:port uses plaintext gRPC; an http:// or https:// prefix selects plaintext vs TLS. Empty defers to the standard OTEL_EXPORTER_OTLP_ENDPOINT environment variables."
+              "description": "OTLP/gRPC collector endpoint. Bare host:port uses plaintext gRPC; an http:// or https:// prefix selects plaintext vs TLS; unix:///path, unix-abstract:///name, dns:///host:port and passthrough:///host:port are also accepted, all plaintext. Empty defers to the standard OTEL_EXPORTER_OTLP_ENDPOINT environment variables."
             },
             "sampleRate": {
               "type": "number",
@@ -921,7 +921,7 @@
             },
             "endpoint": {
               "type": "string",
-              "description": "OTLP/gRPC collector endpoint. Bare host:port uses plaintext gRPC; an http:// or https:// prefix selects plaintext vs TLS. Empty defers to the standard OTEL_EXPORTER_OTLP_ENDPOINT environment variables."
+              "description": "OTLP/gRPC collector endpoint. Bare host:port uses plaintext gRPC; an http:// or https:// prefix selects plaintext vs TLS; unix:///path, unix-abstract:///name, dns:///host:port and passthrough:///host:port are also accepted, all plaintext. Empty defers to the standard OTEL_EXPORTER_OTLP_ENDPOINT environment variables."
             },
             "sampleRate": {
               "type": "number",

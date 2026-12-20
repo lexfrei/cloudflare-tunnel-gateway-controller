@@ -217,7 +217,10 @@ refactor to sprig `keys` would silently drop it.)
 {{/*
 Controller egress rule for the OTLP collector in controller.tracing.endpoint,
 rendered only while tracing is on and the endpoint names an in-cluster Service
-with an explicit port: a single label is a Service in the release namespace,
+with an explicit port, read from the host:port the binary dials: the URL host
+for a scheme with one, and the target of a dns:/// or passthrough:/// URL
+without one. Outside http(s) only a plain, unrooted host:port, with an
+optional plain path after a host, counts. A single label is a Service in the release namespace,
 and <service>.<namespace> (optionally followed by .svc and the cluster domain)
 is one in <namespace>, as the pod's DNS search path resolves those names. The
 rule admits that namespace on the endpoint's port. NetworkPolicy matches the
@@ -230,7 +233,22 @@ operator's own.
 {{- define "cf-tunnel-gw-ctrl.tracingCollectorEgress" -}}
 {{- $tracing := (.Values.controller | default dict).tracing | default dict -}}
 {{- $endpoint := printf "%v" ($tracing.endpoint | default "") -}}
-{{- $hostPort := $endpoint | trimPrefix "http://" | trimPrefix "https://" | splitList "/" | first -}}
+{{- $hostPort := $endpoint | splitList "/" | first -}}
+{{- if regexMatch "^[A-Za-z][A-Za-z0-9+.-]*://" $endpoint -}}
+{{- $parts := regexSplit "://" $endpoint 2 -}}
+{{- $scheme := index $parts 0 | lower -}}
+{{- $target := index $parts 1 -}}
+{{- $hostPort = "" -}}
+{{- if has $scheme (list "http" "https") -}}
+{{- $hostPort = $target | splitList "/" | first -}}
+{{- else if regexMatch "^/[A-Za-z0-9.-]*[A-Za-z0-9-]:[0-9]+$" $target -}}
+{{- if has $scheme (list "dns" "passthrough") -}}
+{{- $hostPort = trimPrefix "/" $target -}}
+{{- end -}}
+{{- else if regexMatch "^[A-Za-z0-9.-]*[A-Za-z0-9-]:[0-9]+(/[A-Za-z0-9._~/-]*)?$" $target -}}
+{{- $hostPort = $target | splitList "/" | first -}}
+{{- end -}}
+{{- end -}}
 {{- if and $tracing.enabled (regexMatch "^[^:\\[\\]]+:[0-9]+$" $hostPort) -}}
 {{- $host := index (splitList ":" $hostPort) 0 | trimSuffix "." -}}
 {{- $labels := splitList "." $host -}}

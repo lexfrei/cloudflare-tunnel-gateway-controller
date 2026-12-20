@@ -600,6 +600,322 @@ tests:
           path: spec.egress
           count: 5
 
+  - it: should allow egress to the collector named by an http URL
+    set:
+      networkPolicy:
+        enabled: true
+      controller:
+        tracing:
+          enabled: true
+          endpoint: "http://otel-collector.observability:4317"
+    asserts:
+      - contains:
+          path: spec.egress
+          content:
+            to:
+              - namespaceSelector:
+                  matchLabels:
+                    kubernetes.io/metadata.name: observability
+            ports:
+              - protocol: TCP
+                port: 4317
+
+  - it: should allow egress to the collector named by a dns resolver target
+    set:
+      networkPolicy:
+        enabled: true
+      controller:
+        tracing:
+          enabled: true
+          endpoint: "dns:///otel-collector.observability:4317"
+    asserts:
+      - contains:
+          path: spec.egress
+          content:
+            to:
+              - namespaceSelector:
+                  matchLabels:
+                    kubernetes.io/metadata.name: observability
+            ports:
+              - protocol: TCP
+                port: 4317
+
+  - it: should allow egress to the collector named by a passthrough target
+    set:
+      networkPolicy:
+        enabled: true
+      controller:
+        tracing:
+          enabled: true
+          endpoint: "passthrough:///otel.obs.svc.cluster.local:4318"
+    asserts:
+      - contains:
+          path: spec.egress
+          content:
+            to:
+              - namespaceSelector:
+                  matchLabels:
+                    kubernetes.io/metadata.name: obs
+            ports:
+              - protocol: TCP
+                port: 4318
+
+  - it: should add exactly one collector rule for a dns resolver target
+    set:
+      networkPolicy:
+        enabled: true
+      controller:
+        tracing:
+          enabled: true
+          endpoint: "dns:///otel-collector.observability:4317"
+    asserts:
+      - lengthEqual:
+          path: spec.egress
+          count: 6
+
+  - it: should add no collector rule for an abstract unix socket endpoint
+    set:
+      networkPolicy:
+        enabled: true
+      controller:
+        tracing:
+          enabled: true
+          endpoint: "unix-abstract:///otel"
+    asserts:
+      - lengthEqual:
+          path: spec.egress
+          count: 5
+
+  - it: should add no collector rule for a single-slash unix socket endpoint
+    set:
+      networkPolicy:
+        enabled: true
+      controller:
+        tracing:
+          enabled: true
+          endpoint: "unix:/run/otel/otlp.sock"
+    asserts:
+      - lengthEqual:
+          path: spec.egress
+          count: 5
+
+  - it: should allow egress to the collector named by a grpc URL
+    set:
+      networkPolicy:
+        enabled: true
+      controller:
+        tracing:
+          enabled: true
+          endpoint: "grpc://otel-collector.observability:4317"
+    asserts:
+      - contains:
+          path: spec.egress
+          content:
+            to:
+              - namespaceSelector:
+                  matchLabels:
+                    kubernetes.io/metadata.name: observability
+            ports:
+              - protocol: TCP
+                port: 4317
+
+  - it: should allow egress to the collector named by an upper-case https URL
+    set:
+      networkPolicy:
+        enabled: true
+      controller:
+        tracing:
+          enabled: true
+          endpoint: "HTTPS://otel.obs.svc.cluster.local:4318"
+    asserts:
+      - contains:
+          path: spec.egress
+          content:
+            to:
+              - namespaceSelector:
+                  matchLabels:
+                    kubernetes.io/metadata.name: obs
+            ports:
+              - protocol: TCP
+                port: 4318
+
+  - it: should allow egress to the collector named by an upper-case dns target
+    set:
+      networkPolicy:
+        enabled: true
+      controller:
+        tracing:
+          enabled: true
+          endpoint: "DNS:///otel-collector.observability:4317"
+    asserts:
+      - contains:
+          path: spec.egress
+          content:
+            to:
+              - namespaceSelector:
+                  matchLabels:
+                    kubernetes.io/metadata.name: observability
+            ports:
+              - protocol: TCP
+                port: 4317
+
+  - it: should add no collector rule for a dns target with a trailing slash
+    set:
+      networkPolicy:
+        enabled: true
+      controller:
+        tracing:
+          enabled: true
+          endpoint: "dns:///otel-collector.observability:4317/"
+    asserts:
+      - lengthEqual:
+          path: spec.egress
+          count: 5
+
+  - it: should add no collector rule for a passthrough target with a path
+    set:
+      networkPolicy:
+        enabled: true
+      controller:
+        tracing:
+          enabled: true
+          endpoint: "passthrough:///otel-collector.observability:4317/x"
+    asserts:
+      - lengthEqual:
+          path: spec.egress
+          count: 5
+
+  - it: should add no collector rule for a grpc URL the exporter cannot parse
+    set:
+      networkPolicy:
+        enabled: true
+      controller:
+        tracing:
+          enabled: true
+          endpoint: "grpc://otel-collector.observability:4317/%zz"
+    asserts:
+      - lengthEqual:
+          path: spec.egress
+          count: 5
+
+  - it: should add no collector rule for a grpc URL with a space in its host
+    set:
+      networkPolicy:
+        enabled: true
+      controller:
+        tracing:
+          enabled: true
+          endpoint: "grpc://otel collector.observability:4317"
+    asserts:
+      - lengthEqual:
+          path: spec.egress
+          count: 5
+
+  - it: should add no collector rule for a dns target with a space in its host
+    set:
+      networkPolicy:
+        enabled: true
+      controller:
+        tracing:
+          enabled: true
+          endpoint: "dns:///otel collector.observability:4317"
+    asserts:
+      - lengthEqual:
+          path: spec.egress
+          count: 5
+
+  - it: should add no collector rule for a rooted dns target
+    set:
+      networkPolicy:
+        enabled: true
+      controller:
+        tracing:
+          enabled: true
+          endpoint: "dns:///otel.obs.:4317"
+    asserts:
+      - lengthEqual:
+          path: spec.egress
+          count: 5
+
+  - it: should add no collector rule for a rooted grpc URL
+    set:
+      networkPolicy:
+        enabled: true
+      controller:
+        tracing:
+          enabled: true
+          endpoint: "grpc://otel.obs.:4317"
+    asserts:
+      - lengthEqual:
+          path: spec.egress
+          count: 5
+
+  - it: should add no collector rule for a dns URL whose host is an IP address
+    set:
+      networkPolicy:
+        enabled: true
+      controller:
+        tracing:
+          enabled: true
+          endpoint: "dns://203.0.113.53/otel-collector.observability:4317"
+    asserts:
+      - lengthEqual:
+          path: spec.egress
+          count: 5
+
+  - it: should allow egress to the collector named by a dns URL with a host
+    set:
+      networkPolicy:
+        enabled: true
+      controller:
+        tracing:
+          enabled: true
+          endpoint: "dns://otel-collector.observability:4317"
+    asserts:
+      - contains:
+          path: spec.egress
+          content:
+            to:
+              - namespaceSelector:
+                  matchLabels:
+                    kubernetes.io/metadata.name: observability
+            ports:
+              - protocol: TCP
+                port: 4317
+
+  - it: should allow egress to the collector named by a unix URL with a host
+    set:
+      networkPolicy:
+        enabled: true
+      controller:
+        tracing:
+          enabled: true
+          endpoint: "unix://otel.obs:4317"
+    asserts:
+      - contains:
+          path: spec.egress
+          content:
+            to:
+              - namespaceSelector:
+                  matchLabels:
+                    kubernetes.io/metadata.name: obs
+            ports:
+              - protocol: TCP
+                port: 4317
+
+  - it: should add no collector rule for a unix socket endpoint
+    set:
+      networkPolicy:
+        enabled: true
+      controller:
+        tracing:
+          enabled: true
+          endpoint: "unix:///run/otel/otlp.sock"
+    asserts:
+      - lengthEqual:
+          path: spec.egress
+          count: 5
+
   - it: should add no collector rule for an empty endpoint
     set:
       networkPolicy:

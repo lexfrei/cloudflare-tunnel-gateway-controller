@@ -84,6 +84,8 @@ controller:
     enabled: false
     # -- OTLP/gRPC collector endpoint. A bare host:port uses plaintext
     # gRPC; prefix with http:// or https:// to choose plaintext vs TLS.
+    # unix:///path, unix-abstract:///name, dns:///host:port and
+    # passthrough:///host:port are also accepted, all plaintext.
     # Empty defers to the standard OTEL_EXPORTER_OTLP_ENDPOINT /
     # OTEL_EXPORTER_OTLP_TRACES_ENDPOINT environment variables.
     # Under networkPolicy.enabled, an endpoint naming an in-cluster Service
@@ -592,6 +594,8 @@ proxy:
     # -- OTLP/gRPC collector endpoint. A bare host:port (e.g.
     # "otel-collector.observability:4317") uses plaintext gRPC; prefix
     # with http:// or https:// to choose plaintext vs TLS explicitly.
+    # unix:///path, unix-abstract:///name, dns:///host:port and
+    # passthrough:///host:port are also accepted, all plaintext.
     # Empty defers to the standard OTEL_EXPORTER_OTLP_ENDPOINT /
     # OTEL_EXPORTER_OTLP_TRACES_ENDPOINT environment variables.
     endpoint: ""

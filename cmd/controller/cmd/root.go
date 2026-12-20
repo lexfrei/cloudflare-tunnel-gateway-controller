@@ -111,7 +111,7 @@ func init() {
 	// controller instruments its outbound Cloudflare API and proxy config-push
 	// clients and exports spans over OTLP/gRPC.
 	rootCmd.Flags().Bool("tracing-enabled", false, "Enable OpenTelemetry distributed tracing for the controller.")
-	rootCmd.Flags().String("tracing-endpoint", "", "OTLP/gRPC collector endpoint. Bare host:port uses plaintext gRPC; an http:// or https:// prefix selects plaintext vs TLS. Empty defers to the standard OTEL_EXPORTER_OTLP_ENDPOINT variables.")
+	rootCmd.Flags().String("tracing-endpoint", "", "OTLP/gRPC collector endpoint: host:port, http://host:port, https://host:port (TLS), unix:///path, unix-abstract:///name, dns:///host:port or passthrough:///host:port. https:// selects TLS. Empty defers to the standard OTEL_EXPORTER_OTLP_ENDPOINT variables.")
 	rootCmd.Flags().Float64("tracing-sample-rate", 1.0, "Head-sampling probability in [0,1], applied at the trace root via ParentBased(TraceIDRatioBased).")
 
 	_ = viper.BindPFlags(rootCmd.Flags())
