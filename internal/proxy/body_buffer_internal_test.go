@@ -313,3 +313,10 @@ func TestBodyBufferFinish(t *testing.T) {
 		})
 	}
 }
+
+// TestBodyBufferBudget pins the bound the docs give for both buffers.
+func TestBodyBufferBudget(t *testing.T) {
+	t.Parallel()
+
+	assert.Equal(t, 5*time.Second, bodyBufferBudget)
+}

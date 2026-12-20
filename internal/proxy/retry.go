@@ -43,21 +43,26 @@ type retryTransport struct {
 	requestTimeout time.Duration
 	metrics        *Metrics
 	hostname       string
+	bufferBudget   time.Duration
 }
 
 func (rt *retryTransport) RoundTrip(req *http.Request) (*http.Response, error) {
-	recorder, body, err := newReplayBody(req)
+	recorder, body, err := newReplayBody(req, rt.bufferBudget)
 	if err != nil {
 		return nil, err
 	}
 
 	ctx, cancel := context.WithCancelCause(req.Context())
-	budgetSpent := func() bool { return false }
 
-	if rt.requestTimeout > 0 {
-		timer := time.AfterFunc(rt.requestTimeout, func() { cancel(errRequestBudget) })
-		// Stop reports false once the timer has fired, and keeps doing so.
-		budgetSpent = func() bool { return !timer.Stop() }
+	budget := &requestBudget{timeout: rt.requestTimeout, cancel: cancel}
+	budgetSpent := budget.spent
+
+	// A body the buffer gave up on is still being read; the budget starts
+	// once it ends, as it would have after the buffer read all of it.
+	if recorder != nil && recorder.ended != nil {
+		go budget.startWhen(ctx, recorder.ended)
+	} else {
+		budget.start()
 	}
 
 	parentTrace := httptrace.ContextClientTrace(req.Context())
@@ -108,6 +113,47 @@ func (rt *retryTransport) RoundTrip(req *http.Request) (*http.Response, error) {
 
 		rt.metrics.backendRetried(rt.hostname, reason)
 	}
+}
+
+// requestBudget is a rule's request timeout, started once.
+type requestBudget struct {
+	timeout time.Duration
+	cancel  context.CancelCauseFunc
+
+	mu      sync.Mutex
+	timer   *time.Timer
+	settled bool
+}
+
+func (b *requestBudget) start() {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+
+	if b.timeout <= 0 || b.settled || b.timer != nil {
+		return
+	}
+
+	b.timer = time.AfterFunc(b.timeout, func() { b.cancel(errRequestBudget) })
+}
+
+func (b *requestBudget) startWhen(ctx context.Context, ended <-chan struct{}) {
+	select {
+	case <-ended:
+		b.start()
+	case <-ctx.Done():
+	}
+}
+
+// spent settles the budget and reports whether it ran out. A budget not yet
+// started never starts after this, so a response already received is not
+// cut by a timer that a late end of the body would start.
+func (b *requestBudget) spent() bool {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+
+	b.settled = true
+
+	return b.timer != nil && !b.timer.Stop()
 }
 
 // finishAttempt settles the final attempt. A spent request budget overrides
@@ -281,6 +327,9 @@ type replayBody struct {
 	reading  int
 	// idle is closed when reading drops to zero, for a hand-off waiting on it.
 	idle chan struct{}
+	// ended, when set, is closed once a body the buffer gave up on has been
+	// read to its end or failed.
+	ended <-chan struct{}
 	// probed is set for a method the HTTP/1 transport probes for a body.
 	probed bool
 }
@@ -290,31 +339,67 @@ type replayBody struct {
 // up front, so a connection that fails mid-upload can still be retried; any
 // other body is recorded as the first attempt sends it. recorder is nil when
 // there is no body.
-func newReplayBody(req *http.Request) (*replayBody, io.ReadCloser, error) {
+func newReplayBody(req *http.Request, budget time.Duration) (*replayBody, io.ReadCloser, error) {
 	if req.Body == nil || req.Body == http.NoBody {
 		return nil, req.Body, nil
 	}
 
 	if req.ContentLength > 0 && req.ContentLength <= maxRetryBodyBytes {
-		// The extra byte detects a body that overruns its declared length.
-		buf, err := io.ReadAll(io.LimitReader(req.Body, req.ContentLength+1))
-		if err != nil {
-			return nil, nil, fmt.Errorf("reading request body: %w", err)
-		}
-
-		if int64(len(buf)) != req.ContentLength {
-			return nil, nil, fmt.Errorf("%w (%d declared)", errBodyLength, req.ContentLength)
-		}
-
-		recorder := &replayBody{recorded: buf, eof: true}
-
-		return recorder, io.NopCloser(bytes.NewReader(buf)), nil
+		return bufferReplayBody(req, budget)
 	}
 
 	recorder := &replayBody{src: req.Body, probed: bodyProbed(req.Method)}
 	first := recorder.attempt()
 
 	return recorder, first, nil
+}
+
+// bufferReplayBody reads a body whose declared length fits maxRetryBodyBytes
+// before the first attempt, within bodyBufferBudget. A body still arriving
+// then goes on to the backend as it is and is not resent: replay is given up,
+// never the request.
+func bufferReplayBody(req *http.Request, budget time.Duration) (*replayBody, io.ReadCloser, error) {
+	if budget <= 0 {
+		budget = bodyBufferBudget
+	}
+
+	ctx, cancel := context.WithTimeout(req.Context(), budget)
+	defer cancel()
+
+	// The limit is the declared length, so a body that overruns it is caught.
+	buf, rest, err := bufferBodyWithin(ctx, req.Body, req.ContentLength)
+
+	switch {
+	case err == nil && int64(len(buf)) == req.ContentLength:
+		return &replayBody{recorded: buf, eof: true}, io.NopCloser(bytes.NewReader(buf)), nil
+	case err == nil, errors.Is(err, errBodyTooLarge):
+		return nil, nil, fmt.Errorf("%w (%d declared)", errBodyLength, req.ContentLength)
+	case rest != nil:
+		source := &endSignal{ReadCloser: rest, ended: make(chan struct{})}
+		recorder := &replayBody{src: source, overflow: true, ended: source.ended}
+		first := recorder.attempt()
+
+		return recorder, first, nil
+	default:
+		return nil, nil, fmt.Errorf("reading request body: %w", err)
+	}
+}
+
+// endSignal closes ended once its body has been read to its end or failed.
+type endSignal struct {
+	io.ReadCloser
+
+	once  sync.Once
+	ended chan struct{}
+}
+
+func (e *endSignal) Read(payload []byte) (int, error) {
+	n, err := e.ReadCloser.Read(payload)
+	if err != nil {
+		e.once.Do(func() { close(e.ended) })
+	}
+
+	return n, err //nolint:wrapcheck // io.EOF and the source's errors pass through by identity
 }
 
 // bodyProbed reports whether the HTTP/1 transport probes a request of this

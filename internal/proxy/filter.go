@@ -601,7 +601,7 @@ func headerHasToken(header http.Header, name, token string) bool {
 }
 
 // bufferMirrorBody reads the request body into memory for the mirror and
-// puts it back on req for the backend. The read is bounded by mirrorTimeout
+// puts it back on req for the backend. The read is bounded by bodyBufferBudget
 // and maxMirrorBodySize: a body that takes longer or is larger skips the
 // mirror and goes on to the backend whole, as the primary leg must not wait
 // on a best-effort copy. A body that fails to read ends the request with the
@@ -612,7 +612,7 @@ func bufferMirrorBody(req *http.Request) ([]byte, bool, *http.Response) {
 		return nil, true, nil
 	}
 
-	ctx, cancel := context.WithTimeout(req.Context(), mirrorTimeout)
+	ctx, cancel := context.WithTimeout(req.Context(), bodyBufferBudget)
 	defer cancel()
 
 	bodyBuf, rest, err := bufferBodyWithin(ctx, req.Body, maxMirrorBodySize)
@@ -631,7 +631,7 @@ func bufferMirrorBody(req *http.Request) ([]byte, bool, *http.Response) {
 			// Debug: a client that uploads slowly is ordinary, and many of them
 			// must not flood the log.
 			slog.Debug("mirror: request body not received within the mirror budget, skipping mirror",
-				"budget", mirrorTimeout)
+				"budget", bodyBufferBudget)
 		}
 
 		// The reassembled body yields exactly the client's bytes, so a

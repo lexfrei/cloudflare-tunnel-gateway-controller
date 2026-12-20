@@ -200,3 +200,9 @@ func UseH2CDialerForTest(h *Handler, host string, headerTimeout time.Duration, d
 	transport.DialContext = dial
 	h.transports.Store(transportKey(host, BackendProtocolH2C, nil, headerTimeout), transport)
 }
+
+// WithBodyBufferBudgetForTest shortens how long the retry buffer waits for a
+// request body, so tests of the budget need not wait its full length.
+func WithBodyBufferBudgetForTest(d time.Duration) HandlerOption {
+	return func(h *Handler) { h.bodyBufferBudget = d }
+}

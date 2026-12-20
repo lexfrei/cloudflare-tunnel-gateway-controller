@@ -5,12 +5,18 @@ import (
 	"context"
 	"io"
 	"sync"
+	"time"
 
 	"github.com/cockroachdb/errors"
 )
 
 // bodyChunk is how much bodyBuffer asks for in one Read.
 const bodyChunk = 32 << 10
+
+// bodyBufferBudget bounds how long the proxy waits for a request body it
+// buffers for a mirror copy or a retry. Past it the request goes on without
+// what the buffer was for.
+const bodyBufferBudget = 5 * time.Second
 
 // bodyBuffer reads a request body in the background, at most limit+1 bytes,
 // and stops after the Read in progress once told to.
