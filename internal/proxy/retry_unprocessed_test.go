@@ -8,8 +8,10 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"net/http/httptrace"
 	"strconv"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -405,13 +407,34 @@ func fixedPortListener(t *testing.T) (net.Listener, string) {
 // redialRefusedBackend answers the first request on a keep-alive connection.
 // It reads the second request on that connection, stops listening and then
 // closes the connection without a response, so the transport's own replay of
-// that request is refused at dial. It listens again on the same port at once
-// and answers 200 "ok" from then on.
-func redialRefusedBackend(t *testing.T) string {
+// that request is refused at dial. reopen listens again on the same port and
+// answers 200 "ok" from then on; the caller runs it once a dial was refused,
+// since a port reopened on a timer could take the replay too.
+func redialRefusedBackend(t *testing.T) (string, func()) {
 	t.Helper()
 
 	listener, addr := fixedPortListener(t)
 	ctx := t.Context()
+
+	var once sync.Once
+
+	reopen := func() {
+		once.Do(func() {
+			reopened, err := (&net.ListenConfig{}).Listen(ctx, "tcp", addr)
+			if err != nil {
+				return
+			}
+
+			context.AfterFunc(ctx, func() { _ = reopened.Close() })
+
+			go func() {
+				_ = http.Serve(reopened, http.HandlerFunc(func(writer http.ResponseWriter, req *http.Request) {
+					_, _ = io.Copy(io.Discard, req.Body)
+					_, _ = io.WriteString(writer, "ok")
+				}))
+			}()
+		})
+	}
 
 	go func() {
 		conn, err := listener.Accept()
@@ -435,28 +458,14 @@ func redialRefusedBackend(t *testing.T) string {
 				_ = listener.Close()
 				_ = conn.Close()
 
-				break
+				return
 			}
 
 			_, _ = io.WriteString(conn, "HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nok")
 		}
-
-		time.Sleep(20 * time.Millisecond)
-
-		reopened, err := (&net.ListenConfig{}).Listen(ctx, "tcp", addr)
-		if err != nil {
-			return
-		}
-
-		context.AfterFunc(ctx, func() { _ = reopened.Close() })
-
-		_ = http.Serve(reopened, http.HandlerFunc(func(writer http.ResponseWriter, req *http.Request) {
-			_, _ = io.Copy(io.Discard, req.Body)
-			_, _ = io.WriteString(writer, "ok")
-		}))
 	}()
 
-	return "http://" + addr
+	return "http://" + addr, reopen
 }
 
 // TestRetry_DialRefusedAfterTransportReplayIsRetried pins the boundary of the
@@ -483,16 +492,34 @@ func TestRetry_DialRefusedAfterTransportReplayIsRetried(t *testing.T) {
 		t.Run(tt.method, func(t *testing.T) {
 			t.Parallel()
 
+			url, reopen := redialRefusedBackend(t)
 			handler, reg := retryMetricsHandler(t,
-				proxy.BackendRef{URL: redialRefusedBackend(t), Weight: 1, Protocol: proxy.BackendProtocolHTTP},
+				proxy.BackendRef{URL: url, Weight: 1, Protocol: proxy.BackendProtocolHTTP},
 				&proxy.RouteRetry{Attempts: 1, Backoff: 500 * time.Millisecond})
 
 			require.Equal(t, http.StatusOK, serve(handler, http.MethodGet, "").Code)
 
-			rec := serve(handler, tt.method, tt.body)
+			ctx := httptrace.WithClientTrace(t.Context(), &httptrace.ClientTrace{
+				ConnectDone: func(_, _ string, err error) {
+					if err != nil {
+						reopen()
+					}
+				},
+			})
+
+			var reader io.Reader
+			if tt.body != "" {
+				reader = strings.NewReader(tt.body)
+			}
+
+			rec := httptest.NewRecorder()
+			handler.ServeHTTP(rec, httptest.NewRequestWithContext(ctx, tt.method, "http://app.example.com/", reader))
 
 			assert.Equal(t, tt.wantStatus, rec.Code)
 			assert.InDelta(t, tt.wantRetries, gatherValue(t, reg, retriesMetric, map[string]string{"reason": "dial"}), 0)
+			// A retried POST dials the still-closed port and fails too, so
+			// only a retry of any reason shows it.
+			assert.InDelta(t, tt.wantRetries, gatherValue(t, reg, retriesMetric, map[string]string{}), 0)
 		})
 	}
 }
