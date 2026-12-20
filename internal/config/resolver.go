@@ -76,6 +76,10 @@ type Resolver struct {
 	// is never nil: NewResolver installs the Cloudflare verifier unless an
 	// option supplied another.
 	claimVerifier ClaimVerifier
+
+	// perGatewayEgressProblem says why restrictPerGatewayEgress cannot be
+	// served; empty when it can.
+	perGatewayEgressProblem string
 }
 
 // ClaimVerifier decides whether a connector token really holds the tunnel it
@@ -116,6 +120,15 @@ func WithClaimVerifier(verifier ClaimVerifier) ResolverOption {
 		if verifier != nil {
 			r.claimVerifier = verifier
 		}
+	}
+}
+
+// WithPerGatewayEgressProblem records why this controller cannot render the
+// restricted egress policy, so a class asking for it refuses its dedicated
+// planes with that reason. Empty means it can.
+func WithPerGatewayEgressProblem(problem string) ResolverOption {
+	return func(r *Resolver) {
+		r.perGatewayEgressProblem = problem
 	}
 }
 

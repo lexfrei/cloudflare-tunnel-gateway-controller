@@ -47,7 +47,7 @@ func TestProxyNetworkPolicy_LocksConfigAPI(t *testing.T) {
 
 	gateway := testInput("edge").Gateway
 
-	netpol := render.ProxyNetworkPolicy(render.NetworkPolicyInput{
+	netpol := render.ProxyNetworkPolicy(&render.NetworkPolicyInput{
 		Gateway:             gateway,
 		ControllerNamespace: "cf-system",
 	})
@@ -78,7 +78,7 @@ func TestProxyNetworkPolicy_AdmitsMonitoring(t *testing.T) {
 
 	monitoring := &metav1.LabelSelector{MatchLabels: map[string]string{"team": "observability"}}
 
-	netpol := render.ProxyNetworkPolicy(render.NetworkPolicyInput{
+	netpol := render.ProxyNetworkPolicy(&render.NetworkPolicyInput{
 		Gateway:                     testInput("edge").Gateway,
 		ControllerNamespace:         "cf-system",
 		MonitoringNamespaceSelector: monitoring,
@@ -100,7 +100,7 @@ func TestProxyNetworkPolicy_AdmitsMonitoring(t *testing.T) {
 func TestProxyNetworkPolicy_AdmitsTheControllerPodNotItsNamespace(t *testing.T) {
 	t.Parallel()
 
-	netpol := render.ProxyNetworkPolicy(render.NetworkPolicyInput{
+	netpol := render.ProxyNetworkPolicy(&render.NetworkPolicyInput{
 		Gateway:               testInput("edge").Gateway,
 		ControllerNamespace:   "cf-system",
 		ControllerPodSelector: &metav1.LabelSelector{MatchLabels: map[string]string{"app": "controller"}},
@@ -121,7 +121,7 @@ func TestProxyNetworkPolicy_AdmitsTheControllerPodNotItsNamespace(t *testing.T) 
 func TestProxyNetworkPolicy_NilPodSelectorAdmitsTheNamespace(t *testing.T) {
 	t.Parallel()
 
-	netpol := render.ProxyNetworkPolicy(render.NetworkPolicyInput{
+	netpol := render.ProxyNetworkPolicy(&render.NetworkPolicyInput{
 		Gateway:             testInput("edge").Gateway,
 		ControllerNamespace: "cf-system",
 	})
@@ -279,7 +279,7 @@ func TestConfigService_WellKnownGatewayLabels(t *testing.T) {
 func TestProxyNetworkPolicy_WellKnownGatewayLabels(t *testing.T) {
 	t.Parallel()
 
-	netpol := render.ProxyNetworkPolicy(render.NetworkPolicyInput{
+	netpol := render.ProxyNetworkPolicy(&render.NetworkPolicyInput{
 		Gateway:             testInput("edge").Gateway,
 		ControllerNamespace: "cf-system",
 	})

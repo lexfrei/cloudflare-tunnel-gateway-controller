@@ -955,6 +955,52 @@ tests:
           path: spec.template.spec.containers[0].args
           content: "--render-network-policy=false"
 
+  # networkPolicy.cloudflareIpRanges is the one source of the Cloudflare
+  # ranges: the shared-proxy policy ranges over it, and the controller renders
+  # the per-Gateway planes' edge rule from this flag. IPv4 first, then IPv6.
+  - it: should pass the default Cloudflare ranges to the controller
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[0].args
+          content: "--cloudflare-ip-ranges=173.245.48.0/20,103.21.244.0/22,103.22.200.0/22,103.31.4.0/22,141.101.64.0/18,108.162.192.0/18,190.93.240.0/20,188.114.96.0/20,197.234.240.0/22,198.41.128.0/17,162.158.0.0/15,104.16.0.0/13,104.24.0.0/14,172.64.0.0/13,131.0.72.0/22,2400:cb00::/32,2606:4700::/32,2803:f800::/32,2405:b500::/32,2405:8100::/32,2a06:98c0::/29,2c0f:f248::/32"
+
+  - it: should pass custom Cloudflare ranges to the controller verbatim
+    set:
+      networkPolicy:
+        cloudflareIpRanges:
+          ipv4:
+            - 198.51.100.0/24
+          ipv6:
+            - 2001:db8::/32
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[0].args
+          content: "--cloudflare-ip-ranges=198.51.100.0/24,2001:db8::/32"
+
+  - it: should pass IPv4-only Cloudflare ranges without an empty entry
+    set:
+      networkPolicy:
+        cloudflareIpRanges:
+          ipv4:
+            - 198.51.100.0/24
+          ipv6: []
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[0].args
+          content: "--cloudflare-ip-ranges=198.51.100.0/24"
+
+  # An empty flag would reach the controller as one empty entry, which it
+  # refuses as a range it cannot parse; no ranges at all is a valid start.
+  - it: should omit the Cloudflare ranges flag when both lists are empty
+    set:
+      networkPolicy:
+        cloudflareIpRanges:
+          ipv4: []
+          ipv6: []
+    asserts:
+      - notExists:
+          path: spec.template.spec.containers[0].args[?(@ =~ /cloudflare-ip-ranges/)]
+
   # The controller scopes per-Gateway NetworkPolicies to its own namespace, so
   # it must learn that namespace reliably — via the downward API, not the
   # SA-token file (absent under automountServiceAccountToken: false). Inject it

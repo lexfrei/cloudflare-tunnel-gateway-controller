@@ -94,6 +94,57 @@ tests:
       - failedTemplate:
           errorPattern: allowSharedTunnels
 
+  # Off by default so an upgrade with unchanged values changes no running
+  # per-Gateway plane.
+  - it: should NOT set restrictPerGatewayEgress by default
+    set:
+      gatewayClassConfig:
+        create: true
+        tunnelID: "550e8400-e29b-41d4-a716-446655440000"
+        cloudflareCredentialsSecretRef:
+          name: "cf-credentials"
+      proxy:
+        tunnelTokenSecretRef:
+          name: tunnel-token
+    asserts:
+      - template: gatewayclassconfig.yaml
+        notExists:
+          path: spec.restrictPerGatewayEgress
+
+  - it: should set restrictPerGatewayEgress when the operator opts in
+    set:
+      gatewayClassConfig:
+        create: true
+        tunnelID: "550e8400-e29b-41d4-a716-446655440000"
+        restrictPerGatewayEgress: true
+        cloudflareCredentialsSecretRef:
+          name: "cf-credentials"
+      proxy:
+        tunnelTokenSecretRef:
+          name: tunnel-token
+    asserts:
+      - template: gatewayclassconfig.yaml
+        equal:
+          path: spec.restrictPerGatewayEgress
+          value: true
+
+  # The string "false" is truthy in the template, so it would turn the
+  # restriction on; the schema refuses it, as for allowSharedTunnels.
+  - it: should reject a string restrictPerGatewayEgress
+    set:
+      gatewayClassConfig:
+        create: true
+        tunnelID: "550e8400-e29b-41d4-a716-446655440000"
+        restrictPerGatewayEgress: "false"
+        cloudflareCredentialsSecretRef:
+          name: "cf-credentials"
+      proxy:
+        tunnelTokenSecretRef:
+          name: tunnel-token
+    asserts:
+      - failedTemplate:
+          errorPattern: restrictPerGatewayEgress
+
   # The controller refuses an unknown --log-level at start; the schema stops
   # the release first, so a typo never renders a crash-looping controller.
   - it: should reject an unknown controller.logLevel

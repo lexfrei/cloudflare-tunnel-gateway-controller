@@ -47,6 +47,11 @@
           "default": false,
           "description": "Allow a Gateway with a dedicated data plane to claim a tunnel another namespace or the GatewayClass already serves"
         },
+        "restrictPerGatewayEgress": {
+          "type": "boolean",
+          "default": false,
+          "description": "Restrict the egress of every dedicated data plane of the class to the shared proxy's restricted set, with the edge peers from networkPolicy.cloudflareIpRanges"
+        },
         "maxDataPlanesPerNamespace": {
           "type": ["integer", "null"],
           "minimum": 1,
@@ -594,7 +599,7 @@
         },
         "cloudflareIpRanges": {
           "type": "object",
-          "description": "Cloudflare IP ranges for the controller policy's Cloudflare-egress rule and the proxy policy's edge-egress rule. Emptying both lists fails the render while networkPolicy.enabled is on, or while proxy.networkPolicy.enabled and proxy.networkPolicy.egressRestricted are both on; see the value comment for why.",
+          "description": "Cloudflare IP ranges for the controller policy's Cloudflare-egress rule, the proxy policy's edge-egress rule, and the controller's --cloudflare-ip-ranges for per-Gateway planes of a class with restrictPerGatewayEgress. Emptying both lists fails the render while networkPolicy.enabled is on, or while proxy.networkPolicy.enabled and proxy.networkPolicy.egressRestricted are both on; see the value comment for why.",
           "properties": {
             "ipv4": {
               "type": "array",

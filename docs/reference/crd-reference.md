@@ -12,7 +12,7 @@ GatewayClassConfig provides tunnel configuration for the controller. It is refer
 
 ### Spec
 
-The spec carries only the contract the controller needs for Cloudflare API calls: `tunnelID`, `cloudflareCredentialsSecretRef`, and the optional `accountId`, `allowSharedTunnels`, `maxDataPlanesPerNamespace` and `perGatewayDataPlanes`. Every field is described in [GatewayClassConfigSpec](api.md#gatewayclassconfigspec). Proxy-side configuration (tunnel token, replicas, liveness probes) lives in the Helm chart `proxy.*` values; see [Helm chart reference](helm-chart.md). For the data-plane cap, see also the [Per-Gateway Isolation guide](../guides/per-gateway-isolation.md).
+The spec carries only the contract the controller needs for Cloudflare API calls: `tunnelID`, `cloudflareCredentialsSecretRef`, and the optional `accountId`, `allowSharedTunnels`, `maxDataPlanesPerNamespace`, `restrictPerGatewayEgress` and `perGatewayDataPlanes`. Every field is described in [GatewayClassConfigSpec](api.md#gatewayclassconfigspec). Proxy-side configuration (tunnel token, replicas, liveness probes) lives in the Helm chart `proxy.*` values; see [Helm chart reference](helm-chart.md). For the data-plane cap, see also the [Per-Gateway Isolation guide](../guides/per-gateway-isolation.md).
 
 ### Example
 
@@ -202,7 +202,7 @@ spec:
 |-----------|--------|--------|-------------|
 | `Accepted` | `True` | `Accepted` | Gateway accepted by controller |
 | `Accepted` | `True` or `False` | `ListenersNotValid` | One or more own listeners are invalid: they conflict (every listener of a conflicting set carries `Conflicted: True`), use a protocol other than HTTP or HTTPS, or have an `allowedRoutes.namespaces.selector` that does not parse. `False` only when no listener is valid; per-listener status names the problem without quoting the selector. The message names the conflicted listeners and the accepted ones |
-| `Accepted` | `False` | `InvalidParameters` | The Gateway's configuration cannot be resolved: the GatewayClass `parametersRef` chain is invalid or names a GatewayClassConfig or Secret that does not exist, the per-Gateway `parametersRef` is invalid, no proxy image is configured, or the Gateway claims a Cloudflare Tunnel it does not own. A read that fails for any other reason, `Forbidden` included, is retried and leaves the status and address unchanged |
+| `Accepted` | `False` | `InvalidParameters` | The Gateway's configuration cannot be resolved: the GatewayClass `parametersRef` chain is invalid or names a GatewayClassConfig or Secret that does not exist, the per-Gateway `parametersRef` is invalid, no proxy image is configured, the class sets `restrictPerGatewayEgress` while the controller runs with `--render-network-policy=false` or without usable `--cloudflare-ip-ranges`, or the Gateway claims a Cloudflare Tunnel it does not own. A read that fails for any other reason, `Forbidden` included, is retried and leaves the status and address unchanged |
 | `Accepted` | `False` | `DataPlaneQuotaExceeded` | The Gateway's namespace already holds as many dedicated data planes as `maxDataPlanesPerNamespace` allows. Implementation-specific reason; the oldest Gateways by creation timestamp keep their planes |
 | `Programmed` | `True` | `Programmed` | Gateway configured in Cloudflare |
 | `Programmed` | `False` | `Invalid` | The Gateway is not accepted: its configuration cannot be resolved, it was refused the tunnel it claimed, or it has no valid listener of its own and no attached ListenerSet (see the `Accepted` reason above) |

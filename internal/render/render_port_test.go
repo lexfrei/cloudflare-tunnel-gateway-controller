@@ -29,7 +29,7 @@ func TestConfigAPIPort_MovesEveryPerGatewayUse(t *testing.T) {
 	require.Len(t, service.Spec.Ports, 1)
 	assert.Equal(t, int32(9091), service.Spec.Ports[0].Port)
 
-	netpol := render.ProxyNetworkPolicy(render.NetworkPolicyInput{
+	netpol := render.ProxyNetworkPolicy(&render.NetworkPolicyInput{
 		Gateway:             input.Gateway,
 		ControllerNamespace: "cf-system",
 		ConfigAPIPort:       9091,
@@ -62,7 +62,7 @@ func TestConfigAPIPort_DefaultRendersNoEnv(t *testing.T) {
 			render.ConfigEndpointURL(input.Gateway, "cluster.local", port))
 	}
 
-	netpol := render.ProxyNetworkPolicy(render.NetworkPolicyInput{
+	netpol := render.ProxyNetworkPolicy(&render.NetworkPolicyInput{
 		Gateway: testInput("edge").Gateway, ControllerNamespace: "cf-system",
 	})
 	assert.Equal(t, intstr.FromInt32(8081), *netpol.Spec.Ingress[0].Ports[0].Port)
