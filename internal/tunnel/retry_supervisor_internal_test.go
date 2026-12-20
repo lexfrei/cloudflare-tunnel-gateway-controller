@@ -16,15 +16,13 @@ import (
 	"github.com/cloudflare/cloudflared/supervisor"
 )
 
-// The supervisor's own configuration errors come back through
-// StartTunnelDaemon unmarked, and the bootstrap retry loop retries them.
-//
-// A configuration error cannot clear on retry: issue #1143 tracks
-// classifying the daemon's errors, and this test flips to assert that the
-// loop returns such an error once that lands.
+// The bootstrap loop retries every error StartTunnelDaemon returns, the
+// supervisor's configuration errors included: see errNonRetryableStart for
+// why, and TestBuildTunnelConfig_SupervisorAcceptsConfig for what keeps a
+// configuration the supervisor rejects from shipping.
 //
 // NOT parallel: buildTunnelConfig needs withFreshRegisterer.
-func TestStartTunnelWithRetry_SupervisorConfigErrorIsRetried(t *testing.T) {
+func TestStartTunnelWithRetry_SupervisorDaemonErrorIsRetried(t *testing.T) {
 	zlog := newZerologLogger(slog.New(slog.DiscardHandler))
 
 	var daemonErr error
