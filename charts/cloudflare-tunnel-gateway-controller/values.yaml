@@ -322,8 +322,9 @@ networkPolicy:
   # -- Cloudflare IP ranges for egress NetworkPolicy. Shared with the proxy
   # policy's edge-egress rule.
   # Source: https://www.cloudflare.com/ips/
-  # Last updated: 2025-11-25
-  # To update: curl https://www.cloudflare.com/ips-v4 && curl https://www.cloudflare.com/ips-v6
+  # Last updated: 2026-12-20
+  # To update: refresh the copies in hack/cloudflare-ips (see its README),
+  # then match these lists to them; a test fails while the two differ.
   #
   # Emptying both lists is refused whenever networkPolicy.enabled is on, or
   # proxy.networkPolicy.egressRestricted is on together with
@@ -352,6 +353,7 @@ networkPolicy:
       - 172.64.0.0/13
       - 131.0.72.0/22
     ipv6:
+      - 2400:cb00::/32
       - 2606:4700::/32
       - 2803:f800::/32
       - 2405:b500::/32
