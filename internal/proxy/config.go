@@ -246,8 +246,9 @@ type ExternalAuthConfig struct {
 	Path string `json:"path,omitempty"`
 	// AllowedRequestHeaders are sent to the service besides Authorization.
 	AllowedRequestHeaders []string `json:"allowedRequestHeaders,omitempty"`
-	// AllowedResponseHeaders are copied from an allowing answer onto the
-	// request, except headers the proxy owns; empty copies none.
+	// AllowedResponseHeaders are removed from the request and copied from an
+	// allowing answer onto it, except headers the proxy owns; empty removes
+	// and copies none.
 	AllowedResponseHeaders []string          `json:"allowedResponseHeaders,omitempty"`
 	TLS                    *BackendTLSConfig `json:"tls,omitempty"`
 }

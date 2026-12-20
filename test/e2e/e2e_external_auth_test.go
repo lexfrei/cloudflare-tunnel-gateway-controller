@@ -37,10 +37,10 @@ const (
 
 // TestExternalAuthThroughEdge drives an HTTPRoute rule's HTTP ExternalAuth
 // filter end to end on the real tunnel: an allowing service lets the request
-// reach the backend with the header it returned when the filter lists it and
-// without it when the list is empty, a denying one answers in the backend's
-// place, and a missing one makes every call fail, which the proxy answers
-// with 403.
+// reach the backend with the header it returned when the filter lists it,
+// with no value of it when it returns none, and without it when the list is
+// empty, a denying one answers in the backend's place, and a missing one
+// makes every call fail, which the proxy answers with 403.
 func TestExternalAuthThroughEdge(t *testing.T) {
 	cfg := loadTestConfig(t)
 	httpClient := tunnelClient()
@@ -78,6 +78,14 @@ func TestExternalAuthThroughEdge(t *testing.T) {
 
 		assert.True(t, strings.HasPrefix(echo.Pod, "echo-v2-"), "the backend must answer, got pod %q", echo.Pod)
 		assert.Equal(t, []string{"alice"}, echo.Headers[extAuthUserHeader], "the allowing answer's header must reach the backend")
+	})
+
+	t.Run("removes a listed header the service leaves out", func(t *testing.T) {
+		echo := waitForExternalAuthAnswer(ctx, t, httpClient, routeHost, "/ext-auth-allow",
+			map[string]string{extAuthUserHeader: "mallory"}, http.StatusOK)
+
+		assert.True(t, strings.HasPrefix(echo.Pod, "echo-v2-"), "the backend must answer, got pod %q", echo.Pod)
+		assert.Empty(t, echo.Headers[extAuthUserHeader], "the client's value of a listed header must not reach the backend")
 	})
 
 	t.Run("copies no unlisted header", func(t *testing.T) {
