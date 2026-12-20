@@ -1,0 +1,59 @@
+name: Stale
+
+on:
+  schedule:
+    - cron: '37 4 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: stale
+  cancel-in-progress: false
+
+jobs:
+  stale:
+    if: github.repository == 'lexfrei/cloudflare-tunnel-gateway-controller'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      issues: write
+      pull-requests: write
+    steps:
+      - uses: actions/stale@4391f3da665fdf50b6810c1a66712fb9ba21aa93 # v11.0.0
+        with:
+          stale-issue-label: lifecycle/stale
+          stale-pr-label: lifecycle/stale
+          close-issue-label: lifecycle/rotten
+          close-pr-label: lifecycle/rotten
+          exempt-issue-labels: >-
+            lifecycle/frozen,epic,
+            priority/critical-urgent,priority/important-soon,priority/important-longterm,
+            security,security/critical,security/high,security/medium,security/low,
+            security/triage-needed,security/confirmed,security/in-progress,
+            triage/accepted,kind/regression
+          # The action cannot exempt by author, so Renovate PRs are exempted by
+          # the label they always carry: one can wait months for an upstream
+          # release, and Renovate does not recreate an update PR that was
+          # closed without merging.
+          exempt-pr-labels: >-
+            lifecycle/frozen,do-not-merge/hold,area/dependencies
+          days-before-stale: 60
+          days-before-close: 14
+          operations-per-run: 100
+          remove-stale-when-updated: true
+          stale-issue-message: >-
+            This issue has had no activity for 60 days and is now marked
+            `lifecycle/stale`. It will be closed in 14 days unless someone
+            comments or labels it `lifecycle/frozen`.
+          stale-pr-message: >-
+            This PR has had no activity for 60 days and is now marked
+            `lifecycle/stale`. It will be closed in 14 days unless someone
+            comments, pushes or labels it `lifecycle/frozen`.
+          close-issue-message: >-
+            Closed because nothing happened after the `lifecycle/stale` warning.
+            Reopen it if it is still relevant.
+          close-pr-message: >-
+            Closed because nothing happened after the `lifecycle/stale` warning.
+            Reopen it if the change is still wanted.

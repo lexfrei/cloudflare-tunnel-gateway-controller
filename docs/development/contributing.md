@@ -22,6 +22,8 @@ Be respectful and constructive in all interactions. We welcome contributors of a
 4. Ensure tests pass and linting is clean
 5. Submit a pull request
 
+Unless one of its labels exempts it, an issue or pull request with no activity for 60 days is labelled `lifecycle/stale` and closed 14 days later. Any comment or push resets the clock; a maintainer can label an item `lifecycle/frozen` to keep it open.
+
 ## Development Setup
 
 See [Setup](setup.md) for detailed instructions.
