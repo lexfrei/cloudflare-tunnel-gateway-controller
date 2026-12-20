@@ -7,11 +7,14 @@ package tracing
 
 import (
 	"context"
+	"log/slog"
 	"net/http"
 	"net/url"
 	"strings"
+	"time"
 
 	"github.com/cockroachdb/errors"
+	"github.com/go-logr/logr"
 	"go.opentelemetry.io/contrib/instrumentation/net/http/otelhttp"
 	"go.opentelemetry.io/otel"
 	"go.opentelemetry.io/otel/exporters/otlp/otlptrace/otlptracegrpc"
@@ -37,6 +40,9 @@ type Config struct {
 	ServiceName string
 	// Version is the OTel service.version resource attribute.
 	Version string
+	// Logger receives the SDK's errors, such as failed span exports. Nil
+	// means slog.Default().
+	Logger *slog.Logger
 }
 
 // noopShutdown is the shutdown function returned when tracing is disabled.
@@ -52,6 +58,17 @@ func Setup(ctx context.Context, cfg Config) (func(context.Context) error, error)
 	if !cfg.Enabled {
 		return noopShutdown, nil
 	}
+
+	logger := cfg.Logger
+	if logger == nil {
+		logger = slog.Default()
+	}
+
+	// Installed before the exporter, which reports OTEL_* parse errors while
+	// it is built.
+	reporter := newErrorReporter(logger, time.Now)
+	otel.SetErrorHandler(reporter)
+	otel.SetLogger(logr.New(reporter))
 
 	exporter, err := newExporter(ctx, cfg)
 	if err != nil {
@@ -99,7 +116,12 @@ func newExporter(ctx context.Context, cfg Config) (sdktrace.SpanExporter, error)
 	case cfg.Endpoint == "":
 		// Honor the standard OTEL_EXPORTER_OTLP_* environment variables.
 	case strings.Contains(cfg.Endpoint, "://"):
-		opts = append(opts, endpointURLOptions(cfg.Endpoint)...)
+		urlOpts, err := endpointURLOptions(cfg.Endpoint)
+		if err != nil {
+			return nil, err
+		}
+
+		opts = append(opts, urlOpts...)
 	default:
 		// Bare host:port defaults to plaintext gRPC, matching the common
 		// in-cluster otel-collector:4317 deployment.
@@ -114,17 +136,37 @@ func newExporter(ctx context.Context, cfg Config) (sdktrace.SpanExporter, error)
 	return exporter, nil
 }
 
-// endpointURLOptions lets the exporter parse http:// (plaintext) vs https://
-// (TLS). WithEndpointURL hands any other scheme to the gRPC dialer as the whole
-// URL, and one gRPC has no resolver for (grpc://) never dials, so every other
-// scheme keeps dialing its host:port in plaintext.
-func endpointURLOptions(endpoint string) []otlptracegrpc.Option {
-	u, err := url.Parse(endpoint)
-	if err != nil || u.Scheme == "http" || u.Scheme == "https" {
-		return []otlptracegrpc.Option{otlptracegrpc.WithEndpointURL(endpoint)}
+// errUnsupportedEndpoint is returned for an endpoint URL the exporter cannot
+// dial as written.
+var errUnsupportedEndpoint = errors.New("unsupported tracing endpoint: use host:port, " +
+	"http://host:port, https://host:port, unix:///path, unix-abstract:///name, " +
+	"dns:///host:port or passthrough:///host:port")
+
+// endpointURLOptions maps an endpoint URL to exporter options. http:// and
+// https:// select plaintext or TLS. Any other scheme with a host dials that
+// host:port in plaintext, as it always has: gRPC has no resolver for grpc://
+// and the like. Without a host, unix:/// and unix-abstract:/// are socket
+// targets the exporter dials in plaintext itself, and dns:/// and
+// passthrough:/// are resolver targets, dialed in plaintext like a bare
+// host:port.
+func endpointURLOptions(endpoint string) ([]otlptracegrpc.Option, error) {
+	parsed, err := url.Parse(endpoint)
+	if err != nil {
+		return nil, errors.Wrapf(errUnsupportedEndpoint, "%q: %v", endpoint, err)
 	}
 
-	return []otlptracegrpc.Option{otlptracegrpc.WithEndpoint(u.Host), otlptracegrpc.WithInsecure()}
+	switch {
+	case parsed.Scheme == "http" || parsed.Scheme == "https":
+		return []otlptracegrpc.Option{otlptracegrpc.WithEndpointURL(endpoint)}, nil
+	case parsed.Host != "":
+		return []otlptracegrpc.Option{otlptracegrpc.WithEndpoint(parsed.Host), otlptracegrpc.WithInsecure()}, nil
+	case parsed.Scheme == "unix" || parsed.Scheme == "unix-abstract":
+		return []otlptracegrpc.Option{otlptracegrpc.WithEndpointURL(endpoint)}, nil
+	case parsed.Scheme == "dns" || parsed.Scheme == "passthrough":
+		return []otlptracegrpc.Option{otlptracegrpc.WithEndpointURL(endpoint), otlptracegrpc.WithInsecure()}, nil
+	default:
+		return nil, errors.Wrapf(errUnsupportedEndpoint, "%q", endpoint)
+	}
 }
 
 // newTracerProvider builds a TracerProvider from an exporter and config. It is

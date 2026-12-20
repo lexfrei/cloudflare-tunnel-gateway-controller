@@ -63,19 +63,35 @@ controller --tracing-enabled=true \
 
 Truthy forms for `PROXY_TRACING_ENABLED`: `1`, `true`, `TRUE` (case-insensitive, whitespace ignored). Any other value disables the feature.
 
-## Endpoint precedence
+## Endpoint forms
 
-The endpoint value selects the transport:
+The endpoint value selects the transport. Export is over OTLP/gRPC.
 
-- A **bare host:port** (e.g. `otel-collector.observability:4317`) uses plaintext gRPC — the common in-cluster collector setup.
-- A value with an **`http://` or `https://` scheme** selects plaintext vs TLS explicitly.
-- An **empty endpoint** defers to the standard `OTEL_EXPORTER_OTLP_ENDPOINT` / `OTEL_EXPORTER_OTLP_TRACES_ENDPOINT` environment variables, so operators who already set the OpenTelemetry SDK conventions get them honored without a chart value.
+| Form | Example | Transport |
+| --- | --- | --- |
+| Bare `host:port` | `otel-collector.observability:4317` | plaintext gRPC |
+| `http://host:port` | `http://otel-collector.observability:4317` | plaintext gRPC |
+| `https://host:port` | `https://otel.example.com:4317` | TLS, verified against the system roots |
+| `unix:///path` | `unix:///run/otel/otlp.sock` | plaintext gRPC over a Unix socket |
+| `unix-abstract:///name` | `unix-abstract:///otel` | plaintext gRPC over an abstract Unix socket (Linux, same network namespace); the socket name keeps the leading `/`, so this example dials `@/otel` |
+| `dns:///host:port` | `dns:///otel-collector.observability:4317` | plaintext gRPC, resolved by gRPC's DNS resolver as a bare `host:port` is |
+| `passthrough:///host:port` | `passthrough:///otel-collector.observability:4317` | plaintext gRPC, the address handed to the dialer without gRPC name resolution |
 
-Export is over OTLP/gRPC.
+`https://` is the only form that turns TLS on by itself. The socket and resolver forms need the three slashes: any value with a scheme and a host, such as `grpc://host:port` or `dns://host:port`, dials that `host:port` in plaintext. A value that does not parse as a URL, such as `http://[::1`, or one with an empty host and a scheme the exporter cannot dial, such as `xds:///collector`, is rejected at startup: the binary logs `tracing setup failed -- continuing without tracing` with the accepted forms and runs without tracing.
+
+The endpoint takes precedence over `OTEL_EXPORTER_OTLP_INSECURE`. `OTEL_EXPORTER_OTLP_CERTIFICATE` is the exception: when it names a CA file, every form above dials TLS with that CA.
+
+An **empty endpoint** defers to the standard `OTEL_EXPORTER_OTLP_ENDPOINT` / `OTEL_EXPORTER_OTLP_TRACES_ENDPOINT` environment variables, so operators who already set the OpenTelemetry SDK conventions get them honored without a chart value.
+
+The chart mounts no volumes for a socket, so the `unix://` forms need a deployment that mounts the socket into the pod, such as raw manifests or a Helm post-renderer.
+
+## Export errors
+
+A failed span export, such as an unreachable collector, and an OpenTelemetry SDK configuration error, such as a malformed `OTEL_EXPORTER_OTLP_TIMEOUT`, are logged at `WARN` with the message prefix `OpenTelemetry`. An error that keeps recurring is logged at `WARN` once and at `DEBUG` after that; it is logged at `WARN` again once it has been absent for one to three minutes. A collector that stays down therefore writes one warning and then only `DEBUG` lines, not one warning per span batch and no periodic reminder. Request serving is not affected: spans that cannot be exported are dropped.
 
 ## Network policies
 
-With `networkPolicy.enabled` on, the controller's policy gets an egress rule for `controller.tracing.endpoint` when the endpoint names an in-cluster Service with an explicit port, with or without an `http://` or `https://` prefix. The rule admits that Service's namespace on the endpoint's port. A collector outside the cluster gets no rule and needs one of your own unless it listens on 443 and the Kubernetes API rule is left unrestricted. The details, including a caveat about Service port mapping, are in the [security reference](../reference/security.md#egress-requirements).
+With `networkPolicy.enabled` on, the controller's policy gets an egress rule for `controller.tracing.endpoint` when the endpoint names an in-cluster Service with an explicit port, bare or in any [endpoint form](#endpoint-forms) that dials a `host:port`, such as `https://`, `dns:///` or `grpc://`. A Unix socket endpoint needs no rule and gets none. The rule admits that Service's namespace on the endpoint's port. A collector outside the cluster gets no rule and needs one of your own unless it listens on 443 and the Kubernetes API rule is left unrestricted. The details, including a caveat about Service port mapping, are in the [security reference](../reference/security.md#egress-requirements).
 
 With `proxy.networkPolicy.egressRestricted` on, the proxy's policy already admits TCP to every in-cluster pod, so an in-cluster collector needs no extra rule. A collector outside the cluster is not admitted there unless it sits in `networkPolicy.cloudflareIpRanges` on 443 or 7844, or listens on 53.
 

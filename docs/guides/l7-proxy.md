@@ -126,7 +126,7 @@ The proxy binary accepts the following environment variables:
 | `PROXY_ACCESS_LOG_STRIP_QUERY` | `false` | Strip the request URL query string from access-log lines. |
 | `PROXY_ALLOW_X_ORIGINAL_HOST` | `false` | Trust the client-supplied `X-Original-Host` header as the routing key and backend `Host`, and `X-Original-Proto` / `X-Original-Port` as the request scheme and port. Test deployments only — see the warning below. |
 | `PROXY_TRACING_ENABLED` | `false` | Enable OpenTelemetry tracing of proxied requests. |
-| `PROXY_TRACING_ENDPOINT` | `""` | OTLP exporter endpoint for traces (when tracing is enabled). |
+| `PROXY_TRACING_ENDPOINT` | `""` | OTLP exporter endpoint for traces (when tracing is enabled); see [endpoint forms](../operations/tracing.md#endpoint-forms). |
 | `PROXY_TRACING_SAMPLE_RATE` | `1` | Trace sampling fraction in `[0, 1]` (when tracing is enabled). |
 
 !!! warning "Upgrading from a release with no idle bound"

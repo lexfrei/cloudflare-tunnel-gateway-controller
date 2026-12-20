@@ -665,6 +665,7 @@ func TestTracingConfigFromEnv(t *testing.T) {
 	assert.Equal(t, "http://otel-collector.observability:4317", cfg.Endpoint)
 	assert.InDelta(t, 0.5, cfg.SampleRate, 1e-9)
 	assert.Equal(t, "proxy", cfg.ServiceName)
+	assert.Same(t, logger, cfg.Logger)
 }
 
 // TestTracingHandlerOption pins that the WithTracing option is emitted iff
