@@ -1107,9 +1107,12 @@ for stub in docker helm kubectl go jq; do
 done
 printf '#!/usr/bin/env bash\necho Linux\n' > "${preload_stubs}/uname"
 printf '#!/usr/bin/env bash\necho 200\n' > "${preload_stubs}/curl"
+# kind reads `--config -` to the end. A stub that exits without reading lets
+# the script's `cat <<EOF | kind create cluster` die of SIGPIPE under pipefail.
 cat > "${preload_stubs}/kind" <<'STUB'
 #!/usr/bin/env bash
 echo "$*" >> "${KIND_LOG}"
+[[ "$*" == *"--config -"* ]] && cat > /dev/null
 [[ "$*" == "get clusters" ]] && echo v2-test-old
 exit 0
 STUB
