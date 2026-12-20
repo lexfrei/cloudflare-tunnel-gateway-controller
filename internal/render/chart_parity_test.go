@@ -43,3 +43,60 @@ func TestControllerNetworkPolicyMatchesRenderedPlanes(t *testing.T) {
 	assert.Regexp(t, `(?m)^\s*port: \{\{ \.Values\.proxy\.configAPIPort \}\}\s*$`, rule,
 		"chart egress rule opens a port other than the one the controller renders planes with")
 }
+
+const proxyNetworkPolicyTemplate = "../../charts/cloudflare-tunnel-gateway-controller/templates/networkpolicy-proxy.yaml"
+
+// TestProxyNetworkPolicyEgressMatchesChart pins the restricted egress rules a
+// per-Gateway plane renders to the shared proxy's in the chart, rule by rule
+// on ports and protocols. Both read the same Cloudflare ranges, so the peers
+// cannot drift; the ports can, because each side spells them out.
+func TestProxyNetworkPolicyEgressMatchesChart(t *testing.T) {
+	t.Parallel()
+
+	raw, err := os.ReadFile(proxyNetworkPolicyTemplate)
+	require.NoError(t, err)
+
+	_, section, found := strings.Cut(string(raw), "\n  egress:\n")
+	require.True(t, found, "egress section not found in %s", proxyNetworkPolicyTemplate)
+
+	var chartRules [][]string
+
+	portLine := regexp.MustCompile(`^\s*port: (\d+)\s*$`)
+	protocolLine := regexp.MustCompile(`^\s*- protocol: (\w+)\s*$`)
+
+	for line := range strings.SplitSeq(section, "\n") {
+		switch {
+		case strings.HasPrefix(line, "    - "):
+			chartRules = append(chartRules, nil)
+		case protocolLine.MatchString(line):
+			require.NotEmpty(t, chartRules, "a port precedes the first egress rule")
+			last := len(chartRules) - 1
+			chartRules[last] = append(chartRules[last], protocolLine.FindStringSubmatch(line)[1])
+		case portLine.MatchString(line):
+			last := len(chartRules) - 1
+			require.NotEmpty(t, chartRules[last], "a port line without a protocol")
+			chartRules[last][len(chartRules[last])-1] += "/" + portLine.FindStringSubmatch(line)[1]
+		}
+	}
+
+	netpol := render.ProxyNetworkPolicy(egressPolicyInput(true, egressTestRanges()))
+
+	renderedRules := make([][]string, 0, len(netpol.Spec.Egress))
+	for _, rule := range netpol.Spec.Egress {
+		var ports []string
+
+		for _, port := range rule.Ports {
+			entry := string(*port.Protocol)
+			if port.Port != nil {
+				entry += "/" + port.Port.String()
+			}
+
+			ports = append(ports, entry)
+		}
+
+		renderedRules = append(renderedRules, ports)
+	}
+
+	assert.Equal(t, chartRules, renderedRules,
+		"per-Gateway egress rules differ from the chart's shared-proxy rules")
+}

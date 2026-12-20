@@ -648,7 +648,7 @@ func (r *GatewayInfraReconciler) applyNetworkPolicy(
 		})
 	}
 
-	desired := render.ProxyNetworkPolicy(render.NetworkPolicyInput{
+	desired := render.ProxyNetworkPolicy(&render.NetworkPolicyInput{
 		Gateway:                     gateway,
 		ControllerNamespace:         r.ControllerNamespace,
 		MonitoringNamespaceSelector: r.MonitoringNamespaceSelector,

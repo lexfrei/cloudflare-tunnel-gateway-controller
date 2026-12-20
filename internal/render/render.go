@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"maps"
 	"net"
+	"net/netip"
 	"net/url"
 	"strconv"
 	"strings"
@@ -51,6 +52,10 @@ const nobodyUID int64 = 65534
 const (
 	defaultConfigAPIPort = 8081
 	proxyPort            = 8080
+
+	dnsPort             int32 = 53
+	tunnelAPIPort       int32 = 443
+	tunnelTransportPort int32 = 7844
 	// terminationGracePeriodSeconds = connector drain window (proxy default
 	// 30s) + 15s headroom so kubelet never SIGKILLs mid-drain.
 	terminationGracePeriodSeconds int64 = 45
@@ -160,6 +165,13 @@ type NetworkPolicyInput struct {
 	// running ahead of its chart gets. The reverse skew does not reach here: a
 	// chart passing the flag to an older image fails on an unknown flag.
 	ControllerPodSelector *metav1.LabelSelector
+	// RestrictEgress adds the shared proxy's restricted egress rule set.
+	// Callers must not set it with empty CloudflareIPRanges: the edge rule
+	// would then carry no peers, which NetworkPolicy reads as any
+	// destination.
+	RestrictEgress bool
+	// CloudflareIPRanges are the edge rule's peers under RestrictEgress.
+	CloudflareIPRanges []netip.Prefix
 }
 
 // Input is everything a render pass needs.
@@ -677,15 +689,16 @@ func ConfigService(input *Input) *corev1.Service {
 	}
 }
 
-// ProxyNetworkPolicy renders an ingress-only NetworkPolicy locking the
-// per-Gateway proxy's config-API port to the config pusher — the
-// controller pod where the chart supplies its selector, its namespace
-// otherwise — plus an optional monitoring selector (for /metrics scrape).
-// The proxy port (8080) takes NO in-cluster ingress — traffic arrives through
-// the outbound tunnel, not an inbound connection. Egress is left open (the
-// proxy must reach arbitrary backends and the Cloudflare edge). PolicyTypes is
-// set explicitly so the apiserver never infers it and drifts the apply.
-func ProxyNetworkPolicy(input NetworkPolicyInput) *networkingv1.NetworkPolicy {
+// ProxyNetworkPolicy renders a NetworkPolicy locking the per-Gateway proxy's
+// config-API port to the config pusher — the controller pod where the chart
+// supplies its selector, its namespace otherwise — plus an optional
+// monitoring selector (for /metrics scrape). The proxy port (8080) takes NO
+// in-cluster ingress — traffic arrives through the outbound tunnel, not an
+// inbound connection. Egress is left open unless RestrictEgress is set, which
+// adds the same rules the chart's shared-proxy policy carries under
+// proxy.networkPolicy.egressRestricted. PolicyTypes is set explicitly so the
+// apiserver never infers it and drifts the apply.
+func ProxyNetworkPolicy(input *NetworkPolicyInput) *networkingv1.NetworkPolicy {
 	protocolTCP := corev1.ProtocolTCP
 	configPort := intstr.FromInt32(configAPIPort(input.ConfigAPIPort))
 
@@ -706,7 +719,7 @@ func ProxyNetworkPolicy(input NetworkPolicyInput) *networkingv1.NetworkPolicy {
 		})
 	}
 
-	return &networkingv1.NetworkPolicy{
+	netpol := &networkingv1.NetworkPolicy{
 		Name:        NetworkPolicyName(input.Gateway),
 		Namespace:   input.Gateway.Namespace,
 		Labels:      ResourceLabels(input.Gateway),
@@ -720,6 +733,49 @@ func ProxyNetworkPolicy(input NetworkPolicyInput) *networkingv1.NetworkPolicy {
 					Ports: []networkingv1.NetworkPolicyPort{{Protocol: &protocolTCP, Port: &configPort}},
 				},
 			},
+		},
+	}
+
+	if input.RestrictEgress {
+		netpol.Spec.PolicyTypes = append(netpol.Spec.PolicyTypes, networkingv1.PolicyTypeEgress)
+		netpol.Spec.Egress = restrictedEgress(input.CloudflareIPRanges)
+	}
+
+	return netpol
+}
+
+// restrictedEgress mirrors the egress rules of the chart's
+// networkpolicy-proxy.yaml; TestProxyNetworkPolicyEgressMatchesChart keeps the
+// ports and protocols of the two in step.
+func restrictedEgress(cloudflareRanges []netip.Prefix) []networkingv1.NetworkPolicyEgressRule {
+	port := func(protocol corev1.Protocol, number int32) networkingv1.NetworkPolicyPort {
+		value := intstr.FromInt32(number)
+
+		return networkingv1.NetworkPolicyPort{Protocol: &protocol, Port: &value}
+	}
+
+	edge := make([]networkingv1.NetworkPolicyPeer, 0, len(cloudflareRanges))
+	for _, prefix := range cloudflareRanges {
+		edge = append(edge, networkingv1.NetworkPolicyPeer{IPBlock: &networkingv1.IPBlock{CIDR: prefix.String()}})
+	}
+
+	protocolTCP := corev1.ProtocolTCP
+
+	return []networkingv1.NetworkPolicyEgressRule{
+		{Ports: []networkingv1.NetworkPolicyPort{port(corev1.ProtocolUDP, dnsPort), port(corev1.ProtocolTCP, dnsPort)}},
+		{
+			To: edge,
+			Ports: []networkingv1.NetworkPolicyPort{
+				port(corev1.ProtocolTCP, tunnelAPIPort),
+				port(corev1.ProtocolTCP, tunnelTransportPort),
+				port(corev1.ProtocolUDP, tunnelTransportPort),
+			},
+		},
+		// Any port in any namespace: a route may name a backend Service
+		// anywhere, subject to ReferenceGrant.
+		{
+			To:    []networkingv1.NetworkPolicyPeer{{NamespaceSelector: &metav1.LabelSelector{}}},
+			Ports: []networkingv1.NetworkPolicyPort{{Protocol: &protocolTCP}},
 		},
 	}
 }
