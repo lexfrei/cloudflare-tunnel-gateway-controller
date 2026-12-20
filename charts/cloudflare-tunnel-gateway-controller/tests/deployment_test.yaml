@@ -1,4 +1,9 @@
 suite: test deployment
+# To assert that a flag is absent, run notMatchRegex over args[*] with
+# ^--<flag>(=|$), so the flag is caught with or without a value. The *Raw
+# assertions read only raw output such as NOTES.txt and pass on any YAML
+# template, and notContains matches a string element only whole, even
+# with any: true.
 templates:
   - deployment.yaml
 tests:
@@ -359,9 +364,9 @@ tests:
   - it: should not include cluster-domain flag when empty (auto-detection)
     asserts:
       - template: deployment.yaml
-        notContains:
-          path: spec.template.spec.containers[0].args
-          content: "--cluster-domain="
+        notMatchRegex:
+          path: spec.template.spec.containers[0].args[*]
+          pattern: ^--cluster-domain(=|$)
 
   - it: should use default log level
     asserts:
@@ -606,9 +611,9 @@ tests:
   - it: should not pass the removed --gateway-class-name flag
     asserts:
       - template: deployment.yaml
-        notContains:
-          path: spec.template.spec.containers[0].args
-          content: "--gateway-class-name"
+        notMatchRegex:
+          path: spec.template.spec.containers[0].args[*]
+          pattern: ^--gateway-class-name(=|$)
 
   # Proxy endpoint tests. The chart stops at ".svc" and the controller appends
   # the cluster domain it resolved, so an auto-detected domain and the push URL
@@ -909,10 +914,9 @@ tests:
       - contains:
           path: spec.template.spec.containers[0].args
           content: "--hostname-ownership-enforce=true"
-      # Raw-output regex, not an exact-element notContains: the latter would
-      # still pass if the flag rendered WITH a value.
-      - notMatchRegexRaw:
-          pattern: hostname-ownership-namespace-selector
+      - notMatchRegex:
+          path: spec.template.spec.containers[0].args[*]
+          pattern: ^--hostname-ownership-namespace-selector(=|$)
 
   # The controller passes the monitoring-namespace selector to the per-Gateway
   # NetworkPolicy renderer; it is wired from proxy.networkPolicy.
@@ -930,10 +934,9 @@ tests:
 
   - it: should omit the monitoring-namespace selector flag when empty
     asserts:
-      # Raw-output regex: an exact-element notContains would still pass if the
-      # flag rendered WITH a value.
-      - notMatchRegexRaw:
-          pattern: monitoring-namespace-selector
+      - notMatchRegex:
+          path: spec.template.spec.containers[0].args[*]
+          pattern: ^--monitoring-namespace-selector(=|$)
 
   # proxy.networkPolicy.enabled gates the per-Gateway NetworkPolicy the
   # controller renders, not just the chart's shared-proxy policy — so it must
@@ -1056,10 +1059,9 @@ tests:
 
   - it: should never set --proxy-auth-token or a PROXY_AUTH_TOKEN secretKeyRef on the controller's own pod (would risk deadlocking it)
     asserts:
-      - notContains:
-          path: spec.template.spec.containers[0].args
-          any: true
-          content: "--proxy-auth-token=$(PROXY_AUTH_TOKEN)"
+      - notMatchRegex:
+          path: spec.template.spec.containers[0].args[*]
+          pattern: ^--proxy-auth-token(=|$)
       - notContains:
           path: spec.template.spec.containers[0].env
           any: true
@@ -1083,10 +1085,9 @@ tests:
           path: spec.template.spec.containers[0].args
           any: true
           content: "--proxy-auth-secret-generate=true"
-      - notContains:
-          path: spec.template.spec.containers[0].args
-          any: true
-          content: "--proxy-auth-token=$(PROXY_AUTH_TOKEN)"
+      - notMatchRegex:
+          path: spec.template.spec.containers[0].args[*]
+          pattern: ^--proxy-auth-token(=|$)
       - notContains:
           path: spec.template.spec.containers[0].env
           any: true

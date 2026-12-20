@@ -54,10 +54,9 @@ tests:
       proxy:
         mirror: null
     asserts:
-      - notContains:
-          path: spec.template.spec.containers[0].args
-          content: "--mirror-max-in-flight"
-          any: true
+      - notMatchRegex:
+          path: spec.template.spec.containers[0].args[*]
+          pattern: ^--mirror-max-in-flight(=|$)
 
   - it: should leave the mirror cap unset on the shared proxy
     template: deployment-proxy.yaml
