@@ -1,5 +1,5 @@
-cel.dev/cel-go v0.33.4 h1:9hd5BRPQZwj81qOddEXh0WhE1N3shkG3ad89pSqk+iU=
-cel.dev/cel-go v0.33.4/go.mod h1:DnVip7tpJSsgZymwfT+m1tnEVy3ivAjSMXPx12YrMkU=
+cel.dev/cel-go v0.33.5 h1:7zqHeNok/obydVIyRViANjBqRISq527cZQrl/x/IsNk=
+cel.dev/cel-go v0.33.5/go.mod h1:DnVip7tpJSsgZymwfT+m1tnEVy3ivAjSMXPx12YrMkU=
 cel.dev/expr v0.25.3 h1:A2jO8jwOugrrovveCWfj0KEZOfqiLgAcwjpHPhzIGw0=
 cel.dev/expr v0.25.3/go.mod h1:hrXvqGP6G6gyx8UAHSHJ5RGk//1Oj5nXQ2NI02Nrsg4=
 github.com/BurntSushi/toml v0.3.1/go.mod h1:xHWCNGjB5oqiDr8zfno3MHue2Ht5sIBksp03qcyfWMU=
@@ -456,8 +456,8 @@ sigs.k8s.io/controller-runtime v0.25.3 h1:b4OcZSY/aKHY8JG+rBlQmQ1xLs574+ZBEjv1dt
 sigs.k8s.io/controller-runtime v0.25.3/go.mod h1:4QqLdT6z/L6Olj8JJCtvztid4/fnIiYsfaTFScegctc=
 sigs.k8s.io/gateway-api v1.7.1 h1:x+WlsLk2TOmma3KpSeZqqkGXgxLsgD4CWiEiRFdIXS0=
 sigs.k8s.io/gateway-api v1.7.1/go.mod h1:ihME72ink97/HnDMFNpNf9bH/mAcdTAVw0GR35iiZvA=
-sigs.k8s.io/gateway-api-conformance-images v0.3.0 h1:OK25p1LcLv7Wl0Ris9P1DUUb9vVQmko9IVFhE6sLT9Q=
-sigs.k8s.io/gateway-api-conformance-images v0.3.0/go.mod h1:NaKKItVVDVmOzX8b6Jqk+sRiX15USx6/6OWjTsNDats=
+sigs.k8s.io/gateway-api-conformance-images v0.4.0 h1:noUFl7kxdZrc+/KswRLbVUPzZuHrFtgQZwDRg6vyIWg=
+sigs.k8s.io/gateway-api-conformance-images v0.4.0/go.mod h1:pnhFuX5XGhlhm+E/r6Rq+YcguX21iAwONAnVnWUZoWc=
 sigs.k8s.io/gateway-api/conformance v1.7.1 h1:xykuUchmCw1wXJ3vyCLWkY7DQOIjfDF3Esbw+LmKZg0=
 sigs.k8s.io/gateway-api/conformance v1.7.1/go.mod h1:nLxWKSpnluoybVmeQ0Mj2rFqHO1mzKrrzwIY6jTtUGA=
 sigs.k8s.io/json v0.0.0-20250730193827-2d320260d730 h1:IpInykpT6ceI+QxKBbEflcR5EXP7sU1kvOlxwZh5txg=
