@@ -155,27 +155,26 @@ func TestExternalAuth_ControlHeaderInListFailsTheRuleClosed(t *testing.T) {
 	}
 }
 
-// TestExternalAuth_ConnectionNominationBesideCloseIsLost pins a known gap:
-// when an authorization answer's Connection header also carries "close",
-// Go's HTTP/1.1 client drops the whole header before the proxy sees it, so a
-// listed header it nominates is copied. Gateway API v1.7.1 requires it be
-// rejected; tracked as
-// https://github.com/lexfrei/cloudflare-tunnel-gateway-controller/issues/1150,
-// whose fix flips the assertion.
-func TestExternalAuth_ConnectionNominationBesideCloseIsLost(t *testing.T) {
+// TestExternalAuth_ConnectionNominationBesideCloseIsNotCopied covers an
+// HTTP/1.1 answer whose Connection header also carries "close": Go's client
+// drops that header before the proxy reads the answer, yet the headers it
+// names are still not copied.
+func TestExternalAuth_ConnectionNominationBesideCloseIsNotCopied(t *testing.T) {
 	t.Parallel()
 
 	auth := newRecordingServer(t, func(w http.ResponseWriter, _ *http.Request) {
 		w.Header().Set("Connection", "x-private, close")
 		w.Header().Set("X-Private", "from-auth")
+		w.Header().Set("X-User", "alice")
 		w.WriteHeader(http.StatusOK)
 	})
 	backend := newRecordingServer(t, respondStatus(http.StatusOK))
 
 	filter := externalAuth(auth.server.URL)
-	filter.ExternalAuth.AllowedResponseHeaders = []string{"X-Private"}
+	filter.ExternalAuth.AllowedResponseHeaders = []string{"X-Private", "X-User"}
 	handler := newHandlerWith(t, authConfig([]proxy.RouteFilter{filter}, backendRule(nil, backend.server.URL)))
 
 	require.Equal(t, http.StatusOK, do(handler, guardedRequest(http.MethodGet, "/", nil)).Code)
-	assert.Equal(t, []string{"from-auth"}, backend.request(0).Header.Values("X-Private"))
+	assert.Empty(t, backend.request(0).Header.Values("X-Private"))
+	assert.Equal(t, "alice", backend.request(0).Header.Get("X-User"))
 }

@@ -8,7 +8,7 @@ The proxy sends the authorization service a request with the client's method, pa
 
 - A `200` answer lets the request continue. The answer's headers listed in `http.allowedResponseHeaders` replace the request's headers of the same name; with the list empty, no header of the answer is copied. Headers the proxy owns are never copied, even when listed; see [limitations](../gateway-api/limitations.md#external-authorization).
 - Any answer from `300` up ends the request: the client receives that status, the answer's headers and its body. A redirect is relayed to the client and never followed, so a login redirect works.
-- Anything else denies with `403` and the body `external authorization failed`: the service cannot be reached, it answers more slowly than 5 seconds, it answers a `1xx` or a `2xx` other than `200`, or its answer is larger than 64 KiB of body, 64 header values or 16 KiB of headers. There is no setting that lets a failure through.
+- Anything else denies with `403` and the body `external authorization failed`: the service cannot be reached, it answers more slowly than 5 seconds, it answers a `1xx` or a `2xx` other than `200`, or its answer is larger than 64 KiB of body, 64 header values or 16 KiB of headers. Behind a proxy set in `HTTPS_PROXY`, an HTTPS service's HTTP/1.1 answer that closes the connection is a failure too; see [limitations](../gateway-api/limitations.md#external-authorization). There is no setting that lets a failure through.
 
 A gRPC client gets the matching gRPC status instead of the HTTP one: `UNAUTHENTICATED` for `401`, `PERMISSION_DENIED` for `403` and for a failure, `UNAVAILABLE` for `429`, `502`, `503` and `504`, `UNIMPLEMENTED` for `404`, `INTERNAL` for `400`, and `UNKNOWN` for any other status.
 
