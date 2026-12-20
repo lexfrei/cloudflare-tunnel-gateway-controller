@@ -347,6 +347,31 @@ spec:
 
 This is a starting point for operators applying manifests by hand, not a transcript of what the chart renders: the chart's version is generated from values and carries knobs this example flattens. Read `templates/networkpolicy.yaml` if you need the exact shape.
 
+#### Proxy Egress Requirements
+
+The proxy pods hold the tunnel, so their needs differ from the controller's. The shared plane and every per-Gateway plane run the same binary and dial the same destinations:
+
+| Destination | Port | When |
+| --- | --- | --- |
+| Cluster DNS | 53 UDP and TCP | Always: the edge's SRV record, cloudflared's feature flags (a TXT record on `cfd-features.argotunnel.com`), backend and authorization Service names, the Tunnel API host |
+| Cloudflare edge: the addresses behind the `_v2-origintunneld._tcp.argotunnel.com` SRV record, `_<region>-v2-origintunneld` when the tunnel token names a region such as `fed` | the port in that record, 7844, over UDP | QUIC transport: `proxy.tunnel.protocol: quic`, or `auto` while QUIC connects |
+| Cloudflare edge, same addresses | 7844 over TCP | HTTP/2 transport: `http2`, `auto` after it falls back from QUIC, and `auto` with a GRPCRoute present at startup |
+| `api.cftunnel.com`, `api.fed.cftunnel.com` for a FedRAMP tunnel | 443 TCP | Before the first edge connection when Cloudflare has enabled tunnel bootstrap for the account, and over QUIC whenever the edge signals that the account's region changed, whether or not bootstrap is enabled; see [Upgrading from v5](../upgrading/v5-to-v6.md#breaking-the-proxy-can-need-the-cloudflare-tunnel-api-before-it-connects) |
+| `1.1.1.1` | 853 TCP | Only when cluster DNS fails the SRV lookup: cloudflared then retries it over DNS-over-TLS |
+| Backend pods | each backend's port, TCP | Route backends, request mirror targets, and [ExternalAuth](../guides/external-auth.md) services |
+| Out-of-cluster backends: [ExternalBackend](../gateway-api/external-backend.md) hosts and the targets of `ExternalName` Services | the backend's port, TCP | Routes that reference one |
+| OTLP collector | the collector's port, TCP (4317 for OTLP/gRPC) | The shared plane, while `proxy.tracing.enabled` is on; per-Gateway planes do not export traces |
+
+The edge hostnames resolve to both address families. When the resolver lists IPv4 first, cloudflared stays on IPv4. When it lists IPv6 first, cloudflared moves to IPv4 after connectivity errors on IPv6 and returns to IPv6 after later connectivity errors. A pod with IPv6 should have both families admitted, or the tunnel keeps retrying IPv6.
+
+The controller's config push is not proxy egress. The controller opens the connection to the proxy on `proxy.configAPIPort` (8081 by default, TCP), and the proxy answers on it, so the proxy needs that port admitted as ingress from the controller pod, which both planes' policies do.
+
+What the policies the chart and the controller render allow:
+
+- **Shared plane, `proxy.networkPolicy.egressRestricted: false`** (the default): the chart's NetworkPolicy restricts ingress only; egress is open.
+- **Shared plane, `proxy.networkPolicy.egressRestricted: true`**: DNS on 53 to any destination, TCP 443 and UDP 7844 to `networkPolicy.cloudflareIpRanges`, and TCP on any port to pods in every namespace. Nothing else is admitted, so TCP 7844 to the edge, `1.1.1.1:853`, out-of-cluster backends and an out-of-cluster collector are blocked; the HTTP/2 transport cannot connect under this policy. The IPv6 addresses of `api.fed.cftunnel.com` lie outside the published Cloudflare ranges, as [Troubleshooting](../operations/troubleshooting.md#proxy-pod-stuck-notready-after-a-restart) explains. NetworkPolicies that select the same pod are additive, so admit what you need with a policy of your own in the release namespace that selects the shared plane's pods by `app.kubernetes.io/name: cloudflare-tunnel-gateway-controller-proxy` (the chart name, or `nameOverride` when set, plus `-proxy`) and `app.kubernetes.io/instance: <release>`. `app.kubernetes.io/component: proxy` alone also selects any per-Gateway plane in that namespace.
+- **Per-Gateway planes**: the controller renders an ingress-only NetworkPolicy and never restricts egress; GatewayConfig has no field for it. To narrow a plane's egress, add a policy in the Gateway's namespace that selects `app.kubernetes.io/name: cloudflare-tunnel-gateway-proxy` and the plane's `cf.k8s.lex.la/gateway` label, using the table above.
+
 ## Supply Chain Security
 
 ### Container Image Verification
