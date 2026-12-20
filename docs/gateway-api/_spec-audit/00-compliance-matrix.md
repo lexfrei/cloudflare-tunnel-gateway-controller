@@ -4,26 +4,27 @@ Clause-by-clause audit of the implementation against the normative (RFC-2119) su
 
 ## Method
 
-1. Extracted every MUST / MUST NOT / SHOULD / SHOULD NOT / MAY clause from the vendored godoc into `01-clause-inventory.md`, by type. The counts here and in the dashboard are of the classified clause set in `rows-*.md`: 376 at v1.5.1, 378 after the v1.6.0 refresh added GW-106 and RG-06, 380 after GW-107 and SH-78 were added for the tunnel-ownership refusal, 381 after SH-48 rowed the second half of the foreign-condition clause, 397 after the v1.6.2 sync added 16 rows for clauses the earlier passes left out (GW-108..GW-115, GC-24, GC-25, HR-73..HR-76, GR-54, POL-19), and 419 after the v1.7.0 refresh added 22 (HR-77..HR-85, GR-55..GR-57, GW-116..GW-120, SH-79..SH-82, OTHER-48). That set is the inventory plus the cross-cutting GEP-01..GEP-08 rows: the inventory holds the field-godoc extraction alone, and the GEP rows come from step 2's `02-gep-notes.md`.
+1. Extracted every MUST / MUST NOT / SHOULD / SHOULD NOT / MAY clause from the vendored godoc into `01-clause-inventory.md`, by type. The counts here and in the dashboard are of the classified clause set in `rows-*.md`: 376 at v1.5.1, 378 after the v1.6.0 refresh added GW-106 and RG-06, 380 after GW-107 and SH-78 were added for the tunnel-ownership refusal, 381 after SH-48 rowed the second half of the foreign-condition clause, 397 after the v1.6.2 sync added 16 rows for clauses the earlier passes left out (GW-108..GW-115, GC-24, GC-25, HR-73..HR-76, GR-54, POL-19), 419 after the v1.7.0 refresh added 22 (HR-77..HR-85, GR-55..GR-57, GW-116..GW-120, SH-79..SH-82, OTHER-48), and 436 after the ExternalAuth rows added 17 (HR-86..HR-100, BTLS-29, GW-121; see "ExternalAuth text"). That set is the inventory plus the cross-cutting GEP-01..GEP-08 rows: the inventory holds the field-godoc extraction alone, and the GEP rows come from step 2's `02-gep-notes.md`.
 2. Added cross-cutting GEP/concept requirements not in field godoc (policy attachment GEP-713, route-attachment semantics) — `02-gep-notes.md`.
 3. Classified each clause CRD-enforced / controller-actionable / N/A-tunnel and assessed status MET / PARTIAL / GAP / NA against the real code — per-type detail in `rows-<TYPE>.md`.
 4. Ran the official conformance suite (Gateway HTTP + gRPC profiles) against a fresh kind cluster + real Cloudflare test tunnel as pass/fail ground truth.
 5. Adversarially re-verified every GAP — a skeptic tried to refute each (CRD enforcement, N/A, conditional-satisfied, documented-deviation) before it was allowed to stand. 18 of 25 first-pass GAPs did not survive.
 
-## Dashboard (419 clauses: 376 from the v1.5.1 first-pass classification, 2 added by the v1.6.0 refresh — GW-106 MET, RG-06 NA — 2 covering the tunnel-ownership refusal — GW-107 MET, SH-78 GAP — SH-48 MET, 16 added by the v1.6.2 sync — classified 11 MET, GW-112 PARTIAL, 4 NA — and 22 added by the v1.7.0 refresh — classified 5 MET, HR-79 PARTIAL, HR-77 DOWNGRADE-DOCUMENTED (since moved), 15 NA)
+## Dashboard (436 clauses: 376 from the v1.5.1 first-pass classification, 2 added by the v1.6.0 refresh — GW-106 MET, RG-06 NA — 2 covering the tunnel-ownership refusal — GW-107 MET, SH-78 GAP — SH-48 MET, 16 added by the v1.6.2 sync — classified 11 MET, GW-112 PARTIAL, 4 NA — and 22 added by the v1.7.0 refresh — classified 5 MET, HR-79 PARTIAL, HR-77 DOWNGRADE-DOCUMENTED (since moved), 15 NA — and 17 added for the ExternalAuth text and two v1.7 lowercase clauses beside it — classified 7 MET, 4 PARTIAL, 2 GAP, 4 NA)
 
 Counts are the current `rows-*.md` verdicts (`cat rows-*.md | grep -E '^\| [A-Z]+-[0-9]+ \|' | awk -F'|' '{print $5}' | sort | uniq -c`); rows move as fixes land, so the table drifts from the first-pass split of 221 MET / 31 PARTIAL / 25 GAP / 99 N/A that this table carried when the matrix was first published. The 25 first-pass GAPs are traced under "Adversarial verification".
 
 | Status | Count |
 | --- | --- |
-| MET | 297 |
-| PARTIAL | 18 |
+| MET | 304 |
+| PARTIAL | 22 |
+| GAP | 2 |
 | REFUTED | 1 |
 | DOWNGRADE-NA | 1 |
 | DOWNGRADE-MET | 1 |
 | DOWNGRADE-CONDITIONAL | 1 |
 | DOWNGRADE-DOCUMENTED | 6 |
-| N/A (tunnel architecture / exempt / MAY not taken) | 94 |
+| N/A (tunnel architecture / exempt / MAY not taken) | 98 |
 
 DOWNGRADE-DOCUMENTED marks a recommendation the controller does not follow on purpose, with the reason in limitations.md: OR-03 (ExternalName Services), since the v1.6.2 sync BTLS-04 (a policy may list several targetRefs), SH-78 (Pending with Accepted=False for a permanent refusal), since the v1.7.0 refresh HR-77 (since moved), and since retries were narrowed HR-81 (no retry after a backendRequest timeout, which HR-77 asks for), and GEP-17 and GEP-18 in `02-gep-notes.md` (the tunnel CNAME stays in `status.addresses` when it matches no entry; `AddressNotUsable` where GEP-5093 names `AddressNotAssigned`), and HR-84 and GR-56 (`GatewayRouteHostnameIntersectionPrecedence` supported but not claimed). It is the rows' spelling of DEVIATED-DOCUMENTED in the `shouldmay-*.md` tables.
 
@@ -78,9 +79,23 @@ Read against the upstream v1.7.0 release notes and the v1.6.3 → v1.7.0 diff of
 | Pre-routing listener filters on Gateway and ListenerSet listeners (Experimental) | #5315, #5370 | HTTP ExternalAuth runs on a Gateway listener of a Gateway alone on its dedicated tunnel, before routing and in list order; everything else is refused (`UnsupportedValue` or `ListenerFiltersRequireDedicatedTunnel`) and admits no route, and a ListenerSet entry with filters is always refused. A refused listener keeps its hostname for listener isolation. | GW-116..GW-119; limitations.md "Pre-routing listener filters". |
 | ClusterTrustBundle in `caCertificateRefs` (Experimental) | #5272, #5356 | Frontend validation is refused. A BackendTLSPolicy CA ref of that kind resolves by name to the bundle's trust anchors when the cluster serves `certificates.k8s.io/v1`, and is `InvalidCACertificateRef` otherwise. The feature is not claimed: the v1.7.0 suite has no test for it, and BackendTLSPolicy itself is unclaimed. The clause adds no keyword, so no row was added. | GW-120; BTLS-14 and BTLS-16 evidence; limitations.md "Backend mTLS (BackendTLSPolicy)". |
 | SessionPersistence reshaped (`sessionName` removed, `cookie`/`header`), XBackend, XTelemetryPolicy (Experimental) | #4873, #5046, #5287, #5323 | Not implemented; no controller surface. | SH-77 moved, SH-79..SH-82 NA. |
-| Gateway address `routability`, the `AddressesAssigned` condition, features GatewayAddressRoutability and GatewayAddressRoutabilityCluster (Experimental) | #5304 | The godoc carries no keyword; the obligations are GEP-5093's, read at the v1.7.0 tag. A Hostname entry asking for a routability the tunnel lacks is unserved, `AddressesAssigned` is reported, and a partly served Gateway stays programmed. Both features are exempt: the tunnel has no IP address and no ClusterIP. The v1.7.0 suite has no test gated on either feature. | GEP-17..GEP-19 in `02-gep-notes.md`; GW-31, GW-87; limitations.md "Address routability". |
+| Gateway address `routability`, the `AddressesAssigned` condition, features GatewayAddressRoutability and GatewayAddressRoutabilityCluster (Experimental) | #5304 | The godoc carries no keyword; the obligations are GEP-5093's, read at the v1.7.0 tag. A Hostname entry asking for a routability the tunnel lacks is unserved, `AddressesAssigned` is reported, and a partly served Gateway stays programmed. Both features are exempt: the tunnel has no IP address and no ClusterIP. The v1.7.0 suite has no test gated on either feature. | GEP-17..GEP-19 in `02-gep-notes.md`; GW-31, GW-87; GW-121 (the lowercase `k8s.io` reservation, rowed with the ExternalAuth rows); limitations.md "Address routability". |
 | BackendTLSPolicy SANs and options, TLSRouteMixedMode marked Standard | #4999, #5412 | Channel labels only; BackendTLSPolicy verdicts stand, TLSRoute is exempt. | No row change. |
 | New conformance tests | (release notes) | GRPCRouteMultipleGateways is skipped for the reason HTTPRouteMultipleGateways is. GatewayNameMaximumLength, HTTPRouteRuleOrder, the provisional HTTPRoutePreserveForeignStatus and GatewayPreserveForeignConditions tests and the provisional retry-with-timeout tests run. GRPCRouteRequestHeaderModifier and the provisional HTTPRouteBackendURLRewrite run, their features claimed; the gRPC test compares status, method, namespace and backend only, so its header assertions are not checked by the suite. BackendTLSPolicyGRPCRoute and BackendTLSPolicyPreserveForeignStatus do not run, because the `BackendTLSPolicy` feature stays unclaimed (limitations.md "Backend mTLS"); BackendTLSPolicyGRPCRoute also calls the gRPC helpers with a nil client, which dials the Gateway address instead of the tunnel client, so claiming the feature would not run it either. BackendTLSPolicyTLSRouteTerminate needs TLSRoute, which is exempt. | `test/conformance/conformance_test.go`. |
+
+## ExternalAuth text
+
+The inventory took its rows from uppercase keywords, and the ExternalAuth godoc states most of its obligations in lowercase, so HR-48, HR-50, HR-53 and HR-65 covered the filter only in part. Every obligation of `HTTPExternalAuthFilter`, `GRPCAuthConfig`, `HTTPAuthConfig` and `ForwardBodyConfig` now has a row, read from the v1.7.1 text, which changed four of them: an empty `allowedResponseHeaders` copies nothing where v1.7.0 copied every header, a list naming a control header MUST be refused and a header the answer's `Connection` names MUST be rejected (both new, uppercase), and a body over `forwardBody.maxSize` is answered 413 where v1.7.0 contradicted itself. A Gateway listener filter reuses the same type, and the proxy runs it with the same code, so these rows cover it too.
+
+| Rows | Verdict | Note |
+| --- | --- | --- |
+| HR-87, HR-89, HR-91, HR-94, HR-100 | MET | Evidence in `rows-HR.md`. |
+| HR-93, HR-95, HR-99 | PARTIAL | `Content-Length: 0` is not sent on every authorization request, and a listed response header the proxy owns is not copied; limitations.md "External authorization". |
+| HR-98 | PARTIAL | Pinned by `TestExternalAuthAdmit_SkipsConnectionNominatedHeaders`, added with these rows; an HTTP/1.1 answer that also asks to close the connection loses its `Connection` names before the check (#1150). |
+| HR-96, HR-97 | GAP | The proxy keeps the v1.7.0 copy-all behaviour for an empty `allowedResponseHeaders`, and the controller does not refuse a list naming a control header. Tracked in #1149. |
+| HR-86, HR-88, HR-90, HR-92 | NA | The GRPC protocol and `forwardBody` are refused and fail closed; HR-88 binds the authorization service. |
+
+The same check over the rest of the v1.6.3 → v1.7.1 diff found two more lowercase obligations, both enforced at admission and MET: BTLS-29 (exactly one of `caCertificateRefs` and `wellKnownCACertificates`) and GW-121 (a `routability` under `k8s.io` is reserved). The other lowercase text it adds is CEL messages, a session-persistence header that binds the client, cookie-name guidance for users carried over from the removed `SessionName` (SH-77), and descriptive restatements of rowed retry, hostname-precedence and listener-filter clauses.
 
 ## Baseline refreshes since v1.5.1
 

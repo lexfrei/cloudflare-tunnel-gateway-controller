@@ -28,6 +28,7 @@ BackendTLSPolicy IS implemented end-to-end: controller `internal/controller/back
 | BTLS-26 | MUST | CTRL | MET | handler.go matchAnyDNSSan via VerifyHostname; proxy_syncer.go `splitSANsByType` Hostname-type SAN forwarded as DNS SAN | To auth on Hostname with SANs set, operator adds it to SubjectAltNames; honoured. |
 | BTLS-27 | MUST | CTRL | MET | handler.go verifyBackendChainAndSANs OR-matches DNS+URI; handler.go errBackendTLSSANMissing on no match | Cert MUST present >=1 matching SAN or handshake fails. |
 | BTLS-28 | MUST | CRD | MET | backendtlspolicy_types.go URI AbsoluteURI; shared_types.go `AbsoluteURI` Pattern requires scheme+ssp | CRD CEL pattern enforces scheme + scheme-specific-part on URI SAN. |
+| BTLS-29 | must (lc) | CRD | MET | vendor backendtlspolicy_types.go `BackendTLSPolicyValidation` (Standard XValidation pair, Experimental `ExactlyOneOf`) | Admission refuses a validation block with both or neither; no controller obligation. |
 | POL-01 | SHOULD | N/A | NA | — | PolicyLabelKey discoverability label is advisory; controller does not set the gateway.networking.k8s.io/policy label (no SH-* leak found). |
 | POL-02 | MUST | CTRL | MET | backendtlspolicy_controller.go `validateCARefs` CA ConfigMap keyed to policy.Namespace; `matchBackendToPolicy` same-namespace target | Policy applies only within its own namespace (Service targetRef carries no Namespace). |
 | POL-03 | SHOULD | CTRL | MET | gatewayAncestorRef (Kind=Gateway) | Gateway used as PolicyAncestorStatus object. |
