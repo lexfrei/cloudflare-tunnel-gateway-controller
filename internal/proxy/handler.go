@@ -1078,7 +1078,13 @@ func (h *Handler) getTransport(host string, protocol BackendProtocol, backendTLS
 		}
 	}
 
-	transport := newTransport(protocol, backendTLS, headerTimeout)
+	var transport http.RoundTripper
+	if protocol == backendProtocolExternalAuth {
+		transport = newExternalAuthTransport(host, backendTLS)
+	} else {
+		transport = newTransport(protocol, backendTLS, headerTimeout)
+	}
+
 	actual, _ := h.transports.LoadOrStore(key, transport)
 
 	if rt, ok := actual.(http.RoundTripper); ok {

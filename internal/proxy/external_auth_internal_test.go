@@ -178,8 +178,8 @@ func TestExternalAuthTransportSurvivesThePrune(t *testing.T) {
 	}))
 
 	for _, key := range []string{
-		transportKey("rule-auth:9000", BackendProtocolHTTP, nil, 0),
-		transportKey("tls-auth:9443", BackendProtocolHTTP, tls.TLS, 0),
+		transportKey("rule-auth:9000", backendProtocolExternalAuth, nil, 0),
+		transportKey("tls-auth:9443", backendProtocolExternalAuth, tls.TLS, 0),
 	} {
 		_, pooled := handler.transports.Load(key)
 		assert.True(t, pooled, key)

@@ -158,7 +158,7 @@ func newExternalAuthFilter(cfg *ExternalAuthConfig, factory TransportFactory, ti
 		prefix:    prefix,
 		rawPrefix: rawPrefix,
 		client: &http.Client{
-			Transport: factory(target.Host, BackendProtocolHTTP, cfg.TLS, 0),
+			Transport: factory(target.Host, backendProtocolExternalAuth, cfg.TLS, 0),
 			CheckRedirect: func(*http.Request, []*http.Request) error {
 				return http.ErrUseLastResponse
 			},
@@ -231,6 +231,8 @@ func (f *externalAuthFilter) ask(req *http.Request) (*externalAuthAnswer, error)
 	ctx, cancel := context.WithTimeout(req.Context(), f.timeout)
 	defer cancel()
 
+	ctx, sentOn := withConnTrace(ctx)
+
 	// The client supplies only the path and query; scheme and host are the
 	// configured service's, so the request cannot be steered elsewhere.
 	//nolint:gosec // G704: see above; the path and query are forwarded because the spec requires it
@@ -262,6 +264,11 @@ func (f *externalAuthFilter) ask(req *http.Request) (*externalAuthAnswer, error)
 		return nil, errors.Wrap(err, "call authorization service")
 	}
 	defer resp.Body.Close()
+
+	err = restoreConnection(resp, sentOn())
+	if err != nil {
+		return nil, err
+	}
 
 	if !headerWithinBounds(resp.Header) {
 		return nil, errExternalAuthAnswer
@@ -401,6 +408,6 @@ func collectExternalAuthTransportKeys(keys map[string]bool, filters []RouteFilte
 			continue
 		}
 
-		keys[transportKey(parsed.Host, BackendProtocolHTTP, auth.TLS, 0)] = true
+		keys[transportKey(parsed.Host, backendProtocolExternalAuth, auth.TLS, 0)] = true
 	}
 }

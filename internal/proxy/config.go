@@ -354,6 +354,8 @@ func isKnownBackendProtocol(p BackendProtocol) bool {
 	switch p {
 	case BackendProtocolHTTP, BackendProtocolH2C:
 		return true
+	case backendProtocolExternalAuth:
+		return false
 	default:
 		return false
 	}
