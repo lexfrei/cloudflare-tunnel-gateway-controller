@@ -467,9 +467,9 @@ func (f *requestMirror) ProcessRequest(req *http.Request) *http.Response {
 		return nil
 	}
 
-	bodyBuf, ok := bufferMirrorBody(req)
+	bodyBuf, ok, failed := bufferMirrorBody(req)
 	if !ok {
-		return nil
+		return failed
 	}
 
 	// Build a template for the mirror leg before returning: the primary handler
@@ -600,50 +600,52 @@ func headerHasToken(header http.Header, name, token string) bool {
 	return false
 }
 
-// bufferMirrorBody reads and buffers the request body for mirroring.
-// Returns the buffered data and true if mirroring should proceed.
-// Returns nil, false if mirroring should be skipped (body too large or read error).
-// The original request body is always restored for the main handler.
-func bufferMirrorBody(req *http.Request) ([]byte, bool) {
+// bufferMirrorBody reads the request body into memory for the mirror and
+// puts it back on req for the backend. The read is bounded by mirrorTimeout
+// and maxMirrorBodySize: a body that takes longer or is larger skips the
+// mirror and goes on to the backend whole, as the primary leg must not wait
+// on a best-effort copy. A body that fails to read ends the request with the
+// returned response, so a cut-off upload never reaches the backend as a
+// shorter body that looks complete.
+func bufferMirrorBody(req *http.Request) ([]byte, bool, *http.Response) {
 	if req.Body == nil || req.Body == http.NoBody {
-		return nil, true
+		return nil, true, nil
 	}
 
-	bodyBuf, err := io.ReadAll(io.LimitReader(req.Body, maxMirrorBodySize+1))
-	if err != nil {
-		slog.Warn("mirror: failed to read request body, skipping mirror", "error", err)
+	ctx, cancel := context.WithTimeout(req.Context(), mirrorTimeout)
+	defer cancel()
 
-		// Restore the body from whatever was buffered so the main handler
-		// still receives the data that was read before the error.
-		if len(bodyBuf) > 0 {
-			req.Body = io.NopCloser(bytes.NewReader(bodyBuf))
-			req.ContentLength = int64(len(bodyBuf))
+	bodyBuf, rest, err := bufferBodyWithin(ctx, req.Body, maxMirrorBodySize)
+
+	switch {
+	case err == nil:
+		req.Body = io.NopCloser(bytes.NewReader(bodyBuf))
+		req.ContentLength = int64(len(bodyBuf))
+
+		return bodyBuf, true, nil
+	case rest != nil:
+		if errors.Is(err, errBodyTooLarge) {
+			slog.Warn("mirror: request body exceeds maximum mirror size, skipping mirror",
+				"max_bytes", maxMirrorBodySize)
+		} else {
+			// Debug: a client that uploads slowly is ordinary, and many of them
+			// must not flood the log.
+			slog.Debug("mirror: request body not received within the mirror budget, skipping mirror",
+				"budget", mirrorTimeout)
 		}
 
-		return nil, false
+		// The reassembled body yields exactly the client's bytes, so a
+		// declared length still holds and the backend gets it.
+		req.Body = rest
+
+		return nil, false, nil
+	default:
+		if req.Context().Err() == nil {
+			slog.Debug("mirror: failed to read request body, ending the request", "error", err)
+		}
+
+		return nil, false, plainResponse(http.StatusBadRequest, "request body could not be read\n")
 	}
-
-	if int64(len(bodyBuf)) > maxMirrorBodySize {
-		slog.Warn("mirror: request body exceeds maximum mirror size, skipping mirror",
-			"max_bytes", maxMirrorBodySize)
-
-		// Restore the original body so the main handler still works.
-		// Set ContentLength to -1 (unknown) so the reverse proxy falls back
-		// to chunked transfer encoding instead of trusting the original
-		// ContentLength which no longer matches the reassembled body.
-		req.Body = io.NopCloser(io.MultiReader(
-			bytes.NewReader(bodyBuf),
-			req.Body,
-		))
-		req.ContentLength = -1
-
-		return nil, false
-	}
-
-	req.Body = io.NopCloser(bytes.NewReader(bodyBuf))
-	req.ContentLength = int64(len(bodyBuf))
-
-	return bodyBuf, true
 }
 
 func (f *requestMirror) ProcessResponse(_ *http.Response) {}

@@ -901,13 +901,14 @@ func TestURLRewriter_HostnameDoesNotCorruptRequest(t *testing.T) {
 	assert.Equal(t, rewrittenHost, req.Host)
 }
 
-func TestRequestMirror_BodyReadError_RestoresPartialBody(t *testing.T) {
+// TestRequestMirror_BodyReadError_EndsTheRequest pins that a body whose read
+// fails ends the request with 400 instead of reaching the backend as the part
+// that was read.
+func TestRequestMirror_BodyReadError_EndsTheRequest(t *testing.T) {
 	t.Parallel()
 
-	// Create a reader that returns data then errors.
-	partialData := "partial-data"
 	failingBody := io.NopCloser(io.MultiReader(
-		strings.NewReader(partialData),
+		strings.NewReader("partial-data"),
 		&errorReader{err: io.ErrUnexpectedEOF},
 	))
 
@@ -915,21 +916,14 @@ func TestRequestMirror_BodyReadError_RestoresPartialBody(t *testing.T) {
 
 	filter := proxy.NewRequestMirror("http://mirror-backend:8080", nil, nil, proxy.BackendProtocolHTTP, nil)
 	resp := filter.ProcessRequest(req)
+	require.NotNil(t, resp)
 
-	if resp != nil {
-		defer resp.Body.Close()
-	}
+	defer resp.Body.Close()
 
-	assert.Nil(t, resp, "mirror should not short-circuit on body read error")
-
-	// The partial body data should be restored for the main handler.
-	restoredBody, err := io.ReadAll(req.Body)
-	require.NoError(t, err)
-	assert.Contains(t, string(restoredBody), partialData,
-		"partial body data should be restored after read error")
+	assert.Equal(t, http.StatusBadRequest, resp.StatusCode)
 }
 
-func TestRequestMirror_OversizeBody_SetsUnknownContentLength(t *testing.T) {
+func TestRequestMirror_OversizeBody_KeepsTheDeclaredLength(t *testing.T) {
 	t.Parallel()
 
 	// Create a body larger than maxMirrorBodySize (1 MiB).
@@ -948,13 +942,12 @@ func TestRequestMirror_OversizeBody_SetsUnknownContentLength(t *testing.T) {
 	}
 
 	assert.Nil(t, resp, "mirror should not short-circuit on oversize body")
-	assert.Equal(t, int64(-1), req.ContentLength,
-		"ContentLength should be -1 (unknown) for reassembled oversize body")
+	assert.Equal(t, int64(len(oversizeBody)), req.ContentLength,
+		"the reassembled body is the client's, so its declared length still holds")
 
-	// Verify the body is still readable.
 	restoredBody, err := io.ReadAll(req.Body)
 	require.NoError(t, err)
-	assert.NotEmpty(t, restoredBody, "body should still be readable after oversize skip")
+	assert.Equal(t, oversizeBody, string(restoredBody))
 }
 
 // errorReader is a reader that always returns the specified error.
