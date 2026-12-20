@@ -53,6 +53,30 @@ func TestExternalAuthAdmit_SkipsOwnedHeaders(t *testing.T) {
 	}
 }
 
+// TestExternalAuthAdmit_SkipsConnectionNominatedHeaders pins that a header the
+// answer's own Connection header names is not copied, even when the allow list
+// names it.
+func TestExternalAuthAdmit_SkipsConnectionNominatedHeaders(t *testing.T) {
+	t.Parallel()
+
+	for _, allowList := range []map[string]bool{nil, {"X-Hop": true, "X-User": true}} {
+		filter := &externalAuthFilter{allowedResponse: allowList}
+		answer := http.Header{
+			"Connection": {"x-hop"},
+			"X-Hop":      {"from-auth"},
+			"X-User":     {"alice"},
+		}
+
+		req := httptest.NewRequestWithContext(context.Background(), http.MethodGet, "http://app.example.com/", nil)
+		filter.admit(req, answer)
+
+		assert.Empty(t, req.Header.Values("X-Hop"))
+		// An empty allow list still copies everything here; v1.7.1 asks for
+		// nothing (#1149), so this nil-case assertion flips with that fix.
+		assert.Equal(t, "alice", req.Header.Get("X-User"))
+	}
+}
+
 // TestExternalAuth_SlowServiceTimesOut covers an authorization service that
 // never answers: the call ends at the filter's timeout and denies.
 func TestExternalAuth_SlowServiceTimesOut(t *testing.T) {
