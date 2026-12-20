@@ -313,7 +313,7 @@ func TestRetry_StreamingSurvivesRequestTimeout(t *testing.T) {
 
 	rec := serve(retryHandler(t, sseBackend(t).URL,
 		&proxy.RouteRetry{Codes: []int{500}, Attempts: 1},
-		&proxy.RouteTimeouts{Request: 200 * time.Millisecond},
+		&proxy.RouteTimeouts{Request: sseRequestBudget},
 	), http.MethodGet, "")
 
 	assert.Equal(t, http.StatusOK, rec.Code)
@@ -334,7 +334,10 @@ func TestRetry_TunnelMode(t *testing.T) {
 		// over: 0 when the edge closed the stream with the headers, -1 when it
 		// left the stream open.
 		contentLength *int64
-		check         func(t *testing.T, fake *fakeCloudflaredRespWriter)
+		// timeouts is left nil where the request budget is not what the case
+		// is about, so a slow scheduler cannot turn its 200 into a 504.
+		timeouts *proxy.RouteTimeouts
+		check    func(t *testing.T, fake *fakeCloudflaredRespWriter)
 	}{
 		{
 			name: "retried response reaches the writer",
@@ -405,6 +408,7 @@ func TestRetry_TunnelMode(t *testing.T) {
 
 				return sseBackend(t).URL
 			},
+			timeouts: &proxy.RouteTimeouts{Request: sseRequestBudget},
 			check: func(t *testing.T, fake *fakeCloudflaredRespWriter) {
 				t.Helper()
 				assert.Equal(t, http.StatusOK, fake.Status())
@@ -422,7 +426,7 @@ func TestRetry_TunnelMode(t *testing.T) {
 
 			handler := retryHandler(t, tt.backend(t),
 				&proxy.RouteRetry{Codes: []int{500}, Attempts: 1},
-				&proxy.RouteTimeouts{Request: 200 * time.Millisecond},
+				tt.timeouts,
 			)
 
 			fake := newFakeCloudflaredRespWriter()
@@ -446,8 +450,13 @@ func TestRetry_TunnelMode(t *testing.T) {
 
 const sseFrames = 3
 
-// sseBackend flushes headers at once, then emits sseFrames events 200ms apart,
-// so the body outlives a 200ms request timeout.
+// sseRequestBudget is the request timeout the streaming cases run under. The
+// response headers must arrive within it, so it is far above what one
+// starved CPU needs for that; the body outlives it however slow the host is.
+const sseRequestBudget = time.Second
+
+// sseBackend flushes headers at once, then emits sseFrames events, the last
+// one half a budget after sseRequestBudget has run out.
 func sseBackend(t *testing.T) *httptest.Server {
 	t.Helper()
 
@@ -459,9 +468,12 @@ func sseBackend(t *testing.T) *httptest.Server {
 		flusher.Flush()
 
 		for idx := range sseFrames {
+			if idx > 0 {
+				time.Sleep(sseRequestBudget * 3 / (2 * (sseFrames - 1)))
+			}
+
 			fmt.Fprintf(writer, "data: event-%d\n\n", idx)
 			flusher.Flush()
-			time.Sleep(200 * time.Millisecond)
 		}
 	}))
 	t.Cleanup(backend.Close)
