@@ -601,8 +601,8 @@ func convertFilter(
 
 // convertExternalAuthRuleFilter converts a rule-level ExternalAuth filter, or
 // fails the rule closed with a diagnostic when the proxy cannot run it as
-// written: a protocol or body forwarding it does not implement, a backendRef
-// that is not a Service with a port, or a cross-namespace reference no
+// written: anything routebinding.UnsupportedExternalAuth refuses, an
+// unpoliced TLS Service port, or a cross-namespace reference no
 // ReferenceGrant permits. A missing Service is not detected here; the call
 // then fails at request time, which denies.
 func convertExternalAuthRuleFilter(

@@ -83,6 +83,13 @@ func TestConvertHTTPRoutes_ExternalAuthThatCannotRunFailsClosed(t *testing.T) {
 			target: proxy.DiagnosticAccepted, reason: gatewayv1.RouteReasonUnsupportedValue,
 		},
 		{
+			name: "control header in allowedResponseHeaders",
+			mutate: func(auth *gatewayv1.HTTPExternalAuthFilter) {
+				auth.HTTPAuthConfig = &gatewayv1.HTTPAuthConfig{AllowedResponseHeaders: []string{"X-User", "transfer-encoding"}}
+			},
+			target: proxy.DiagnosticAccepted, reason: gatewayv1.RouteReasonUnsupportedValue,
+		},
+		{
 			name: "not a Service",
 			mutate: func(auth *gatewayv1.HTTPExternalAuthFilter) {
 				auth.BackendRef.Group = new(gatewayv1.Group("example.com"))

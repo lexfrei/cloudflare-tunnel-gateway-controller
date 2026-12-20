@@ -2,6 +2,7 @@ package routebinding
 
 import (
 	"context"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -246,6 +247,45 @@ func TestValidateBinding_ClaimsDecideOverStatus(t *testing.T) {
 			result, err := NewValidator(setupFakeClient()).WithExclusiveGateways(tt.exclusive).ValidateBinding(context.Background(), tt.gateway, route)
 			require.NoError(t, err)
 			assert.Equal(t, tt.accepted, result.Accepted)
+		})
+	}
+}
+
+// TestUnsupportedExternalAuth_ControlResponseHeaders pins the HTTPAuthConfig
+// rule that configuration listing a control header in allowedResponseHeaders
+// is rejected, whatever the case of the name.
+func TestUnsupportedExternalAuth_ControlResponseHeaders(t *testing.T) {
+	t.Parallel()
+
+	withResponseHeaders := func(names ...string) *gatewayv1.HTTPExternalAuthFilter {
+		auth := servableAuth()
+		auth.HTTPAuthConfig = &gatewayv1.HTTPAuthConfig{AllowedResponseHeaders: names}
+
+		return auth
+	}
+
+	for _, name := range []string{
+		"Content-Length", "transfer-encoding", "TE", "te", "CONNECTION", "Keep-Alive", "upgrade",
+		"Proxy-Connection", "trailer", "HTTP2-Settings", "expect", "Host", "authority", ":authority",
+		":AUTHORITY", "Proxy-Authenticate", "proxy-authorization",
+	} {
+		t.Run("rejects "+name, func(t *testing.T) {
+			t.Parallel()
+
+			refusal := UnsupportedExternalAuth(withResponseHeaders("X-User", name))
+			require.NotNil(t, refusal)
+			assert.Equal(t, ExternalAuthRefusalAccepted, refusal.Target)
+			assert.Equal(t, gatewayv1.RouteReasonUnsupportedValue, refusal.Reason)
+			assert.Contains(t, refusal.Detail, name)
+			assert.NotEmpty(t, UnsupportedListenerFilter(authFilters(withResponseHeaders(name))))
+		})
+	}
+
+	for _, names := range [][]string{nil, {}, {"X-User", "X-Auth-Groups"}, {"Authorization"}, {"Hostname"}, {"Content-Type"}} {
+		t.Run("accepts "+strings.Join(names, ","), func(t *testing.T) {
+			t.Parallel()
+
+			assert.Nil(t, UnsupportedExternalAuth(withResponseHeaders(names...)))
 		})
 	}
 }
