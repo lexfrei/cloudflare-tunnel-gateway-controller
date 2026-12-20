@@ -5,7 +5,7 @@ go 1.27.5
 require (
 	cel.dev/cel-go v0.33.4
 	github.com/cloudflare/cloudflare-go/v7 v7.16.0
-	github.com/cloudflare/cloudflared v0.0.0-20261203143229-735442ba3f83 // decorative, see replace + FIXME(#610) below
+	github.com/cloudflare/cloudflared v0.0.0-20261217131526-73fc76dfd2d2 // decorative, see replace + FIXME(#610) below
 	github.com/cockroachdb/errors v1.14.0
 	github.com/go-logr/logr v1.4.4
 	github.com/google/uuid v1.6.0
@@ -115,7 +115,7 @@ require (
 	github.com/power-devops/perfstat v0.0.0-20240221224432-82ca36839d55 // indirect
 	github.com/prometheus/common v0.72.0 // indirect
 	github.com/prometheus/procfs v0.22.0 // indirect
-	github.com/quic-go/quic-go v0.59.1 // indirect; decorative, see replace + FIXME(#610) below
+	github.com/quic-go/quic-go v0.66.0 // indirect; decorative, see replace + FIXME(#610) below
 	github.com/rogpeppe/go-internal v1.14.1 // indirect
 	github.com/russross/blackfriday/v2 v2.1.0 // indirect
 	github.com/sagikazarmark/locafero v0.12.0 // indirect
@@ -174,7 +174,7 @@ require (
 // can't repoint this pin to an arbitrary newer commit on its own; the require
 // line above still gets Renovate PRs, and those are the intended signal that a
 // rebase is due, not something to merge as-is.
-replace github.com/cloudflare/cloudflared => github.com/lexfrei/cloudflared v0.0.0-20261212143525-5748590b1f76
+replace github.com/cloudflare/cloudflared => github.com/lexfrei/cloudflared v0.0.0-20261219235421-14552cee4223
 
 // This pin mirrors cloudflared's own replace line verbatim and only ever moves
 // together with the fork rebase above - never repoint it alone.
@@ -184,4 +184,4 @@ replace github.com/cloudflare/cloudflared => github.com/lexfrei/cloudflared v0.0
 // the require line above has no effect, and a bump of this replace target does
 // take effect and can silently undo a deliberate pin like the one this line
 // carries right now - read the PR by hand every time either one shows up.
-replace github.com/quic-go/quic-go => github.com/chungthuang/quic-go v0.45.1-0.20260529212404-a9fddf436fc4
+replace github.com/quic-go/quic-go => github.com/cloudflare/quic-go v0.0.0-20261201204347-3d60640f24e2

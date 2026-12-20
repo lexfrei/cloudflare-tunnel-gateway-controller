@@ -36,6 +36,18 @@ func TestParseTunnelToken_WithEndpoint(t *testing.T) {
 	assert.Equal(t, "us", token.Endpoint)
 }
 
+func TestParseTunnelToken_EndpointLowercased(t *testing.T) {
+	t.Parallel()
+
+	tokenJSON := `{"a":"abc123","s":"c2VjcmV0","t":"550e8400-e29b-41d4-a716-446655440000","e":"FED"}`
+	encoded := base64.StdEncoding.EncodeToString([]byte(tokenJSON))
+
+	token, err := tunnel.ParseTunnelToken(encoded)
+
+	require.NoError(t, err)
+	assert.Equal(t, "fed", token.Endpoint)
+}
+
 func TestParseTunnelToken_EmptyString(t *testing.T) {
 	t.Parallel()
 

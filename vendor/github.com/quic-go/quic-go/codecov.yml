@@ -1,3 +1,7 @@
+codecov:
+  notify:
+    # Notifications are sent by the last job in unit.yml.
+    manual_trigger: true
 coverage:
   round: nearest
   ignore:
@@ -8,7 +12,6 @@ coverage:
     - internal/mocks/
     - internal/utils/linkedlist/linkedlist.go
     - internal/testdata
-    - internal/synctest
     - testutils/
     - fuzzing/
     - metrics/
@@ -17,3 +20,8 @@ coverage:
       default:
         threshold: 0.5
     patch: false
+flags:
+  clusterfuzz-lite-batch:
+    joined: false
+  clusterfuzz:
+    joined: false

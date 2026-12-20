@@ -1089,7 +1089,7 @@ func (o testOrchestrator) GetOriginProxy() (connection.OriginProxy, error) {
 type testControlStreamHandler struct{}
 
 func (testControlStreamHandler) ServeControlStream(
-	context.Context, io.ReadWriteCloser, *pogs.ConnectionOptions, connection.TunnelConfigJSONGetter,
+	context.Context, io.ReadWriteCloser, *pogs.ConnectionOptions, connection.TunnelConfigJSONGetter, connection.TLSInfo,
 ) error {
 	return nil
 }

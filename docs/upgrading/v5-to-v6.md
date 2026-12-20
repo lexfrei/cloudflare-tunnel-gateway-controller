@@ -149,6 +149,16 @@ kubectl get namespaces --label-columns cf.k8s.lex.la/hostname-suffix
 
 The admission policy checks every Gateway and ListenerSet in a policed namespace, including those of other Gateway implementations, so the list above includes them. Give every such namespace a suffix label that covers its listener hostnames, or exclude it with `hostnameOwnershipPolicy.namespaceSelector`, or set `hostnameOwnershipPolicy.admissionPolicy: false` to keep only the controller-side check. With a custom `hostnameOwnershipPolicy.labelKey`, use that key in the second command.
 
+## Breaking: the proxy can need the Cloudflare Tunnel API before it connects
+
+The proxy embeds cloudflared 2026.12.2, which can fetch the edge's root certificates and server names from the Cloudflare Tunnel API before it opens any tunnel connection. Cloudflare turns this on per account, so whether a pod makes the request depends on the account, not on the chart. v5 never contacted the API at startup. A pod that cannot reach it never connects: it stays `NotReady` and logs cloudflared's `Bootstrap request failed; retrying` on every attempt.
+
+Affected: proxy pods whose egress is narrowed, by `proxy.networkPolicy.egressRestricted` or by a policy or firewall of your own. Allow HTTPS on 443 to `api.cftunnel.com`, or `api.fed.cftunnel.com` for a FedRAMP tunnel. The chart's rule already covers `api.cftunnel.com`; [Troubleshooting](../operations/troubleshooting.md#proxy-pod-stuck-notready-after-a-restart) tells the log's error cases apart and covers a FedRAMP tunnel on IPv6.
+
+## Breaking: the tunnel needs TLS 1.3 to the edge
+
+The proxy now connects to the Cloudflare edge over TLS 1.3 only, as cloudflared 2026.12.2 does; v5 also accepted TLS 1.2. QUIC always runs TLS 1.3, so this changes only the `http2` transport, and the edge itself accepts TLS 1.3. A pod whose egress passes through a TLS-inspecting proxy or firewall that cannot negotiate TLS 1.3 fails the handshake, logs the error and stays `NotReady`. Let that device pass TLS 1.3 to the edge, or exempt the edge from inspection.
+
 ## Behaviour change: shadowed routes are reported per port and scheme
 
 Shadowing is computed per port and scheme. Two routes with the same match on listeners of different ports, or on an `HTTP` and an `HTTPS` listener, no longer shadow each other. A route that loses its match on one port it is reached on is reported `RouteShadowed` even while it still serves another, and the message names that port.
@@ -209,7 +219,7 @@ A config push the proxy refuses because it already holds a newer config is logge
 
 ## Behaviour change: a tunnel connection refused at the limit is not retried
 
-The proxy embeds cloudflared 2026.12.0, which no longer retries a tunnel connection the edge refuses because the tunnel has reached its connection limit. Each proxy pod opens 4 connections. A pod that starts on a tunnel close to the limit registers its first connection, turns `Ready`, and runs short of the rest until it restarts; v5 kept retrying them until the limit freed. A running pod refused on reconnect also stays one connection short. A pod whose connections all end this way exits, and Kubernetes restarts it.
+The proxy embeds cloudflared 2026.12.2, which no longer retries a tunnel connection the edge refuses because the tunnel has reached its connection limit. Each proxy pod opens 4 connections. A pod that starts on a tunnel close to the limit registers its first connection, turns `Ready`, and runs short of the rest until it restarts; v5 kept retrying them until the limit freed. A running pod refused on reconnect also stays one connection short. A pod whose connections all end this way exits, and Kubernetes restarts it.
 
 Affected: tunnels whose connectors run close to the limit, for example with a high `proxy.replicas` or a GatewayConfig's `spec.autoscaling.maxReplicas`, or with other connectors on the same token. [Troubleshooting](../operations/troubleshooting.md#proxy-pod-ready-but-running-on-fewer-tunnel-connections) shows how to spot such a pod and what to change.
 
@@ -263,6 +273,8 @@ Each data plane converges once both sides run v6. Avoid route and Gateway change
 - More `502` and `504` answers on routes with `retry`: a reset or a backend timeout that v5 retried.
 - `500` answers from a rule whose `timeouts` or `retry` value is unusable: the rule is dropped.
 - Proxy pods whose `cloudflared_tunnel_ha_connections` stays below 4: connections refused at the tunnel's connection limit.
+- Proxy pods that stay `NotReady` with cloudflared's `Bootstrap request failed; retrying` in their logs: the Cloudflare Tunnel API is out of reach.
+- Proxy pods that stay `NotReady` with TLS handshake errors in their logs: TLS 1.3 to the edge is blocked.
 - A different backend answering a hostname that several routes serve: the route that declared the more specific hostname now wins.
 
 ## What does not change

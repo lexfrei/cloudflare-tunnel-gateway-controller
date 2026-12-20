@@ -128,14 +128,15 @@ func (r retrySafeRegisterer) MustRegister(collectors ...prometheus.Collector) {
 // observes), cloudflared reconnects each HA connection on its own, except one
 // whose re-registration the edge refuses with RateLimitExceeded: that
 // connection is stopped for good. If StartTunnel still returns an error after
-// OnConnected has already fired once, every HA connection has ended that way
-// (true while the support_regionalization feature stays off, as it is here),
-// which is a different failure than "never got up in the first place" and is
-// returned unchanged here. Retrying it silently would be actively worse than
-// the previous exit(1): proxy.Router's tunnel-connected readiness gate is a
-// one-way latch (see its doc comment) that never flips back to NotReady, so a
-// pod stuck in this state would keep reporting Ready while unable to serve any
-// traffic.
+// OnConnected has already fired once, either every HA connection has ended
+// that way or, with the support_tunnel_bootstrap feature on, cloudflared
+// restarted the connections after an account region change and the first
+// one of the new group failed. Either is a different failure than "never got
+// up in the first place" and is returned unchanged here. Retrying it
+// silently would be actively worse than the previous exit(1):
+// proxy.Router's tunnel-connected readiness gate is a one-way latch (see its
+// doc comment) that never flips back to NotReady, so a pod stuck in this
+// state would keep reporting Ready while unable to serve any traffic.
 //
 // A non-retryable failure (see errNonRetryableStart) also returns
 // immediately -- retrying a deterministic misconfiguration never succeeds.
