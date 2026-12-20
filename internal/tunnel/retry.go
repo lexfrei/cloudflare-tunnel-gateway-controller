@@ -32,6 +32,13 @@ const (
 // cloudflared's error text (which is not a stable contract across vendor
 // bumps) and returns immediately rather than backing off.
 //
+// Nothing supervisor.StartTunnelDaemon returns is marked. Its
+// constructor reports a configuration it rejects and an edge it cannot
+// resolve with no type to tell them apart, and only the edge depends on
+// anything outside this package: the supervisor configuration is fixed by
+// buildTunnelConfig, so TestBuildTunnelConfig_SupervisorAcceptsConfig guards
+// it in CI instead.
+//
 // Deliberately NOT covered: a well-formed tunnel token that the Cloudflare
 // edge rejects (revoked, deleted tunnel, wrong secret) rather than a token
 // that fails to parse. cloudflared marks that rejection Permanent
