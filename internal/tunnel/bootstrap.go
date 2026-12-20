@@ -146,6 +146,10 @@ func ParseTunnelToken(tokenStr string) (*Token, error) {
 		return nil, errMissingSecret
 	}
 
+	// cloudflared lowercases the endpoint when it decodes a token itself and
+	// compares it to the lowercase FedRAMP name.
+	token.Endpoint = strings.ToLower(token.Endpoint)
+
 	return &token, nil
 }
 
