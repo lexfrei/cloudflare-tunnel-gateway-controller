@@ -187,7 +187,9 @@ func TestRouteExternalAuth_AllowAndDeny(t *testing.T) {
 
 	allowed := backendRule(nil, backend.server.URL)
 	allowed.Matches = []proxy.RouteMatch{{Path: &proxy.PathMatch{Type: proxy.PathMatchPathPrefix, Value: "/open"}}}
-	allowed.Filters = []proxy.RouteFilter{externalAuth(allow.server.URL)}
+	allowFilter := externalAuth(allow.server.URL)
+	allowFilter.ExternalAuth.AllowedResponseHeaders = []string{"X-User"}
+	allowed.Filters = []proxy.RouteFilter{allowFilter}
 
 	denied := backendRule(nil, backend.server.URL)
 	denied.Filters = []proxy.RouteFilter{externalAuth(deny.server.URL)}
