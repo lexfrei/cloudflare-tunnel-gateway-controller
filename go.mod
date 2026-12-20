@@ -3,7 +3,7 @@ module github.com/lexfrei/cloudflare-tunnel-gateway-controller
 go 1.27.5
 
 require (
-	cel.dev/cel-go v0.33.4
+	cel.dev/cel-go v0.33.5
 	github.com/cloudflare/cloudflare-go/v7 v7.16.0
 	github.com/cloudflare/cloudflared v0.0.0-20261217131526-73fc76dfd2d2 // decorative, see replace + FIXME(#610) below
 	github.com/cockroachdb/errors v1.14.0
@@ -33,7 +33,7 @@ require (
 	k8s.io/utils v0.0.0-20261209134722-0fdc4ec4e9cd
 	sigs.k8s.io/controller-runtime v0.25.3
 	sigs.k8s.io/gateway-api v1.7.1
-	sigs.k8s.io/gateway-api-conformance-images v0.3.0
+	sigs.k8s.io/gateway-api-conformance-images v0.4.0
 	sigs.k8s.io/gateway-api/conformance v1.7.1
 	sigs.k8s.io/mcs-api v0.5.2
 	sigs.k8s.io/yaml v1.6.0
