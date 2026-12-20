@@ -99,4 +99,4 @@ The proxy forwards the client's `Authorization` header, and any header you allow
 
 A proxy older than this feature does not know the filter type and answers 500 for a rule that carries it, so while a rollout replaces such proxy pods the rule is never served without the filter. The same holds for a route behind a filtered listener: an older proxy answers it with 500.
 
-A v6.0.0 proxy still copies every header of an allowing answer when `http.allowedResponseHeaders` is empty, so a filter with an empty list copies none only once the proxy pods run the current version; the order in which the controller and the proxy roll does not matter. See [Upgrading from v6.0.0](../upgrading/v6.0.0-to-v6.0.1.md).
+A v6.0 proxy still copies every header of an allowing answer when `http.allowedResponseHeaders` is empty, so a filter with an empty list copies none only once the proxy pods run the current version; the order in which the controller and the proxy roll does not matter. See [Upgrading from v6.0 to v6.1](../upgrading/v6.0-to-v6.1.md#externalauth-follows-the-gateway-api-v171-text).
