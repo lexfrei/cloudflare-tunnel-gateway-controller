@@ -215,52 +215,80 @@ refactor to sprig `keys` would silently drop it.)
 
 
 {{/*
-Controller egress rule for the OTLP collector in controller.tracing.endpoint,
-rendered only while tracing is on and the endpoint names an in-cluster Service
-with an explicit port, read from the host:port the binary dials: the URL host
-for a scheme with one, and the target of a dns:/// or passthrough:/// URL
-without one. Outside http(s) only a plain, unrooted host:port, with an
-optional plain path after a host, counts. A single label is a Service in the release namespace,
-and <service>.<namespace> (optionally followed by .svc and the cluster domain)
-is one in <namespace>, as the pod's DNS search path resolves those names. The
-rule admits that namespace on the endpoint's port. NetworkPolicy matches the
-port the collector pod listens on, so a Service that maps the port elsewhere
-needs the same number on both sides. Any other endpoint (loopback, an outside
-host, an IP address, no port or one out of range) gets no rule; an outside collector is reached
-through the API rule when it listens on 443, or through a NetworkPolicy of the
-operator's own.
+Controller egress rule for the OTLP collector in controller.tracing.endpoint.
+It is rendered only while tracing is on and the endpoint is one the controller
+dials at an in-cluster Service: the host:port of a bare value, the host:port
+after any scheme:// (userinfo, path, query and fragment are not dialed, but
+url.Parse refuses a control character or a bad escape outside the query), or
+the target of dns:/// or passthrough:///. The host must name a Service as the
+pod's ClusterFirst DNS resolves it: <service> (the release namespace),
+<service>.<namespace>, <service>.<namespace>.svc, or that followed by the
+cluster domain, which is also the only rooted form. The cluster domain is
+controller.clusterDomain; when that is unset the chart cannot see the domain
+the binary detects, so any tail of DNS labels is taken as it. Service and
+namespace are RFC 1123 labels, and an all-digit name is refused, as Go's
+resolver refuses it before any lookup. A single-label host named after a gRPC
+resolver (dns, passthrough, unix, unix-abstract) counts only inside a dns:///
+or passthrough:/// target, since anywhere else gRPC reads it as that scheme,
+and a passthrough:/// target of exactly unix:<port> is dialed as a Unix
+socket. The rule admits that namespace on the endpoint's port; NetworkPolicy
+matches the port the collector pod listens on, so a Service that maps the port
+elsewhere needs the same number on both sides.
+Where the check cannot tell whether the binary dials a value (a resolver
+target with a suffix) it renders no rule: a missing rule shows up as export
+warnings in the controller log, a wrong one shows up nowhere. Anything else
+(loopback, an IP address, an outside host, no port, a Unix socket, a value the
+binary rejects at startup) gets no rule either.
 */}}
 {{- define "cf-tunnel-gw-ctrl.tracingCollectorEgress" -}}
-{{- $tracing := (.Values.controller | default dict).tracing | default dict -}}
+{{- $controller := .Values.controller | default dict -}}
+{{- $tracing := $controller.tracing | default dict -}}
 {{- $endpoint := printf "%v" ($tracing.endpoint | default "") -}}
-{{- $hostPort := $endpoint | splitList "/" | first -}}
-{{- if regexMatch "^[A-Za-z][A-Za-z0-9+.-]*://" $endpoint -}}
-{{- $parts := regexSplit "://" $endpoint 2 -}}
-{{- $scheme := index $parts 0 | lower -}}
-{{- $target := index $parts 1 -}}
-{{- $hostPort = "" -}}
-{{- if has $scheme (list "http" "https") -}}
-{{- $hostPort = $target | splitList "/" | first -}}
-{{- else if regexMatch "^/[A-Za-z0-9.-]*[A-Za-z0-9-]:[0-9]+$" $target -}}
-{{- if has $scheme (list "dns" "passthrough") -}}
-{{- $hostPort = trimPrefix "/" $target -}}
+{{- $target := $endpoint -}}
+{{- $resolverTarget := false -}}
+{{- $passthrough := false -}}
+{{- if contains "://" $endpoint -}}
+{{- $target = "" -}}
+{{- $scheme := regexFind "^[A-Za-z][A-Za-z0-9+.-]*://" $endpoint -}}
+{{- $rest := trimPrefix $scheme $endpoint -}}
+{{- $authority := regexReplaceAll "[/?#].*$" $rest "" -}}
+{{- $suffix := trimPrefix $authority $rest -}}
+{{- if and $scheme $authority -}}
+{{- if regexMatch "^(([A-Za-z0-9._~!$&'()*+,;=:@-]|%[0-9A-Fa-f]{2})*@)?[^@]*$" $authority -}}
+{{- $path := regexReplaceAll "[?#].*$" $suffix "" -}}
+{{- $fragment := regexReplaceAll "^[^#]*#?" $suffix "" -}}
+{{- $escaped := "^([^%]|%[0-9A-Fa-f]{2})*$" -}}
+{{- if and (not (regexMatch "[\\x00-\\x1f\\x7f]" $endpoint)) (regexMatch $escaped $path) (regexMatch $escaped $fragment) -}}
+{{- $target = regexReplaceAll "^.*@" $authority "" -}}
 {{- end -}}
-{{- else if regexMatch "^[A-Za-z0-9.-]*[A-Za-z0-9-]:[0-9]+(/[A-Za-z0-9._~/-]*)?$" $target -}}
-{{- $hostPort = $target | splitList "/" | first -}}
+{{- end -}}
+{{- else if has (lower $scheme) (list "dns://" "passthrough://") -}}
+{{- $target = trimPrefix "/" $suffix -}}
+{{- $resolverTarget = true -}}
+{{- $passthrough = eq (lower $scheme) "passthrough://" -}}
 {{- end -}}
 {{- end -}}
-{{- if and $tracing.enabled (regexMatch "^[^:\\[\\]]+:[0-9]+$" $hostPort) -}}
-{{- $host := index (splitList ":" $hostPort) 0 | trimSuffix "." -}}
-{{- $labels := splitList "." $host -}}
+{{- if and $tracing.enabled (regexMatch "^[^:]+:[0-9]+$" $target) -}}
+{{- $hostPort := splitList ":" $target -}}
+{{- $host := index $hostPort 0 | lower -}}
+{{- $port := index $hostPort 1 | atoi -}}
+{{- $rooted := hasSuffix "." $host -}}
+{{- $labels := splitList "." (trimSuffix "." $host) -}}
+{{- $clusterDomain := $controller.clusterDomain | default "" | lower | trimSuffix "." -}}
 {{- $namespace := "" -}}
+{{- if and (regexMatch "^[a-z0-9]([-a-z0-9]{0,61}[a-z0-9])?$" (first $labels)) (regexMatch "[a-z-]" $host) -}}
 {{- if eq (len $labels) 1 -}}
-{{- if ne $host "localhost" -}}
+{{- if not (or $rooted (eq $host "localhost") (and (not $resolverTarget) (has $host (list "dns" "passthrough" "unix" "unix-abstract"))) (and $passthrough (eq (index $hostPort 0) "unix"))) -}}
 {{- $namespace = $.Release.Namespace -}}
 {{- end -}}
-{{- else if or (eq (len $labels) 2) (eq (index $labels 2) "svc") -}}
+{{- else if regexMatch "^[a-z0-9]([-a-z0-9]{0,61}[a-z0-9])?$" (index $labels 1) -}}
+{{- $zone := rest (rest $labels) | join "." -}}
+{{- $fullZone := ternary (eq $zone (printf "svc.%s" $clusterDomain)) (regexMatch "^svc(\\.[a-z0-9_]([-a-z0-9_]{0,61}[a-z0-9_])?)+$" $zone) (ne $clusterDomain "") -}}
+{{- if or $fullZone (and (not $rooted) (has $zone (list "" "svc"))) -}}
 {{- $namespace = index $labels 1 -}}
 {{- end -}}
-{{- $port := index (splitList ":" $hostPort) 1 | atoi -}}
+{{- end -}}
+{{- end -}}
 {{- if and $namespace (ge $port 1) (le $port 65535) -}}
 - to:
     - namespaceSelector:

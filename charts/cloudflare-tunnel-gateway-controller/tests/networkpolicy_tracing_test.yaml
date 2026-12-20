@@ -1,0 +1,2183 @@
+# One row per endpoint value: the controller NetworkPolicy gets an egress
+# rule for the collector exactly when the controller binary dials that value at
+# an in-cluster Service the chart can map to a namespace. Baseline egress has
+# five rules; a collector rule makes six.
+suite: test networkpolicy tracing collector egress
+templates:
+  - networkpolicy.yaml
+release:
+  namespace: tunnel-system
+tests:
+  - it: "'': no rule (empty endpoint defers to OTLP defaults on loopback)"
+    set:
+      networkPolicy:
+        enabled: true
+      controller:
+        tracing:
+          enabled: true
+          endpoint: ""
+    asserts:
+      - lengthEqual:
+          path: spec.egress
+          count: 5
+
+  - it: "'otel-collector:4317': rule for tunnel-system/4317 (single label: release namespace)"
+    set:
+      networkPolicy:
+        enabled: true
+      controller:
+        tracing:
+          enabled: true
+          endpoint: "otel-collector:4317"
+    asserts:
+      - lengthEqual:
+          path: spec.egress
+          count: 6
+      - contains:
+          path: spec.egress
+          content:
+            to:
+              - namespaceSelector:
+                  matchLabels:
+                    kubernetes.io/metadata.name: "tunnel-system"
+            ports:
+              - protocol: TCP
+                port: 4317
+
+  - it: "'otel-collector.observability:4317': rule for observability/4317 (service.namespace)"
+    set:
+      networkPolicy:
+        enabled: true
+      controller:
+        tracing:
+          enabled: true
+          endpoint: "otel-collector.observability:4317"
+    asserts:
+      - lengthEqual:
+          path: spec.egress
+          count: 6
+      - contains:
+          path: spec.egress
+          content:
+            to:
+              - namespaceSelector:
+                  matchLabels:
+                    kubernetes.io/metadata.name: "observability"
+            ports:
+              - protocol: TCP
+                port: 4317
+
+  - it: "'otel.obs.svc:4317': rule for obs/4317 (.svc without the cluster domain)"
+    set:
+      networkPolicy:
+        enabled: true
+      controller:
+        tracing:
+          enabled: true
+          endpoint: "otel.obs.svc:4317"
+    asserts:
+      - lengthEqual:
+          path: spec.egress
+          count: 6
+      - contains:
+          path: spec.egress
+          content:
+            to:
+              - namespaceSelector:
+                  matchLabels:
+                    kubernetes.io/metadata.name: "obs"
+            ports:
+              - protocol: TCP
+                port: 4317
+
+  - it: "'otel.obs.svc.cluster.local:4317': rule for obs/4317 (default cluster domain)"
+    set:
+      networkPolicy:
+        enabled: true
+      controller:
+        tracing:
+          enabled: true
+          endpoint: "otel.obs.svc.cluster.local:4317"
+    asserts:
+      - lengthEqual:
+          path: spec.egress
+          count: 6
+      - contains:
+          path: spec.egress
+          content:
+            to:
+              - namespaceSelector:
+                  matchLabels:
+                    kubernetes.io/metadata.name: "obs"
+            ports:
+              - protocol: TCP
+                port: 4317
+
+  - it: "'otel.obs.svc.cluster.local.:4317': rule for obs/4317 (rooted full name)"
+    set:
+      networkPolicy:
+        enabled: true
+      controller:
+        tracing:
+          enabled: true
+          endpoint: "otel.obs.svc.cluster.local.:4317"
+    asserts:
+      - lengthEqual:
+          path: spec.egress
+          count: 6
+      - contains:
+          path: spec.egress
+          content:
+            to:
+              - namespaceSelector:
+                  matchLabels:
+                    kubernetes.io/metadata.name: "obs"
+            ports:
+              - protocol: TCP
+                port: 4317
+
+  - it: "'OTEL.OBS:4317': rule for obs/4317 (DNS is case-insensitive)"
+    set:
+      networkPolicy:
+        enabled: true
+      controller:
+        tracing:
+          enabled: true
+          endpoint: "OTEL.OBS:4317"
+    asserts:
+      - lengthEqual:
+          path: spec.egress
+          count: 6
+      - contains:
+          path: spec.egress
+          content:
+            to:
+              - namespaceSelector:
+                  matchLabels:
+                    kubernetes.io/metadata.name: "obs"
+            ports:
+              - protocol: TCP
+                port: 4317
+
+  - it: "'otel.123:4317': rule for 123/4317 (numeric namespace stays a string)"
+    set:
+      networkPolicy:
+        enabled: true
+      controller:
+        tracing:
+          enabled: true
+          endpoint: "otel.123:4317"
+    asserts:
+      - lengthEqual:
+          path: spec.egress
+          count: 6
+      - contains:
+          path: spec.egress
+          content:
+            to:
+              - namespaceSelector:
+                  matchLabels:
+                    kubernetes.io/metadata.name: "123"
+            ports:
+              - protocol: TCP
+                port: 4317
+
+  - it: "'otel.obs:04317': rule for obs/4317 (leading zero in port)"
+    set:
+      networkPolicy:
+        enabled: true
+      controller:
+        tracing:
+          enabled: true
+          endpoint: "otel.obs:04317"
+    asserts:
+      - lengthEqual:
+          path: spec.egress
+          count: 6
+      - contains:
+          path: spec.egress
+          content:
+            to:
+              - namespaceSelector:
+                  matchLabels:
+                    kubernetes.io/metadata.name: "obs"
+            ports:
+              - protocol: TCP
+                port: 4317
+
+  - it: "'otel.obs:1': rule for obs/1 (lowest port)"
+    set:
+      networkPolicy:
+        enabled: true
+      controller:
+        tracing:
+          enabled: true
+          endpoint: "otel.obs:1"
+    asserts:
+      - lengthEqual:
+          path: spec.egress
+          count: 6
+      - contains:
+          path: spec.egress
+          content:
+            to:
+              - namespaceSelector:
+                  matchLabels:
+                    kubernetes.io/metadata.name: "obs"
+            ports:
+              - protocol: TCP
+                port: 1
+
+  - it: "'otel.obs:65535': rule for obs/65535 (highest port)"
+    set:
+      networkPolicy:
+        enabled: true
+      controller:
+        tracing:
+          enabled: true
+          endpoint: "otel.obs:65535"
+    asserts:
+      - lengthEqual:
+          path: spec.egress
+          count: 6
+      - contains:
+          path: spec.egress
+          content:
+            to:
+              - namespaceSelector:
+                  matchLabels:
+                    kubernetes.io/metadata.name: "obs"
+            ports:
+              - protocol: TCP
+                port: 65535
+
+  - it: "'otel.obs.svc.example.internal:4317' with clusterDomain example.internal: rule for obs/4317 (configured cluster domain)"
+    set:
+      networkPolicy:
+        enabled: true
+      controller:
+        clusterDomain: "example.internal"
+        tracing:
+          enabled: true
+          endpoint: "otel.obs.svc.example.internal:4317"
+    asserts:
+      - lengthEqual:
+          path: spec.egress
+          count: 6
+      - contains:
+          path: spec.egress
+          content:
+            to:
+              - namespaceSelector:
+                  matchLabels:
+                    kubernetes.io/metadata.name: "obs"
+            ports:
+              - protocol: TCP
+                port: 4317
+
+  - it: "'otel.obs.svc.example.internal:4317' with clusterDomain Example.Internal.: rule for obs/4317 (configured cluster domain, normalised)"
+    set:
+      networkPolicy:
+        enabled: true
+      controller:
+        clusterDomain: "Example.Internal."
+        tracing:
+          enabled: true
+          endpoint: "otel.obs.svc.example.internal:4317"
+    asserts:
+      - lengthEqual:
+          path: spec.egress
+          count: 6
+      - contains:
+          path: spec.egress
+          content:
+            to:
+              - namespaceSelector:
+                  matchLabels:
+                    kubernetes.io/metadata.name: "obs"
+            ports:
+              - protocol: TCP
+                port: 4317
+
+  - it: "'otel.obs.svc.example.internal.:4317' with clusterDomain example.internal: rule for obs/4317 (rooted name in configured cluster domain)"
+    set:
+      networkPolicy:
+        enabled: true
+      controller:
+        clusterDomain: "example.internal"
+        tracing:
+          enabled: true
+          endpoint: "otel.obs.svc.example.internal.:4317"
+    asserts:
+      - lengthEqual:
+          path: spec.egress
+          count: 6
+      - contains:
+          path: spec.egress
+          content:
+            to:
+              - namespaceSelector:
+                  matchLabels:
+                    kubernetes.io/metadata.name: "obs"
+            ports:
+              - protocol: TCP
+                port: 4317
+
+  - it: "'http://otel-collector.observability:4317': rule for observability/4317 (http)"
+    set:
+      networkPolicy:
+        enabled: true
+      controller:
+        tracing:
+          enabled: true
+          endpoint: "http://otel-collector.observability:4317"
+    asserts:
+      - lengthEqual:
+          path: spec.egress
+          count: 6
+      - contains:
+          path: spec.egress
+          content:
+            to:
+              - namespaceSelector:
+                  matchLabels:
+                    kubernetes.io/metadata.name: "observability"
+            ports:
+              - protocol: TCP
+                port: 4317
+
+  - it: "'https://otel.obs.svc.cluster.local:4318': rule for obs/4318 (https)"
+    set:
+      networkPolicy:
+        enabled: true
+      controller:
+        tracing:
+          enabled: true
+          endpoint: "https://otel.obs.svc.cluster.local:4318"
+    asserts:
+      - lengthEqual:
+          path: spec.egress
+          count: 6
+      - contains:
+          path: spec.egress
+          content:
+            to:
+              - namespaceSelector:
+                  matchLabels:
+                    kubernetes.io/metadata.name: "obs"
+            ports:
+              - protocol: TCP
+                port: 4318
+
+  - it: "'HTTPS://otel.obs.svc.cluster.local:4318': rule for obs/4318 (scheme is case-insensitive)"
+    set:
+      networkPolicy:
+        enabled: true
+      controller:
+        tracing:
+          enabled: true
+          endpoint: "HTTPS://otel.obs.svc.cluster.local:4318"
+    asserts:
+      - lengthEqual:
+          path: spec.egress
+          count: 6
+      - contains:
+          path: spec.egress
+          content:
+            to:
+              - namespaceSelector:
+                  matchLabels:
+                    kubernetes.io/metadata.name: "obs"
+            ports:
+              - protocol: TCP
+                port: 4318
+
+  - it: "'http://otel.obs:4317/v1/traces': rule for obs/4317 (path is not dialed)"
+    set:
+      networkPolicy:
+        enabled: true
+      controller:
+        tracing:
+          enabled: true
+          endpoint: "http://otel.obs:4317/v1/traces"
+    asserts:
+      - lengthEqual:
+          path: spec.egress
+          count: 6
+      - contains:
+          path: spec.egress
+          content:
+            to:
+              - namespaceSelector:
+                  matchLabels:
+                    kubernetes.io/metadata.name: "obs"
+            ports:
+              - protocol: TCP
+                port: 4317
+
+  - it: "'http://otel.obs:4317?x=1': rule for obs/4317 (query is not dialed)"
+    set:
+      networkPolicy:
+        enabled: true
+      controller:
+        tracing:
+          enabled: true
+          endpoint: "http://otel.obs:4317?x=1"
+    asserts:
+      - lengthEqual:
+          path: spec.egress
+          count: 6
+      - contains:
+          path: spec.egress
+          content:
+            to:
+              - namespaceSelector:
+                  matchLabels:
+                    kubernetes.io/metadata.name: "obs"
+            ports:
+              - protocol: TCP
+                port: 4317
+
+  - it: "'http://otel.obs:4317#frag': rule for obs/4317 (fragment is not dialed)"
+    set:
+      networkPolicy:
+        enabled: true
+      controller:
+        tracing:
+          enabled: true
+          endpoint: "http://otel.obs:4317#frag"
+    asserts:
+      - lengthEqual:
+          path: spec.egress
+          count: 6
+      - contains:
+          path: spec.egress
+          content:
+            to:
+              - namespaceSelector:
+                  matchLabels:
+                    kubernetes.io/metadata.name: "obs"
+            ports:
+              - protocol: TCP
+                port: 4317
+
+  - it: "'http://user@otel:4317': rule for tunnel-system/4317 (userinfo is not dialed)"
+    set:
+      networkPolicy:
+        enabled: true
+      controller:
+        tracing:
+          enabled: true
+          endpoint: "http://user@otel:4317"
+    asserts:
+      - lengthEqual:
+          path: spec.egress
+          count: 6
+      - contains:
+          path: spec.egress
+          content:
+            to:
+              - namespaceSelector:
+                  matchLabels:
+                    kubernetes.io/metadata.name: "tunnel-system"
+            ports:
+              - protocol: TCP
+                port: 4317
+
+  - it: "'http://user.x@svc:4317': rule for tunnel-system/4317 (dotted userinfo is not the namespace)"
+    set:
+      networkPolicy:
+        enabled: true
+      controller:
+        tracing:
+          enabled: true
+          endpoint: "http://user.x@svc:4317"
+    asserts:
+      - lengthEqual:
+          path: spec.egress
+          count: 6
+      - contains:
+          path: spec.egress
+          content:
+            to:
+              - namespaceSelector:
+                  matchLabels:
+                    kubernetes.io/metadata.name: "tunnel-system"
+            ports:
+              - protocol: TCP
+                port: 4317
+
+  - it: "'http://user:pass@otel.obs:4317': rule for obs/4317 (userinfo with password)"
+    set:
+      networkPolicy:
+        enabled: true
+      controller:
+        tracing:
+          enabled: true
+          endpoint: "http://user:pass@otel.obs:4317"
+    asserts:
+      - lengthEqual:
+          path: spec.egress
+          count: 6
+      - contains:
+          path: spec.egress
+          content:
+            to:
+              - namespaceSelector:
+                  matchLabels:
+                    kubernetes.io/metadata.name: "obs"
+            ports:
+              - protocol: TCP
+                port: 4317
+
+  - it: "'grpc://otel-collector.observability:4317': rule for observability/4317 (other scheme with a host)"
+    set:
+      networkPolicy:
+        enabled: true
+      controller:
+        tracing:
+          enabled: true
+          endpoint: "grpc://otel-collector.observability:4317"
+    asserts:
+      - lengthEqual:
+          path: spec.egress
+          count: 6
+      - contains:
+          path: spec.egress
+          content:
+            to:
+              - namespaceSelector:
+                  matchLabels:
+                    kubernetes.io/metadata.name: "observability"
+            ports:
+              - protocol: TCP
+                port: 4317
+
+  - it: "'grpc://otel.obs:4317/x://y': rule for obs/4317 (:// inside the path)"
+    set:
+      networkPolicy:
+        enabled: true
+      controller:
+        tracing:
+          enabled: true
+          endpoint: "grpc://otel.obs:4317/x://y"
+    asserts:
+      - lengthEqual:
+          path: spec.egress
+          count: 6
+      - contains:
+          path: spec.egress
+          content:
+            to:
+              - namespaceSelector:
+                  matchLabels:
+                    kubernetes.io/metadata.name: "obs"
+            ports:
+              - protocol: TCP
+                port: 4317
+
+  - it: "'dns://otel-collector.observability:4317': rule for observability/4317 (dns scheme with a host)"
+    set:
+      networkPolicy:
+        enabled: true
+      controller:
+        tracing:
+          enabled: true
+          endpoint: "dns://otel-collector.observability:4317"
+    asserts:
+      - lengthEqual:
+          path: spec.egress
+          count: 6
+      - contains:
+          path: spec.egress
+          content:
+            to:
+              - namespaceSelector:
+                  matchLabels:
+                    kubernetes.io/metadata.name: "observability"
+            ports:
+              - protocol: TCP
+                port: 4317
+
+  - it: "'dns://otel.obs:4317/collector': rule for obs/4317 (dns scheme with a host and path)"
+    set:
+      networkPolicy:
+        enabled: true
+      controller:
+        tracing:
+          enabled: true
+          endpoint: "dns://otel.obs:4317/collector"
+    asserts:
+      - lengthEqual:
+          path: spec.egress
+          count: 6
+      - contains:
+          path: spec.egress
+          content:
+            to:
+              - namespaceSelector:
+                  matchLabels:
+                    kubernetes.io/metadata.name: "obs"
+            ports:
+              - protocol: TCP
+                port: 4317
+
+  - it: "'passthrough://otel.obs:4317': rule for obs/4317 (passthrough scheme with a host)"
+    set:
+      networkPolicy:
+        enabled: true
+      controller:
+        tracing:
+          enabled: true
+          endpoint: "passthrough://otel.obs:4317"
+    asserts:
+      - lengthEqual:
+          path: spec.egress
+          count: 6
+      - contains:
+          path: spec.egress
+          content:
+            to:
+              - namespaceSelector:
+                  matchLabels:
+                    kubernetes.io/metadata.name: "obs"
+            ports:
+              - protocol: TCP
+                port: 4317
+
+  - it: "'unix://otel.obs:4317': rule for obs/4317 (unix scheme with a host dials TCP)"
+    set:
+      networkPolicy:
+        enabled: true
+      controller:
+        tracing:
+          enabled: true
+          endpoint: "unix://otel.obs:4317"
+    asserts:
+      - lengthEqual:
+          path: spec.egress
+          count: 6
+      - contains:
+          path: spec.egress
+          content:
+            to:
+              - namespaceSelector:
+                  matchLabels:
+                    kubernetes.io/metadata.name: "obs"
+            ports:
+              - protocol: TCP
+                port: 4317
+
+  - it: "'dns:///otel-collector.observability:4317': rule for observability/4317 (dns resolver target)"
+    set:
+      networkPolicy:
+        enabled: true
+      controller:
+        tracing:
+          enabled: true
+          endpoint: "dns:///otel-collector.observability:4317"
+    asserts:
+      - lengthEqual:
+          path: spec.egress
+          count: 6
+      - contains:
+          path: spec.egress
+          content:
+            to:
+              - namespaceSelector:
+                  matchLabels:
+                    kubernetes.io/metadata.name: "observability"
+            ports:
+              - protocol: TCP
+                port: 4317
+
+  - it: "'DNS:///otel-collector.observability:4317': rule for observability/4317 (upper-case dns resolver target)"
+    set:
+      networkPolicy:
+        enabled: true
+      controller:
+        tracing:
+          enabled: true
+          endpoint: "DNS:///otel-collector.observability:4317"
+    asserts:
+      - lengthEqual:
+          path: spec.egress
+          count: 6
+      - contains:
+          path: spec.egress
+          content:
+            to:
+              - namespaceSelector:
+                  matchLabels:
+                    kubernetes.io/metadata.name: "observability"
+            ports:
+              - protocol: TCP
+                port: 4317
+
+  - it: "'passthrough:///otel.obs.svc.cluster.local:4318': rule for obs/4318 (passthrough target)"
+    set:
+      networkPolicy:
+        enabled: true
+      controller:
+        tracing:
+          enabled: true
+          endpoint: "passthrough:///otel.obs.svc.cluster.local:4318"
+    asserts:
+      - lengthEqual:
+          path: spec.egress
+          count: 6
+      - contains:
+          path: spec.egress
+          content:
+            to:
+              - namespaceSelector:
+                  matchLabels:
+                    kubernetes.io/metadata.name: "obs"
+            ports:
+              - protocol: TCP
+                port: 4318
+
+  - it: "'dns:///otel.obs.svc.cluster.local.:4317': rule for obs/4317 (rooted full name in a resolver target)"
+    set:
+      networkPolicy:
+        enabled: true
+      controller:
+        tracing:
+          enabled: true
+          endpoint: "dns:///otel.obs.svc.cluster.local.:4317"
+    asserts:
+      - lengthEqual:
+          path: spec.egress
+          count: 6
+      - contains:
+          path: spec.egress
+          content:
+            to:
+              - namespaceSelector:
+                  matchLabels:
+                    kubernetes.io/metadata.name: "obs"
+            ports:
+              - protocol: TCP
+                port: 4317
+
+  - it: "'otel.obs.svc.cluster.local:4317' with clusterDomain example.internal: no rule (cluster domain differs from the configured one)"
+    set:
+      networkPolicy:
+        enabled: true
+      controller:
+        clusterDomain: "example.internal"
+        tracing:
+          enabled: true
+          endpoint: "otel.obs.svc.cluster.local:4317"
+    asserts:
+      - lengthEqual:
+          path: spec.egress
+          count: 5
+
+  - it: "'otel.obs.svc.example.com:4317': rule for obs/4317 (any cluster domain while clusterDomain is unset)"
+    set:
+      networkPolicy:
+        enabled: true
+      controller:
+        tracing:
+          enabled: true
+          endpoint: "otel.obs.svc.example.com:4317"
+    asserts:
+      - lengthEqual:
+          path: spec.egress
+          count: 6
+      - contains:
+          path: spec.egress
+          content:
+            to:
+              - namespaceSelector:
+                  matchLabels:
+                    kubernetes.io/metadata.name: "obs"
+            ports:
+              - protocol: TCP
+                port: 4317
+
+  - it: "'otel.obs.svc.example.com.:4317': rule for obs/4317 (rooted name in any cluster domain while clusterDomain is unset)"
+    set:
+      networkPolicy:
+        enabled: true
+      controller:
+        tracing:
+          enabled: true
+          endpoint: "otel.obs.svc.example.com.:4317"
+    asserts:
+      - lengthEqual:
+          path: spec.egress
+          count: 6
+      - contains:
+          path: spec.egress
+          content:
+            to:
+              - namespaceSelector:
+                  matchLabels:
+                    kubernetes.io/metadata.name: "obs"
+            ports:
+              - protocol: TCP
+                port: 4317
+
+  - it: "'otel.obs.svc.example.com:4317' with clusterDomain cluster.local: no rule (cluster domain differs from the configured default)"
+    set:
+      networkPolicy:
+        enabled: true
+      controller:
+        clusterDomain: "cluster.local"
+        tracing:
+          enabled: true
+          endpoint: "otel.obs.svc.example.com:4317"
+    asserts:
+      - lengthEqual:
+          path: spec.egress
+          count: 5
+
+  - it: "'otel.obs.svc.-bad:4317': no rule (cluster domain label starts with a hyphen)"
+    set:
+      networkPolicy:
+        enabled: true
+      controller:
+        tracing:
+          enabled: true
+          endpoint: "otel.obs.svc.-bad:4317"
+    asserts:
+      - lengthEqual:
+          path: spec.egress
+          count: 5
+
+  - it: "'otel.obs.svc.ex_ample:4317': rule for obs/4317 (underscore in an unchecked cluster domain, as Go resolves it)"
+    set:
+      networkPolicy:
+        enabled: true
+      controller:
+        tracing:
+          enabled: true
+          endpoint: "otel.obs.svc.ex_ample:4317"
+    asserts:
+      - lengthEqual:
+          path: spec.egress
+          count: 6
+      - contains:
+          path: spec.egress
+          content:
+            to:
+              - namespaceSelector:
+                  matchLabels:
+                    kubernetes.io/metadata.name: "obs"
+            ports:
+              - protocol: TCP
+                port: 4317
+
+  - it: "'otel.obs.svc..local:4317': no rule (empty cluster domain label)"
+    set:
+      networkPolicy:
+        enabled: true
+      controller:
+        tracing:
+          enabled: true
+          endpoint: "otel.obs.svc..local:4317"
+    asserts:
+      - lengthEqual:
+          path: spec.egress
+          count: 5
+
+  - it: "'otel.obs.svc.cluster:4317': rule for obs/4317 (unchecked cluster domain while clusterDomain is unset)"
+    set:
+      networkPolicy:
+        enabled: true
+      controller:
+        tracing:
+          enabled: true
+          endpoint: "otel.obs.svc.cluster:4317"
+    asserts:
+      - lengthEqual:
+          path: spec.egress
+          count: 6
+      - contains:
+          path: spec.egress
+          content:
+            to:
+              - namespaceSelector:
+                  matchLabels:
+                    kubernetes.io/metadata.name: "obs"
+            ports:
+              - protocol: TCP
+                port: 4317
+
+  - it: "'otel.obs.svc.cluster:4317' with clusterDomain cluster.local: no rule (partial cluster domain)"
+    set:
+      networkPolicy:
+        enabled: true
+      controller:
+        clusterDomain: "cluster.local"
+        tracing:
+          enabled: true
+          endpoint: "otel.obs.svc.cluster:4317"
+    asserts:
+      - lengthEqual:
+          path: spec.egress
+          count: 5
+
+  - it: "'otel.obs.:4317': no rule (rooted short name skips the search path)"
+    set:
+      networkPolicy:
+        enabled: true
+      controller:
+        tracing:
+          enabled: true
+          endpoint: "otel.obs.:4317"
+    asserts:
+      - lengthEqual:
+          path: spec.egress
+          count: 5
+
+  - it: "'otel.:4317': no rule (rooted single label)"
+    set:
+      networkPolicy:
+        enabled: true
+      controller:
+        tracing:
+          enabled: true
+          endpoint: "otel.:4317"
+    asserts:
+      - lengthEqual:
+          path: spec.egress
+          count: 5
+
+  - it: "'otel.obs.svc.:4317': no rule (rooted name without the cluster domain)"
+    set:
+      networkPolicy:
+        enabled: true
+      controller:
+        tracing:
+          enabled: true
+          endpoint: "otel.obs.svc.:4317"
+    asserts:
+      - lengthEqual:
+          path: spec.egress
+          count: 5
+
+  - it: "'http://otel.obs.:4317': no rule (rooted short name in a URL)"
+    set:
+      networkPolicy:
+        enabled: true
+      controller:
+        tracing:
+          enabled: true
+          endpoint: "http://otel.obs.:4317"
+    asserts:
+      - lengthEqual:
+          path: spec.egress
+          count: 5
+
+  - it: "'grpc://otel.obs.:4317': no rule (rooted short name in a grpc URL)"
+    set:
+      networkPolicy:
+        enabled: true
+      controller:
+        tracing:
+          enabled: true
+          endpoint: "grpc://otel.obs.:4317"
+    asserts:
+      - lengthEqual:
+          path: spec.egress
+          count: 5
+
+  - it: "'dns:///otel.obs.:4317': no rule (rooted short name in a resolver target)"
+    set:
+      networkPolicy:
+        enabled: true
+      controller:
+        tracing:
+          enabled: true
+          endpoint: "dns:///otel.obs.:4317"
+    asserts:
+      - lengthEqual:
+          path: spec.egress
+          count: 5
+
+  - it: "'localhost:4317': no rule (loopback)"
+    set:
+      networkPolicy:
+        enabled: true
+      controller:
+        tracing:
+          enabled: true
+          endpoint: "localhost:4317"
+    asserts:
+      - lengthEqual:
+          path: spec.egress
+          count: 5
+
+  - it: "'LOCALHOST:4317': no rule (loopback in upper case)"
+    set:
+      networkPolicy:
+        enabled: true
+      controller:
+        tracing:
+          enabled: true
+          endpoint: "LOCALHOST:4317"
+    asserts:
+      - lengthEqual:
+          path: spec.egress
+          count: 5
+
+  - it: "'[::1]:4317': no rule (IPv6 loopback)"
+    set:
+      networkPolicy:
+        enabled: true
+      controller:
+        tracing:
+          enabled: true
+          endpoint: "[::1]:4317"
+    asserts:
+      - lengthEqual:
+          path: spec.egress
+          count: 5
+
+  - it: "'10.0.0.1:4317': no rule (IP address)"
+    set:
+      networkPolicy:
+        enabled: true
+      controller:
+        tracing:
+          enabled: true
+          endpoint: "10.0.0.1:4317"
+    asserts:
+      - lengthEqual:
+          path: spec.egress
+          count: 5
+
+  - it: "'https://otel.example.com:443': no rule (outside host)"
+    set:
+      networkPolicy:
+        enabled: true
+      controller:
+        tracing:
+          enabled: true
+          endpoint: "https://otel.example.com:443"
+    asserts:
+      - lengthEqual:
+          path: spec.egress
+          count: 5
+
+  - it: "'otel-collector.observability': no rule (no port)"
+    set:
+      networkPolicy:
+        enabled: true
+      controller:
+        tracing:
+          enabled: true
+          endpoint: "otel-collector.observability"
+    asserts:
+      - lengthEqual:
+          path: spec.egress
+          count: 5
+
+  - it: "'http://otel.obs': no rule (URL without a port)"
+    set:
+      networkPolicy:
+        enabled: true
+      controller:
+        tracing:
+          enabled: true
+          endpoint: "http://otel.obs"
+    asserts:
+      - lengthEqual:
+          path: spec.egress
+          count: 5
+
+  - it: "'otel.obs:0': no rule (port 0)"
+    set:
+      networkPolicy:
+        enabled: true
+      controller:
+        tracing:
+          enabled: true
+          endpoint: "otel.obs:0"
+    asserts:
+      - lengthEqual:
+          path: spec.egress
+          count: 5
+
+  - it: "'otel.obs:99999': no rule (port out of range)"
+    set:
+      networkPolicy:
+        enabled: true
+      controller:
+        tracing:
+          enabled: true
+          endpoint: "otel.obs:99999"
+    asserts:
+      - lengthEqual:
+          path: spec.egress
+          count: 5
+
+  - it: "'otel.obs:': no rule (empty port)"
+    set:
+      networkPolicy:
+        enabled: true
+      controller:
+        tracing:
+          enabled: true
+          endpoint: "otel.obs:"
+    asserts:
+      - lengthEqual:
+          path: spec.egress
+          count: 5
+
+  - it: "':4317': no rule (empty host)"
+    set:
+      networkPolicy:
+        enabled: true
+      controller:
+        tracing:
+          enabled: true
+          endpoint: ":4317"
+    asserts:
+      - lengthEqual:
+          path: spec.egress
+          count: 5
+
+  - it: "'svc:4317/x://y': no rule (no scheme with :// later is rejected at startup)"
+    set:
+      networkPolicy:
+        enabled: true
+      controller:
+        tracing:
+          enabled: true
+          endpoint: "svc:4317/x://y"
+    asserts:
+      - lengthEqual:
+          path: spec.egress
+          count: 5
+
+  - it: "'otel.obs:4317/x': no rule (bare value with a path does not dial)"
+    set:
+      networkPolicy:
+        enabled: true
+      controller:
+        tracing:
+          enabled: true
+          endpoint: "otel.obs:4317/x"
+    asserts:
+      - lengthEqual:
+          path: spec.egress
+          count: 5
+
+  - it: "'otel.obs:4317/': no rule (bare value with a trailing slash does not dial)"
+    set:
+      networkPolicy:
+        enabled: true
+      controller:
+        tracing:
+          enabled: true
+          endpoint: "otel.obs:4317/"
+    asserts:
+      - lengthEqual:
+          path: spec.egress
+          count: 5
+
+  - it: "'.obs:4317': no rule (empty service label)"
+    set:
+      networkPolicy:
+        enabled: true
+      controller:
+        tracing:
+          enabled: true
+          endpoint: ".obs:4317"
+    asserts:
+      - lengthEqual:
+          path: spec.egress
+          count: 5
+
+  - it: "'-svc.obs:4317': no rule (service label starts with a hyphen)"
+    set:
+      networkPolicy:
+        enabled: true
+      controller:
+        tracing:
+          enabled: true
+          endpoint: "-svc.obs:4317"
+    asserts:
+      - lengthEqual:
+          path: spec.egress
+          count: 5
+
+  - it: "'svc-.obs:4317': no rule (service label ends with a hyphen)"
+    set:
+      networkPolicy:
+        enabled: true
+      controller:
+        tracing:
+          enabled: true
+          endpoint: "svc-.obs:4317"
+    asserts:
+      - lengthEqual:
+          path: spec.egress
+          count: 5
+
+  - it: "'123:4317': no rule (all-digit name)"
+    set:
+      networkPolicy:
+        enabled: true
+      controller:
+        tracing:
+          enabled: true
+          endpoint: "123:4317"
+    asserts:
+      - lengthEqual:
+          path: spec.egress
+          count: 5
+
+  - it: "'1svc.obs:4317': rule for obs/4317 (Service name may start with a digit)"
+    set:
+      networkPolicy:
+        enabled: true
+      controller:
+        tracing:
+          enabled: true
+          endpoint: "1svc.obs:4317"
+    asserts:
+      - lengthEqual:
+          path: spec.egress
+          count: 6
+      - contains:
+          path: spec.egress
+          content:
+            to:
+              - namespaceSelector:
+                  matchLabels:
+                    kubernetes.io/metadata.name: "obs"
+            ports:
+              - protocol: TCP
+                port: 4317
+
+  - it: "'1svc:4317': rule for tunnel-system/4317 (single label starting with a digit)"
+    set:
+      networkPolicy:
+        enabled: true
+      controller:
+        tracing:
+          enabled: true
+          endpoint: "1svc:4317"
+    asserts:
+      - lengthEqual:
+          path: spec.egress
+          count: 6
+      - contains:
+          path: spec.egress
+          content:
+            to:
+              - namespaceSelector:
+                  matchLabels:
+                    kubernetes.io/metadata.name: "tunnel-system"
+            ports:
+              - protocol: TCP
+                port: 4317
+
+  - it: "'123.456:4317': no rule (all-digit dotted name)"
+    set:
+      networkPolicy:
+        enabled: true
+      controller:
+        tracing:
+          enabled: true
+          endpoint: "123.456:4317"
+    asserts:
+      - lengthEqual:
+          path: spec.egress
+          count: 5
+
+  - it: "'svc.-obs:4317': no rule (namespace label starts with a hyphen)"
+    set:
+      networkPolicy:
+        enabled: true
+      controller:
+        tracing:
+          enabled: true
+          endpoint: "svc.-obs:4317"
+    asserts:
+      - lengthEqual:
+          path: spec.egress
+          count: 5
+
+  - it: "'svc.obs-:4317': no rule (namespace label ends with a hyphen)"
+    set:
+      networkPolicy:
+        enabled: true
+      controller:
+        tracing:
+          enabled: true
+          endpoint: "svc.obs-:4317"
+    asserts:
+      - lengthEqual:
+          path: spec.egress
+          count: 5
+
+  - it: "'svc..obs:4317': no rule (empty label)"
+    set:
+      networkPolicy:
+        enabled: true
+      controller:
+        tracing:
+          enabled: true
+          endpoint: "svc..obs:4317"
+    asserts:
+      - lengthEqual:
+          path: spec.egress
+          count: 5
+
+  - it: "'otel_c.obs:4317': no rule (underscore is not a Service name)"
+    set:
+      networkPolicy:
+        enabled: true
+      controller:
+        tracing:
+          enabled: true
+          endpoint: "otel_c.obs:4317"
+    asserts:
+      - lengthEqual:
+          path: spec.egress
+          count: 5
+
+  - it: "'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.obs:4317': no rule (64-character service label)"
+    set:
+      networkPolicy:
+        enabled: true
+      controller:
+        tracing:
+          enabled: true
+          endpoint: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.obs:4317"
+    asserts:
+      - lengthEqual:
+          path: spec.egress
+          count: 5
+
+  - it: "'svc.aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa:4317': no rule (64-character namespace label)"
+    set:
+      networkPolicy:
+        enabled: true
+      controller:
+        tracing:
+          enabled: true
+          endpoint: "svc.aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa:4317"
+    asserts:
+      - lengthEqual:
+          path: spec.egress
+          count: 5
+
+  - it: "'http://otel.obs:4317/%zz': no rule (bad percent escape is rejected at startup)"
+    set:
+      networkPolicy:
+        enabled: true
+      controller:
+        tracing:
+          enabled: true
+          endpoint: "http://otel.obs:4317/%zz"
+    asserts:
+      - lengthEqual:
+          path: spec.egress
+          count: 5
+
+  - it: "'https://otel obs:4317': no rule (space in host is rejected at startup)"
+    set:
+      networkPolicy:
+        enabled: true
+      controller:
+        tracing:
+          enabled: true
+          endpoint: "https://otel obs:4317"
+    asserts:
+      - lengthEqual:
+          path: spec.egress
+          count: 5
+
+  - it: "'http://otel.obs:43a7': no rule (bad port is rejected at startup)"
+    set:
+      networkPolicy:
+        enabled: true
+      controller:
+        tracing:
+          enabled: true
+          endpoint: "http://otel.obs:43a7"
+    asserts:
+      - lengthEqual:
+          path: spec.egress
+          count: 5
+
+  - it: "'http://[::1': no rule (unparsable URL)"
+    set:
+      networkPolicy:
+        enabled: true
+      controller:
+        tracing:
+          enabled: true
+          endpoint: "http://[::1"
+    asserts:
+      - lengthEqual:
+          path: spec.egress
+          count: 5
+
+  - it: "'http://us%41er@otel.obs:4317': rule for obs/4317 (percent-encoded userinfo)"
+    set:
+      networkPolicy:
+        enabled: true
+      controller:
+        tracing:
+          enabled: true
+          endpoint: "http://us%41er@otel.obs:4317"
+    asserts:
+      - lengthEqual:
+          path: spec.egress
+          count: 6
+      - contains:
+          path: spec.egress
+          content:
+            to:
+              - namespaceSelector:
+                  matchLabels:
+                    kubernetes.io/metadata.name: "obs"
+            ports:
+              - protocol: TCP
+                port: 4317
+
+  - it: "'http://us%zzer@otel.obs:4317': no rule (bad percent escape in userinfo is rejected at startup)"
+    set:
+      networkPolicy:
+        enabled: true
+      controller:
+        tracing:
+          enabled: true
+          endpoint: "http://us%zzer@otel.obs:4317"
+    asserts:
+      - lengthEqual:
+          path: spec.egress
+          count: 5
+
+  - it: "'http://a@b@otel.obs:4317': rule for obs/4317 (userinfo ends at the last @)"
+    set:
+      networkPolicy:
+        enabled: true
+      controller:
+        tracing:
+          enabled: true
+          endpoint: "http://a@b@otel.obs:4317"
+    asserts:
+      - lengthEqual:
+          path: spec.egress
+          count: 6
+      - contains:
+          path: spec.egress
+          content:
+            to:
+              - namespaceSelector:
+                  matchLabels:
+                    kubernetes.io/metadata.name: "obs"
+            ports:
+              - protocol: TCP
+                port: 4317
+
+  - it: "'http://otel.obs:4317/%41': rule for obs/4317 (percent escape in the path)"
+    set:
+      networkPolicy:
+        enabled: true
+      controller:
+        tracing:
+          enabled: true
+          endpoint: "http://otel.obs:4317/%41"
+    asserts:
+      - lengthEqual:
+          path: spec.egress
+          count: 6
+      - contains:
+          path: spec.egress
+          content:
+            to:
+              - namespaceSelector:
+                  matchLabels:
+                    kubernetes.io/metadata.name: "obs"
+            ports:
+              - protocol: TCP
+                port: 4317
+
+  - it: "'http://otel.obs:4317#%zz': no rule (bad percent escape in the fragment is rejected at startup)"
+    set:
+      networkPolicy:
+        enabled: true
+      controller:
+        tracing:
+          enabled: true
+          endpoint: "http://otel.obs:4317#%zz"
+    asserts:
+      - lengthEqual:
+          path: spec.egress
+          count: 5
+
+  - it: "'grpc://otel-collector.observability:4317/%zz': no rule (bad percent escape in a grpc URL)"
+    set:
+      networkPolicy:
+        enabled: true
+      controller:
+        tracing:
+          enabled: true
+          endpoint: "grpc://otel-collector.observability:4317/%zz"
+    asserts:
+      - lengthEqual:
+          path: spec.egress
+          count: 5
+
+  - it: "'grpc://otel collector.observability:4317': no rule (space in a grpc host)"
+    set:
+      networkPolicy:
+        enabled: true
+      controller:
+        tracing:
+          enabled: true
+          endpoint: "grpc://otel collector.observability:4317"
+    asserts:
+      - lengthEqual:
+          path: spec.egress
+          count: 5
+
+  - it: "'dns:///otel collector.observability:4317': no rule (space in a resolver target)"
+    set:
+      networkPolicy:
+        enabled: true
+      controller:
+        tracing:
+          enabled: true
+          endpoint: "dns:///otel collector.observability:4317"
+    asserts:
+      - lengthEqual:
+          path: spec.egress
+          count: 5
+
+  - it: "'dns:///otel-collector.observability:4317/': no rule (resolver target with a trailing slash does not dial)"
+    set:
+      networkPolicy:
+        enabled: true
+      controller:
+        tracing:
+          enabled: true
+          endpoint: "dns:///otel-collector.observability:4317/"
+    asserts:
+      - lengthEqual:
+          path: spec.egress
+          count: 5
+
+  - it: "'passthrough:///otel-collector.observability:4317/x': no rule (resolver target with a path does not dial)"
+    set:
+      networkPolicy:
+        enabled: true
+      controller:
+        tracing:
+          enabled: true
+          endpoint: "passthrough:///otel-collector.observability:4317/x"
+    asserts:
+      - lengthEqual:
+          path: spec.egress
+          count: 5
+
+  - it: "'dns:///otel.obs:4317?x': no rule (resolver target with a query is not read)"
+    set:
+      networkPolicy:
+        enabled: true
+      controller:
+        tracing:
+          enabled: true
+          endpoint: "dns:///otel.obs:4317?x"
+    asserts:
+      - lengthEqual:
+          path: spec.egress
+          count: 5
+
+  - it: "'dns://203.0.113.53/otel-collector.observability:4317': no rule (dns URL whose host is an IP address)"
+    set:
+      networkPolicy:
+        enabled: true
+      controller:
+        tracing:
+          enabled: true
+          endpoint: "dns://203.0.113.53/otel-collector.observability:4317"
+    asserts:
+      - lengthEqual:
+          path: spec.egress
+          count: 5
+
+  - it: "'unix:///run/otel/otlp.sock': no rule (unix socket)"
+    set:
+      networkPolicy:
+        enabled: true
+      controller:
+        tracing:
+          enabled: true
+          endpoint: "unix:///run/otel/otlp.sock"
+    asserts:
+      - lengthEqual:
+          path: spec.egress
+          count: 5
+
+  - it: "'unix:/run/otel/otlp.sock': no rule (single-slash unix socket)"
+    set:
+      networkPolicy:
+        enabled: true
+      controller:
+        tracing:
+          enabled: true
+          endpoint: "unix:/run/otel/otlp.sock"
+    asserts:
+      - lengthEqual:
+          path: spec.egress
+          count: 5
+
+  - it: "'unix-abstract:///otel': no rule (abstract unix socket)"
+    set:
+      networkPolicy:
+        enabled: true
+      controller:
+        tracing:
+          enabled: true
+          endpoint: "unix-abstract:///otel"
+    asserts:
+      - lengthEqual:
+          path: spec.egress
+          count: 5
+
+  - it: "'xds:///collector': no rule (unknown scheme without a host is rejected at startup)"
+    set:
+      networkPolicy:
+        enabled: true
+      controller:
+        tracing:
+          enabled: true
+          endpoint: "xds:///collector"
+    asserts:
+      - lengthEqual:
+          path: spec.egress
+          count: 5
+
+  - it: "'custom:///collector:4317': no rule (unknown scheme without a host is rejected at startup)"
+    set:
+      networkPolicy:
+        enabled: true
+      controller:
+        tracing:
+          enabled: true
+          endpoint: "custom:///collector:4317"
+    asserts:
+      - lengthEqual:
+          path: spec.egress
+          count: 5
+
+  - it: "'dns:4317': no rule (bare value naming a gRPC resolver)"
+    set:
+      networkPolicy:
+        enabled: true
+      controller:
+        tracing:
+          enabled: true
+          endpoint: "dns:4317"
+    asserts:
+      - lengthEqual:
+          path: spec.egress
+          count: 5
+
+  - it: "'http://dns:4317': no rule (URL host naming a gRPC resolver)"
+    set:
+      networkPolicy:
+        enabled: true
+      controller:
+        tracing:
+          enabled: true
+          endpoint: "http://dns:4317"
+    asserts:
+      - lengthEqual:
+          path: spec.egress
+          count: 5
+
+  - it: "'1http://otel.obs:4317': no rule (invalid scheme)"
+    set:
+      networkPolicy:
+        enabled: true
+      controller:
+        tracing:
+          enabled: true
+          endpoint: "1http://otel.obs:4317"
+    asserts:
+      - lengthEqual:
+          path: spec.egress
+          count: 5
+
+  - it: "'://otel.obs:4317': no rule (missing scheme)"
+    set:
+      networkPolicy:
+        enabled: true
+      controller:
+        tracing:
+          enabled: true
+          endpoint: "://otel.obs:4317"
+    asserts:
+      - lengthEqual:
+          path: spec.egress
+          count: 5
+
+  - it: "'otel-collector.observability:99999': no rule (port out of range)"
+    set:
+      networkPolicy:
+        enabled: true
+      controller:
+        tracing:
+          enabled: true
+          endpoint: "otel-collector.observability:99999"
+    asserts:
+      - lengthEqual:
+          path: spec.egress
+          count: 5
+
+  - it: "'UNIX://otel.obs:4317': rule for obs/4317 (upper-case unix scheme with a host dials TCP)"
+    set:
+      networkPolicy:
+        enabled: true
+      controller:
+        tracing:
+          enabled: true
+          endpoint: "UNIX://otel.obs:4317"
+    asserts:
+      - lengthEqual:
+          path: spec.egress
+          count: 6
+      - contains:
+          path: spec.egress
+          content:
+            to:
+              - namespaceSelector:
+                  matchLabels:
+                    kubernetes.io/metadata.name: "obs"
+            ports:
+              - protocol: TCP
+                port: 4317
+
+  - it: "'grpc:4317': rule for tunnel-system/4317 (bare value naming an unregistered scheme)"
+    set:
+      networkPolicy:
+        enabled: true
+      controller:
+        tracing:
+          enabled: true
+          endpoint: "grpc:4317"
+    asserts:
+      - lengthEqual:
+          path: spec.egress
+          count: 6
+      - contains:
+          path: spec.egress
+          content:
+            to:
+              - namespaceSelector:
+                  matchLabels:
+                    kubernetes.io/metadata.name: "tunnel-system"
+            ports:
+              - protocol: TCP
+                port: 4317
+
+  - it: "'passthrough:4317': no rule (bare value naming the passthrough resolver)"
+    set:
+      networkPolicy:
+        enabled: true
+      controller:
+        tracing:
+          enabled: true
+          endpoint: "passthrough:4317"
+    asserts:
+      - lengthEqual:
+          path: spec.egress
+          count: 5
+
+  - it: "'unix:4317': no rule (bare value naming the unix resolver)"
+    set:
+      networkPolicy:
+        enabled: true
+      controller:
+        tracing:
+          enabled: true
+          endpoint: "unix:4317"
+    asserts:
+      - lengthEqual:
+          path: spec.egress
+          count: 5
+
+  - it: "'unix-abstract:4317': no rule (bare value naming the abstract unix resolver)"
+    set:
+      networkPolicy:
+        enabled: true
+      controller:
+        tracing:
+          enabled: true
+          endpoint: "unix-abstract:4317"
+    asserts:
+      - lengthEqual:
+          path: spec.egress
+          count: 5
+
+  - it: "'DNS:4317': no rule (bare value naming a gRPC resolver in upper case)"
+    set:
+      networkPolicy:
+        enabled: true
+      controller:
+        tracing:
+          enabled: true
+          endpoint: "DNS:4317"
+    asserts:
+      - lengthEqual:
+          path: spec.egress
+          count: 5
+
+  - it: "'grpc://dns:4317': no rule (URL host naming a gRPC resolver)"
+    set:
+      networkPolicy:
+        enabled: true
+      controller:
+        tracing:
+          enabled: true
+          endpoint: "grpc://dns:4317"
+    asserts:
+      - lengthEqual:
+          path: spec.egress
+          count: 5
+
+  - it: "'dns:///dns:4317': rule for tunnel-system/4317 (resolver target is not parsed again)"
+    set:
+      networkPolicy:
+        enabled: true
+      controller:
+        tracing:
+          enabled: true
+          endpoint: "dns:///dns:4317"
+    asserts:
+      - lengthEqual:
+          path: spec.egress
+          count: 6
+      - contains:
+          path: spec.egress
+          content:
+            to:
+              - namespaceSelector:
+                  matchLabels:
+                    kubernetes.io/metadata.name: "tunnel-system"
+            ports:
+              - protocol: TCP
+                port: 4317
+
+  - it: "'passthrough:///unix:4317': no rule (passthrough target unix:addr dials a Unix socket)"
+    set:
+      networkPolicy:
+        enabled: true
+      controller:
+        tracing:
+          enabled: true
+          endpoint: "passthrough:///unix:4317"
+    asserts:
+      - lengthEqual:
+          path: spec.egress
+          count: 5
+
+  - it: "'passthrough:///UNIX:4317': rule for tunnel-system/4317 (passthrough target in another case dials TCP)"
+    set:
+      networkPolicy:
+        enabled: true
+      controller:
+        tracing:
+          enabled: true
+          endpoint: "passthrough:///UNIX:4317"
+    asserts:
+      - lengthEqual:
+          path: spec.egress
+          count: 6
+      - contains:
+          path: spec.egress
+          content:
+            to:
+              - namespaceSelector:
+                  matchLabels:
+                    kubernetes.io/metadata.name: "tunnel-system"
+            ports:
+              - protocol: TCP
+                port: 4317
+
+  - it: "'dns:///unix:4317': rule for tunnel-system/4317 (dns resolver target is resolved to an address)"
+    set:
+      networkPolicy:
+        enabled: true
+      controller:
+        tracing:
+          enabled: true
+          endpoint: "dns:///unix:4317"
+    asserts:
+      - lengthEqual:
+          path: spec.egress
+          count: 6
+      - contains:
+          path: spec.egress
+          content:
+            to:
+              - namespaceSelector:
+                  matchLabels:
+                    kubernetes.io/metadata.name: "tunnel-system"
+            ports:
+              - protocol: TCP
+                port: 4317
+
+  - it: "'otel.obs:4317:5': no rule (second port separator does not dial)"
+    set:
+      networkPolicy:
+        enabled: true
+      controller:
+        tracing:
+          enabled: true
+          endpoint: "otel.obs:4317:5"
+    asserts:
+      - lengthEqual:
+          path: spec.egress
+          count: 5
+
+  - it: "'http://otel.obs:4317:5': no rule (second port separator in a URL is rejected at startup)"
+    set:
+      networkPolicy:
+        enabled: true
+      controller:
+        tracing:
+          enabled: true
+          endpoint: "http://otel.obs:4317:5"
+    asserts:
+      - lengthEqual:
+          path: spec.egress
+          count: 5
+
+  - it: "'otel.obs.svc.bad-:4317': no rule (cluster domain label ends with a hyphen)"
+    set:
+      networkPolicy:
+        enabled: true
+      controller:
+        tracing:
+          enabled: true
+          endpoint: "otel.obs.svc.bad-:4317"
+    asserts:
+      - lengthEqual:
+          path: spec.egress
+          count: 5
+
+  - it: "'http://otel.obs:4317/a b': rule for obs/4317 (space in the path is accepted by url.Parse)"
+    set:
+      networkPolicy:
+        enabled: true
+      controller:
+        tracing:
+          enabled: true
+          endpoint: "http://otel.obs:4317/a b"
+    asserts:
+      - lengthEqual:
+          path: spec.egress
+          count: 6
+      - contains:
+          path: spec.egress
+          content:
+            to:
+              - namespaceSelector:
+                  matchLabels:
+                    kubernetes.io/metadata.name: "obs"
+            ports:
+              - protocol: TCP
+                port: 4317
+
+  - it: "'http://otel.obs:4317/a|b{c}': rule for obs/4317 (punctuation in the path is accepted by url.Parse)"
+    set:
+      networkPolicy:
+        enabled: true
+      controller:
+        tracing:
+          enabled: true
+          endpoint: "http://otel.obs:4317/a|b{c}"
+    asserts:
+      - lengthEqual:
+          path: spec.egress
+          count: 6
+      - contains:
+          path: spec.egress
+          content:
+            to:
+              - namespaceSelector:
+                  matchLabels:
+                    kubernetes.io/metadata.name: "obs"
+            ports:
+              - protocol: TCP
+                port: 4317
+
+  - it: "'http://otel.obs:4317/[x]': rule for obs/4317 (brackets in the path are accepted by url.Parse)"
+    set:
+      networkPolicy:
+        enabled: true
+      controller:
+        tracing:
+          enabled: true
+          endpoint: "http://otel.obs:4317/[x]"
+    asserts:
+      - lengthEqual:
+          path: spec.egress
+          count: 6
+      - contains:
+          path: spec.egress
+          content:
+            to:
+              - namespaceSelector:
+                  matchLabels:
+                    kubernetes.io/metadata.name: "obs"
+            ports:
+              - protocol: TCP
+                port: 4317
+
+  - it: "'http://otel.obs:4317/\u00fc': rule for obs/4317 (non-ASCII path is accepted by url.Parse)"
+    set:
+      networkPolicy:
+        enabled: true
+      controller:
+        tracing:
+          enabled: true
+          endpoint: "http://otel.obs:4317/\u00fc"
+    asserts:
+      - lengthEqual:
+          path: spec.egress
+          count: 6
+      - contains:
+          path: spec.egress
+          content:
+            to:
+              - namespaceSelector:
+                  matchLabels:
+                    kubernetes.io/metadata.name: "obs"
+            ports:
+              - protocol: TCP
+                port: 4317
+
+  - it: "'https://otel.obs:4318/v1/traces?x=a b': rule for obs/4318 (space in the query is accepted by url.Parse)"
+    set:
+      networkPolicy:
+        enabled: true
+      controller:
+        tracing:
+          enabled: true
+          endpoint: "https://otel.obs:4318/v1/traces?x=a b"
+    asserts:
+      - lengthEqual:
+          path: spec.egress
+          count: 6
+      - contains:
+          path: spec.egress
+          content:
+            to:
+              - namespaceSelector:
+                  matchLabels:
+                    kubernetes.io/metadata.name: "obs"
+            ports:
+              - protocol: TCP
+                port: 4318
+
+  - it: "'http://otel.obs:4317/x?q=%zz': rule for obs/4317 (query escapes are not checked by url.Parse)"
+    set:
+      networkPolicy:
+        enabled: true
+      controller:
+        tracing:
+          enabled: true
+          endpoint: "http://otel.obs:4317/x?q=%zz"
+    asserts:
+      - lengthEqual:
+          path: spec.egress
+          count: 6
+      - contains:
+          path: spec.egress
+          content:
+            to:
+              - namespaceSelector:
+                  matchLabels:
+                    kubernetes.io/metadata.name: "obs"
+            ports:
+              - protocol: TCP
+                port: 4317
+
+  - it: "'grpc://otel.obs:4317/a b': rule for obs/4317 (space in a grpc URL path)"
+    set:
+      networkPolicy:
+        enabled: true
+      controller:
+        tracing:
+          enabled: true
+          endpoint: "grpc://otel.obs:4317/a b"
+    asserts:
+      - lengthEqual:
+          path: spec.egress
+          count: 6
+      - contains:
+          path: spec.egress
+          content:
+            to:
+              - namespaceSelector:
+                  matchLabels:
+                    kubernetes.io/metadata.name: "obs"
+            ports:
+              - protocol: TCP
+                port: 4317
+
+  - it: "'http://otel.obs:4317/a\\tb': no rule (tab, a control character, is rejected at startup)"
+    set:
+      networkPolicy:
+        enabled: true
+      controller:
+        tracing:
+          enabled: true
+          endpoint: "http://otel.obs:4317/a\tb"
+    asserts:
+      - lengthEqual:
+          path: spec.egress
+          count: 5
+
+  - it: "'http://user@:4317': no rule (empty host after userinfo)"
+    set:
+      networkPolicy:
+        enabled: true
+      controller:
+        tracing:
+          enabled: true
+          endpoint: "http://user@:4317"
+    asserts:
+      - lengthEqual:
+          path: spec.egress
+          count: 5
+
+  - it: "'user@:4317': no rule (bare value with userinfo does not resolve)"
+    set:
+      networkPolicy:
+        enabled: true
+      controller:
+        tracing:
+          enabled: true
+          endpoint: "user@:4317"
+    asserts:
+      - lengthEqual:
+          path: spec.egress
+          count: 5
+
+  - it: "tracing disabled: no rule for a Service endpoint"
+    set:
+      networkPolicy:
+        enabled: true
+      controller:
+        tracing:
+          enabled: false
+          endpoint: "otel-collector.observability:4317"
+    asserts:
+      - lengthEqual:
+          path: spec.egress
+          count: 5
