@@ -20,6 +20,7 @@ import (
 	"github.com/lexfrei/cloudflare-tunnel-gateway-controller/internal/logging"
 	"github.com/lexfrei/cloudflare-tunnel-gateway-controller/internal/parentref"
 	"github.com/lexfrei/cloudflare-tunnel-gateway-controller/internal/proxy"
+	"github.com/lexfrei/cloudflare-tunnel-gateway-controller/internal/render"
 	"github.com/lexfrei/cloudflare-tunnel-gateway-controller/internal/routebinding"
 )
 
@@ -266,12 +267,11 @@ func (m *ConfigMapper) isSecretReferencedByConfig(ctx context.Context, secret *c
 	return m.isSecretReferencedByManagedGateway(ctx, secret)
 }
 
-// isSecretReferencedByGatewayConfig matches Secrets that back the
-// GatewayConfig.cloudflareCredentialsSecretRef of any managed Gateway opted into
-// a per-Gateway data plane. The ref is namespace-local (resolved in the
-// GatewayConfig's own namespace), so a same-named Secret elsewhere does not
-// match. Without this, rotating a per-Gateway API token only propagates on the
-// next route reconcile rather than immediately.
+// isSecretReferencedByGatewayConfig matches Secrets a dedicated data plane is
+// resolved from: the connector token, which carries the tunnel identity, the
+// push auth token (explicit or controller-generated) and the API-credential
+// override. Every one is namespace-local to the Gateway, so a same-named Secret
+// elsewhere does not match.
 func (m *ConfigMapper) isSecretReferencedByGatewayConfig(ctx context.Context, secret *corev1.Secret) bool {
 	classConfigs, err := managedClassConfigs(ctx, m.Client, m.ControllerName)
 	if err != nil {
@@ -295,6 +295,10 @@ func (m *ConfigMapper) isSecretReferencedByGatewayConfig(ctx context.Context, se
 
 	for i := range gateways.Items {
 		gateway := &gateways.Items[i]
+		if gateway.Namespace != secret.Namespace {
+			continue
+		}
+
 		if _, dedicated := usesDedicatedPlane(gateway, classConfigs); !dedicated {
 			continue
 		}
@@ -304,19 +308,28 @@ func (m *ConfigMapper) isSecretReferencedByGatewayConfig(ctx context.Context, se
 			continue
 		}
 
-		ref := gwConfig.Spec.CloudflareCredentialsSecretRef
-		if ref == nil {
-			continue
-		}
-
-		// Namespace-local: the override Secret lives in the GatewayConfig's own
-		// namespace, so a same-named Secret in another namespace is not a match.
-		if gwConfig.Namespace == secret.Namespace && ref.Name == secret.Name {
+		if slices.Contains(dataPlaneSecretNames(gateway, gwConfig), secret.Name) {
 			return true
 		}
 	}
 
 	return false
+}
+
+// dataPlaneSecretNames names the Secrets, in the Gateway's namespace, that
+// config.Resolver reads to resolve the Gateway's dedicated data plane.
+func dataPlaneSecretNames(gateway *gatewayv1.Gateway, gwConfig *v1alpha1.GatewayConfig) []string {
+	names := []string{gwConfig.Spec.TunnelTokenSecretRef.Name, render.GeneratedAuthSecretName(gateway)}
+
+	if ref := gwConfig.Spec.AuthTokenSecretRef; ref != nil {
+		names[1] = ref.Name
+	}
+
+	if ref := gwConfig.Spec.CloudflareCredentialsSecretRef; ref != nil {
+		names = append(names, ref.Name)
+	}
+
+	return names
 }
 
 // isSecretReferencedByCredentials matches Secrets that back the
