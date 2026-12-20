@@ -155,6 +155,10 @@ The proxy embeds cloudflared 2026.12.2, which can fetch the edge's root certific
 
 Affected: proxy pods whose egress is narrowed, by `proxy.networkPolicy.egressRestricted` or by a policy or firewall of your own. Allow HTTPS on 443 to `api.cftunnel.com`, or `api.fed.cftunnel.com` for a FedRAMP tunnel. The chart's rule already covers `api.cftunnel.com`; [Troubleshooting](../operations/troubleshooting.md#proxy-pod-stuck-notready-after-a-restart) tells the log's error cases apart and covers a FedRAMP tunnel on IPv6.
 
+## Breaking: the tunnel needs TLS 1.3 to the edge
+
+The proxy now connects to the Cloudflare edge over TLS 1.3 only, as cloudflared 2026.12.2 does; v5 also accepted TLS 1.2. QUIC always runs TLS 1.3, so this changes only the `http2` transport, and the edge itself accepts TLS 1.3. A pod whose egress passes through a TLS-inspecting proxy or firewall that cannot negotiate TLS 1.3 fails the handshake, logs the error and stays `NotReady`. Let that device pass TLS 1.3 to the edge, or exempt the edge from inspection.
+
 ## Behaviour change: shadowed routes are reported per port and scheme
 
 Shadowing is computed per port and scheme. Two routes with the same match on listeners of different ports, or on an `HTTP` and an `HTTPS` listener, no longer shadow each other. A route that loses its match on one port it is reached on is reported `RouteShadowed` even while it still serves another, and the message names that port.
@@ -270,6 +274,7 @@ Each data plane converges once both sides run v6. Avoid route and Gateway change
 - `500` answers from a rule whose `timeouts` or `retry` value is unusable: the rule is dropped.
 - Proxy pods whose `cloudflared_tunnel_ha_connections` stays below 4: connections refused at the tunnel's connection limit.
 - Proxy pods that stay `NotReady` with cloudflared's `Bootstrap request failed; retrying` in their logs: the Cloudflare Tunnel API is out of reach.
+- Proxy pods that stay `NotReady` with TLS handshake errors in their logs: TLS 1.3 to the edge is blocked.
 - A different backend answering a hostname that several routes serve: the route that declared the more specific hostname now wins.
 
 ## What does not change

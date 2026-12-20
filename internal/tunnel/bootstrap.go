@@ -562,7 +562,7 @@ func buildEdgeTLSConfigs() (map[connection.Protocol]*tls.Config, error) {
 		cfg := &tls.Config{
 			RootCAs:    rootCAs,
 			ServerName: tlsSettings.ServerName,
-			MinVersion: tls.VersionTLS12,
+			MinVersion: tls.VersionTLS13,
 		}
 
 		if len(tlsSettings.NextProtos) > 0 {

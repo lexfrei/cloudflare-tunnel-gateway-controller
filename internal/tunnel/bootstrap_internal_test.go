@@ -160,8 +160,8 @@ func TestBuildEdgeTLSConfigs_MinTLSVersion(t *testing.T) {
 
 	for _, proto := range connection.ProtocolList {
 		tlsCfg := configs[proto]
-		assert.Equal(t, uint16(tls.VersionTLS12), tlsCfg.MinVersion,
-			"protocol %s should enforce TLS 1.2 minimum", proto)
+		assert.Equal(t, uint16(tls.VersionTLS13), tlsCfg.MinVersion,
+			"protocol %s should enforce TLS 1.3 minimum", proto)
 	}
 }
 
