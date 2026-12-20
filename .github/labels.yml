@@ -150,7 +150,7 @@
 
 - name: lifecycle/rotten
   color: '795548'
-  description: Denotes an issue or PR that has aged beyond stale and will be auto-closed
+  description: Denotes an issue or PR that was closed after staying stale
 
 # ----------------------------------------------
 # area/ -- subsystem (extensible)
