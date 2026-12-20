@@ -209,7 +209,7 @@ A config push the proxy refuses because it already holds a newer config is logge
 
 ## Behaviour change: a tunnel connection refused at the limit is not retried
 
-The proxy embeds cloudflared 2026.12.0, which no longer retries a tunnel connection the edge refuses because the tunnel has reached its connection limit. Each proxy pod opens 4 connections. A pod that starts on a tunnel close to the limit registers its first connection, turns `Ready`, and runs short of the rest until it restarts; v5 kept retrying them until the limit freed. A running pod refused on reconnect also stays one connection short. A pod whose connections all end this way exits, and Kubernetes restarts it.
+The proxy embeds cloudflared 2026.12.2, which no longer retries a tunnel connection the edge refuses because the tunnel has reached its connection limit. Each proxy pod opens 4 connections. A pod that starts on a tunnel close to the limit registers its first connection, turns `Ready`, and runs short of the rest until it restarts; v5 kept retrying them until the limit freed. A running pod refused on reconnect also stays one connection short. A pod whose connections all end this way exits, and Kubernetes restarts it.
 
 Affected: tunnels whose connectors run close to the limit, for example with a high `proxy.replicas` or a GatewayConfig's `spec.autoscaling.maxReplicas`, or with other connectors on the same token. [Troubleshooting](../operations/troubleshooting.md#proxy-pod-ready-but-running-on-fewer-tunnel-connections) shows how to spot such a pod and what to change.
 

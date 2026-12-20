@@ -15,7 +15,9 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/cloudflare/cloudflared/bootstrap"
 	"github.com/cloudflare/cloudflared/connection"
+	"github.com/cloudflare/cloudflared/credentials"
 	"github.com/cloudflare/cloudflared/orchestration"
 	cfdsignal "github.com/cloudflare/cloudflared/signal"
 	"github.com/cloudflare/cloudflared/supervisor"
@@ -239,6 +241,48 @@ func TestBuildProtocolAndClient_TokenEndpointPassedThrough(t *testing.T) {
 
 	require.NoError(t, err)
 	assert.Equal(t, "us", tunnelCfg.Region)
+}
+
+func TestBuildProtocolAndClient_TunnelAPIURL(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name     string
+		endpoint string
+		want     string
+	}{
+		{name: "global", endpoint: "", want: bootstrap.GlobalBaseURL},
+		{name: "fed", endpoint: credentials.FedEndpoint, want: bootstrap.FedBaseURL},
+		{name: "fed in upper case", endpoint: "FED", want: bootstrap.FedBaseURL},
+		{name: "other region", endpoint: "us", want: bootstrap.GlobalBaseURL},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			token := newTestToken()
+			token.Endpoint = tt.endpoint
+			zlog := newZerologLogger(slog.New(slog.DiscardHandler))
+
+			_, tunnelCfg, err := buildProtocolAndClient(t.Context(), token, connection.AutoSelectFlag, &zlog)
+
+			require.NoError(t, err)
+			assert.Equal(t, tt.want, tunnelCfg.TunnelAPIURL)
+		})
+	}
+}
+
+func TestBuildProtocolAndClient_BootstrapBackoffRetries(t *testing.T) {
+	t.Parallel()
+
+	token := newTestToken()
+	zlog := newZerologLogger(slog.New(slog.DiscardHandler))
+
+	_, tunnelCfg, err := buildProtocolAndClient(t.Context(), token, connection.AutoSelectFlag, &zlog)
+
+	require.NoError(t, err)
+	assert.Equal(t, uint(defaultRetries), tunnelCfg.BootstrapBackoffRetries)
 }
 
 func TestBuildProtocolAndClient_QUICFlowControl(t *testing.T) {

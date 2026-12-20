@@ -98,12 +98,12 @@
       "groupName": null
     },
     {
-      "description": "chungthuang/quic-go is the replace target that github.com/quic-go/quic-go's require line above is shadowed by - unlike the require bump, this one changes the vendored code, and can silently undo a deliberate pin (see issue #610's #612 near-miss). Mark it in the PR title as well as the body so it reads differently from the no-op require bump",
+      "description": "cloudflare/quic-go is the replace target that github.com/quic-go/quic-go's require line above is shadowed by - unlike the require bump, this one changes the vendored code, and can silently undo a deliberate pin (see issue #610's #612 near-miss). Mark it in the PR title as well as the body so it reads differently from the no-op require bump",
       "matchManagers": [
         "gomod"
       ],
       "matchPackageNames": [
-        "github.com/chungthuang/quic-go"
+        "github.com/cloudflare/quic-go"
       ],
       "automerge": false,
       "commitMessageSuffix": " - moves the actual pin, review by hand (FIXME #610)",

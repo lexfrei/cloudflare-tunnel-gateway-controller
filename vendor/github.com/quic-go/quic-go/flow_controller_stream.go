@@ -1,4 +1,4 @@
-package flowcontrol
+package quic
 
 import (
 	"fmt"
@@ -10,36 +10,39 @@ import (
 )
 
 type streamFlowController struct {
-	baseFlowController
+	receiveFlowController
+
+	bytesSent     protocol.ByteCount
+	sendWindow    protocol.ByteCount
+	lastBlockedAt protocol.ByteCount
 
 	streamID protocol.StreamID
 
-	connection connectionFlowControllerI
+	connection *connectionFlowController
 
 	receivedFinalOffset bool
 }
 
-var _ StreamFlowController = &streamFlowController{}
-
-// NewStreamFlowController gets a new flow controller for a stream
-func NewStreamFlowController(
+// newStreamFlowController gets a new flow controller for a stream.
+func newStreamFlowController(
 	streamID protocol.StreamID,
-	cfc ConnectionFlowController,
+	cfc *connectionFlowController,
 	receiveWindow protocol.ByteCount,
 	maxReceiveWindow protocol.ByteCount,
 	initialSendWindow protocol.ByteCount,
 	rttStats *utils.RTTStats,
 	logger utils.Logger,
-) StreamFlowController {
+) *streamFlowController {
 	return &streamFlowController{
-		streamID:   streamID,
-		connection: cfc.(connectionFlowControllerI),
-		baseFlowController: baseFlowController{
+		streamID:      streamID,
+		connection:    cfc,
+		sendWindow:    initialSendWindow,
+		lastBlockedAt: protocol.InvalidByteCount,
+		receiveFlowController: receiveFlowController{
 			rttStats:             rttStats,
 			receiveWindow:        receiveWindow,
 			receiveWindowSize:    receiveWindow,
 			maxReceiveWindowSize: maxReceiveWindow,
-			sendWindow:           initialSendWindow,
 			logger:               logger,
 		},
 	}
@@ -117,18 +120,62 @@ func (c *streamFlowController) Abandon() {
 	}
 }
 
-func (c *streamFlowController) AddBytesSent(n protocol.ByteCount) {
-	c.baseFlowController.AddBytesSent(n)
-	c.connection.AddBytesSent(n)
+func (c *streamFlowController) UpdateSendWindow(offset protocol.ByteCount) (updated bool) {
+	if offset > c.sendWindow {
+		c.sendWindow = offset
+		return true
+	}
+	return false
+}
+
+// TryAddBytesSent adds n bytes if sufficient stream- and connection-level send credit is available.
+func (c *streamFlowController) TryAddBytesSent(n protocol.ByteCount) bool {
+	if c.bytesSent > c.sendWindow || n > c.sendWindow-c.bytesSent {
+		return false
+	}
+	if !c.connection.TryAddBytesSent(n) {
+		return false
+	}
+	c.bytesSent += n
+	return true
+}
+
+// AddBytesSentWithLimiter adds the limiter-approved portion of the available stream- and connection-level send credit.
+func (c *streamFlowController) AddBytesSentWithLimiter(
+	n protocol.ByteCount,
+	limiter func(int) int,
+) (protocol.ByteCount, bool) {
+	if c.bytesSent >= c.sendWindow {
+		return 0, false
+	}
+	n = min(n, c.sendWindow-c.bytesSent)
+	added, limited := c.connection.AddBytesSentWithLimiter(n, limiter)
+	c.bytesSent += added
+	return added, limited
 }
 
 func (c *streamFlowController) SendWindowSize() protocol.ByteCount {
-	return min(c.baseFlowController.SendWindowSize(), c.connection.SendWindowSize())
+	return min(c.sendWindow-c.bytesSent, c.connection.SendWindowSize())
 }
 
+// IsBlocked says if the stream flow control limit is reached.
+func (c *streamFlowController) IsBlocked() bool {
+	return c.bytesSent >= c.sendWindow
+}
+
+// IsConnectionBlocked says if the connection flow control limit is reached.
+func (c *streamFlowController) IsConnectionBlocked() bool {
+	return c.connection.IsBlocked()
+}
+
+// IsNewlyBlocked says if it is newly blocked by stream flow control.
+// For every offset, it only returns true once.
 func (c *streamFlowController) IsNewlyBlocked() bool {
-	blocked, _ := c.baseFlowController.IsNewlyBlocked()
-	return blocked
+	if !c.IsBlocked() || c.sendWindow == c.lastBlockedAt {
+		return false
+	}
+	c.lastBlockedAt = c.sendWindow
+	return true
 }
 
 func (c *streamFlowController) shouldQueueWindowUpdate() bool {
@@ -148,7 +195,10 @@ func (c *streamFlowController) GetWindowUpdate(now monotime.Time) protocol.ByteC
 	offset := c.getWindowUpdate(now)
 	if c.receiveWindowSize > oldWindowSize { // auto-tuning enlarged the window size
 		c.logger.Debugf("Increasing receive flow control window for stream %d to %d", c.streamID, c.receiveWindowSize)
-		c.connection.EnsureMinimumWindowSize(protocol.ByteCount(float64(c.receiveWindowSize)*protocol.ConnectionFlowControlMultiplier), now)
+		c.connection.EnsureMinimumWindowSize(
+			protocol.ByteCount(float64(c.receiveWindowSize)*protocol.ConnectionFlowControlMultiplier),
+			now,
+		)
 	}
 	return offset
 }

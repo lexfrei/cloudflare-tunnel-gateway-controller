@@ -22,6 +22,30 @@ func (c *Config) maxRetryTokenAge() time.Duration {
 	return c.handshakeTimeout()
 }
 
+func (c *Config) initialPacketSize() protocol.ByteCount {
+	if c.InitialPacketSize == 0 {
+		return protocol.InitialPacketSize
+	}
+	return protocol.ByteCount(c.InitialPacketSize)
+}
+
+func (c *Config) maxUDPPayloadSize() protocol.ByteCount {
+	if c.MaxUDPPayloadSize == 0 {
+		return protocol.MaxPacketBufferSize
+	}
+	return protocol.ByteCount(c.MaxUDPPayloadSize)
+}
+
+func validateMaxUDPPayloadSize(size uint16) error {
+	if size == 0 {
+		return nil
+	}
+	if size < protocol.MinInitialPacketSize || size > protocol.MaxPacketBufferSize {
+		return fmt.Errorf("invalid max UDP payload size: %d (must be between %d and %d)", size, protocol.MinInitialPacketSize, protocol.MaxPacketBufferSize)
+	}
+	return nil
+}
+
 func validateConfig(config *Config) error {
 	if config == nil {
 		return nil
@@ -45,6 +69,9 @@ func validateConfig(config *Config) error {
 	if config.InitialPacketSize > protocol.MaxPacketBufferSize {
 		config.InitialPacketSize = protocol.MaxPacketBufferSize
 	}
+	if err := validateMaxUDPPayloadSize(config.MaxUDPPayloadSize); err != nil {
+		return err
+	}
 	// check that all QUIC versions are actually supported
 	for _, v := range config.Versions {
 		if !protocol.IsValidVersion(v) {
@@ -56,6 +83,7 @@ func validateConfig(config *Config) error {
 
 // populateConfig populates fields in the quic.Config with their default values, if none are set
 // it may be called with nil
+// InitialPacketSize keeps zero to distinguish the default from an explicit packet-size floor.
 func populateConfig(config *Config) *Config {
 	if config == nil {
 		config = &Config{}
@@ -100,11 +128,6 @@ func populateConfig(config *Config) *Config {
 	} else if maxIncomingUniStreams < 0 {
 		maxIncomingUniStreams = 0
 	}
-	initialPacketSize := config.InitialPacketSize
-	if initialPacketSize == 0 {
-		initialPacketSize = protocol.InitialPacketSize
-	}
-
 	return &Config{
 		GetConfigForClient:               config.GetConfigForClient,
 		Versions:                         versions,
@@ -118,9 +141,11 @@ func populateConfig(config *Config) *Config {
 		AllowConnectionWindowIncrease:    config.AllowConnectionWindowIncrease,
 		MaxIncomingStreams:               maxIncomingStreams,
 		MaxIncomingUniStreams:            maxIncomingUniStreams,
+		RequireStreamCreditRelease:       config.RequireStreamCreditRelease,
 		TokenStore:                       config.TokenStore,
 		EnableDatagrams:                  config.EnableDatagrams,
-		InitialPacketSize:                initialPacketSize,
+		InitialPacketSize:                config.InitialPacketSize,
+		MaxUDPPayloadSize:                config.MaxUDPPayloadSize,
 		DisablePathMTUDiscovery:          config.DisablePathMTUDiscovery,
 		EnableStreamResetPartialDelivery: config.EnableStreamResetPartialDelivery,
 		Allow0RTT:                        config.Allow0RTT,

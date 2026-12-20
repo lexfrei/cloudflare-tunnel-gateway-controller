@@ -17,9 +17,11 @@ import (
 	"github.com/prometheus/client_golang/prometheus"
 	"github.com/rs/zerolog"
 
+	"github.com/cloudflare/cloudflared/bootstrap"
 	"github.com/cloudflare/cloudflared/client"
 	cfdconfig "github.com/cloudflare/cloudflared/config"
 	"github.com/cloudflare/cloudflared/connection"
+	"github.com/cloudflare/cloudflared/credentials"
 	"github.com/cloudflare/cloudflared/features"
 	"github.com/cloudflare/cloudflared/ingress"
 	"github.com/cloudflare/cloudflared/ingress/origins"
@@ -216,6 +218,7 @@ func StartTunnel(ctx context.Context, cfg *Config) error {
 		orchestrator,
 		connectedSignal,
 		graceShutdownC,
+		nil,
 	)
 
 	return errors.Wrap(err, "tunnel daemon")
@@ -517,6 +520,8 @@ func buildProtocolAndClient(
 		ReportedVersion:                     proxyVersion,
 		Retries:                             defaultRetries,
 		MaxEdgeAddrRetries:                  defaultMaxEdgeAddrRetries,
+		BootstrapBackoffRetries:             defaultRetries,
+		TunnelAPIURL:                        tunnelAPIURL(token.Endpoint),
 		RPCTimeout:                          defaultRPCTimeout,
 		WriteStreamTimeout:                  defaultWriteStreamTimeout,
 		QUICConnectionLevelFlowControlLimit: defaultQUICFlowControlConn,
@@ -524,6 +529,16 @@ func buildProtocolAndClient(
 	}
 
 	return protocolSelector, tunnelCfg, nil
+}
+
+// tunnelAPIURL mirrors cloudflared's own flag defaults: the supervisor refuses
+// to start without a bootstrap base URL, whether or not bootstrap is enabled.
+func tunnelAPIURL(endpoint string) string {
+	if strings.EqualFold(endpoint, credentials.FedEndpoint) {
+		return bootstrap.FedBaseURL
+	}
+
+	return bootstrap.GlobalBaseURL
 }
 
 func buildEdgeTLSConfigs() (map[connection.Protocol]*tls.Config, error) {
