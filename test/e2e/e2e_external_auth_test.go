@@ -37,9 +37,10 @@ const (
 
 // TestExternalAuthThroughEdge drives an HTTPRoute rule's HTTP ExternalAuth
 // filter end to end on the real tunnel: an allowing service lets the request
-// reach the backend with the header it returned, a denying one answers in the
-// backend's place, and a missing one makes every call fail, which the proxy
-// answers with 403.
+// reach the backend with the header it returned when the filter lists it and
+// without it when the list is empty, a denying one answers in the backend's
+// place, and a missing one makes every call fail, which the proxy answers
+// with 403.
 func TestExternalAuthThroughEdge(t *testing.T) {
 	cfg := loadTestConfig(t)
 	httpClient := tunnelClient()
@@ -62,6 +63,7 @@ func TestExternalAuthThroughEdge(t *testing.T) {
 		extAuthRouteRule("/ext-auth-allow", extAuthService, ""),
 		extAuthRouteRule("/ext-auth-deny", extAuthService, extAuthDenyPrefix),
 		extAuthRouteRule("/ext-auth-absent", extAuthMissing, ""),
+		extAuthUnlistedRule("/ext-auth-unlisted"),
 	)
 	skipUnlessCRDAdmits(ctx, t, k8sClient, route)
 	createPortSchemeRoute(t, k8sClient, route)
@@ -76,6 +78,14 @@ func TestExternalAuthThroughEdge(t *testing.T) {
 
 		assert.True(t, strings.HasPrefix(echo.Pod, "echo-v2-"), "the backend must answer, got pod %q", echo.Pod)
 		assert.Equal(t, []string{"alice"}, echo.Headers[extAuthUserHeader], "the allowing answer's header must reach the backend")
+	})
+
+	t.Run("copies no unlisted header", func(t *testing.T) {
+		echo := waitForExternalAuthAnswer(ctx, t, httpClient, routeHost, "/ext-auth-unlisted", allowHeaders, http.StatusOK)
+
+		assert.True(t, strings.HasPrefix(echo.Pod, "echo-v2-"), "the backend must answer, got pod %q", echo.Pod)
+		assert.Equal(t, []string{"mallory"}, echo.Headers[extAuthUserHeader],
+			"with allowedResponseHeaders empty no header of the allowing answer may reach the backend")
 	})
 
 	t.Run("denies", func(t *testing.T) {
@@ -128,6 +138,15 @@ func extAuthRouteRule(path, service, prefix string) gatewayv1.HTTPRouteRule {
 		Type:         gatewayv1.HTTPRouteFilterExternalAuth,
 		ExternalAuth: extAuthFilter(service, prefix),
 	}}
+
+	return rule
+}
+
+// extAuthUnlistedRule is an allowing rule whose filter leaves
+// allowedResponseHeaders empty.
+func extAuthUnlistedRule(path string) gatewayv1.HTTPRouteRule {
+	rule := extAuthRouteRule(path, extAuthService, "")
+	rule.Filters[0].ExternalAuth.HTTPAuthConfig.AllowedResponseHeaders = nil
 
 	return rule
 }
