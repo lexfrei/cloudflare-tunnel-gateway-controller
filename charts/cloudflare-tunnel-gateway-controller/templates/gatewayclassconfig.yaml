@@ -21,6 +21,9 @@ spec:
   {{- if .Values.gatewayClassConfig.allowSharedTunnels }}
   allowSharedTunnels: true
   {{- end }}
+  {{- if .Values.gatewayClassConfig.restrictPerGatewayEgress }}
+  restrictPerGatewayEgress: true
+  {{- end }}
   {{- with .Values.gatewayClassConfig.maxDataPlanesPerNamespace }}
   maxDataPlanesPerNamespace: {{ . }}
   {{- end }}

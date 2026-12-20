@@ -140,6 +140,13 @@ spec:
             # so disabling it is the real escape hatch on strict CNIs that block
             # node-sourced kubelet probes.
             - "--render-network-policy={{ $proxyNetworkPolicy.enabled | default false }}"
+            {{- $cfRanges := (.Values.networkPolicy | default dict).cloudflareIpRanges | default dict }}
+            {{- $cfList := concat ($cfRanges.ipv4 | default list) ($cfRanges.ipv6 | default list) }}
+            {{- if $cfList }}
+            # Edge peers of the restricted egress policy per-Gateway planes get
+            # when their GatewayClassConfig sets restrictPerGatewayEgress.
+            - "--cloudflare-ip-ranges={{ join "," $cfList }}"
+            {{- end }}
             {{- if .Values.leaderElection.enabled }}
             - "--leader-elect=true"
             - "--leader-election-name={{ .Values.leaderElection.leaseName }}"

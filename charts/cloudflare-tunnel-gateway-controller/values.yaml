@@ -41,6 +41,16 @@ gatewayClassConfig:
   # confirm is refused either way. Turn this on only where every party on a
   # shared tunnel is trusted to see the others' routes.
   allowSharedTunnels: false
+  # -- Restrict the egress of every dedicated (per-Gateway) data plane of the
+  # class to the set proxy.networkPolicy.egressRestricted gives the shared
+  # proxy: DNS on 53, networkPolicy.cloudflareIpRanges on TCP 443 and TCP/UDP
+  # 7844, and TCP to pods in any namespace. Backends and authorization services
+  # outside the cluster stop being reachable from those planes. With
+  # proxy.networkPolicy.enabled off, or cloudflareIpRanges empty or holding an
+  # entry that is not a CIDR, the class's dedicated-plane Gateways are refused
+  # with Accepted=False/InvalidParameters. See
+  # https://cf.k8s.lex.la/latest/reference/security/#proxy-egress-requirements.
+  restrictPerGatewayEgress: false
   # -- (int) Cap on how many Gateways in one namespace may each have a dedicated
   # data plane. Every opted-in Gateway renders a proxy Deployment, a Service, a
   # NetworkPolicy and an optional HPA into its namespace, and registers a
@@ -322,7 +332,9 @@ networkPolicy:
   # in the security reference under Egress Requirements.
   kubernetesApiIpBlocks: []
   # -- Cloudflare IP ranges for egress NetworkPolicy. Shared with the proxy
-  # policy's edge-egress rule.
+  # policy's edge-egress rule, and passed to the controller (flag
+  # `--cloudflare-ip-ranges`) for the per-Gateway data planes of a class with
+  # gatewayClassConfig.restrictPerGatewayEgress.
   # Source: https://www.cloudflare.com/ips/
   # Last updated: 2026-12-20
   # To update: refresh the copies in hack/cloudflare-ips (see its README),
@@ -336,7 +348,10 @@ networkPolicy:
   # it carries. To drop the restriction, turn off networkPolicy.enabled for the
   # controller policy and proxy.networkPolicy.egressRestricted for the proxy
   # policy. Each clears only its own policy's guard, so a deployment running
-  # both needs both.
+  # both needs both. Per-Gateway planes are guarded by the controller instead:
+  # with both lists empty, or an entry that is not a CIDR, it refuses the
+  # dedicated-plane Gateways of a class with restrictPerGatewayEgress, and
+  # starts either way.
   cloudflareIpRanges:
     ipv4:
       - 173.245.48.0/20
@@ -668,7 +683,10 @@ proxy:
     # ranges on those ports or listen on 53; see
     # https://cf.k8s.lex.la/latest/reference/security/#proxy-egress-requirements.
     # Off by default: the static Cloudflare CIDR list can drift and break the
-    # tunnel. Enable only if you keep cloudflareIpRanges current.
+    # tunnel. Enable only if you keep cloudflareIpRanges current. Covers the
+    # shared proxy only; per-Gateway data planes take the same restriction from
+    # gatewayClassConfig.restrictPerGatewayEgress, or from the
+    # restrictPerGatewayEgress field of a GatewayClassConfig created outside the chart.
     egressRestricted: false
     # -- Ingress source configuration
     ingress:
