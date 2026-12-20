@@ -205,6 +205,12 @@ func claimedFeatures() []features.FeatureName {
 		// not match any Listener.Port on the referenced Gateway, which works on
 		// any v1 cluster regardless of CRD channel.
 		features.SupportHTTPRouteDestinationPortMatching,
+		// ExternalAuth, HTTP protocol, with a forwarded body up to 64 KiB.
+		// The suite's one test of the filter needs all three; see
+		// TestExternalAuthFeaturesAreClaimedTogether.
+		features.SupportHTTPRouteExternalAuth,
+		features.SupportHTTPRouteExternalAuthHTTP,
+		features.SupportHTTPRouteExternalAuthForwardBody,
 
 		// ListenerSet is in the Gateway API Standard channel as of v1.5.0.
 		// The controller watches ListenerSet resources, honours
@@ -508,4 +514,27 @@ func TestStaleSkipsStayLifted(t *testing.T) {
 			"%q was de-skipped because the v3 proxy satisfies it (see README.md / docs/gateway-api); "+
 				"if it must be skipped again, update the docs in the same change.", name)
 	}
+}
+
+// TestExternalAuthFeaturesAreClaimedTogether pins the ExternalAuth claim: the
+// suite's one ExternalAuth test, HTTPRouteExternalAuthForwardBodyLimit, needs
+// all three features, so they are claimed together, in every run mode, and
+// that test is not skipped.
+func TestExternalAuthFeaturesAreClaimedTogether(t *testing.T) {
+	t.Parallel()
+
+	for _, perGatewayPlanes := range []bool{false, true} {
+		opts := suite.ConformanceOptions{SupportedFeatures: claimedFeatures()}
+		applyRunMode(&opts, perGatewayPlanes)
+
+		for _, feature := range []features.FeatureName{
+			features.SupportHTTPRouteExternalAuth,
+			features.SupportHTTPRouteExternalAuthHTTP,
+			features.SupportHTTPRouteExternalAuthForwardBody,
+		} {
+			assert.Contains(t, opts.SupportedFeatures, feature)
+		}
+	}
+
+	assert.NotContains(t, conformanceSkipTests(), tests.HTTPRouteExternalAuthForwardBodyLimit.ShortName)
 }
