@@ -84,12 +84,12 @@ func markNonRetryable(err error) error {
 // across retries); v3.NewMetrics is inside the vendored fork with no
 // injection point for a memoized registerer, so this wrapper is the only
 // fix available without a fork patch. One mechanism for both is simpler
-// than two, and it comes at a bounded, documented cost: the collector
-// object from a failed attempt is orphaned (unregistered but referenced by
-// that attempt's already-discarded origin dialer/DNS resolver), so these
-// specific cloudflared-internal metrics stop advancing until the process
-// actually connects or restarts. Neither collector is on the proxy's own
-// documented metrics surface.
+// than two, and it comes at a documented cost: the collectors of the first
+// attempt to reach each registration stay registered, and every later
+// attempt's are dropped as duplicates. Once the attempt that registered them
+// has failed, those metrics stop advancing until the process restarts; a
+// later successful connection does not bring them back. Neither collector is
+// on the proxy's own documented metrics surface.
 func ensureRetrySafeRegisterer() {
 	if _, ok := prometheus.DefaultRegisterer.(retrySafeRegisterer); ok {
 		return
