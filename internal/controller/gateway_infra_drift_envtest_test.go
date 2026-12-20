@@ -268,12 +268,12 @@ func TestGatewayInfraReconciler_ApplyConvergesAgainstAPIServer(t *testing.T) {
 		namespace := driftNamespace(ctx, t)
 		gateway := driftGateway(namespace)
 
-		op, err := reconciler.applyNetworkPolicy(ctx, gateway)
+		op, err := reconciler.applyNetworkPolicy(ctx, gateway, false)
 		require.NoError(t, err)
 		require.Equal(t, controllerutil.OperationResultCreated, op, "first apply must create")
 
 		for i := range 2 {
-			op, err := reconciler.applyNetworkPolicy(ctx, gateway)
+			op, err := reconciler.applyNetworkPolicy(ctx, gateway, false)
 			require.NoError(t, err)
 			assert.Equalf(t, controllerutil.OperationResultNone, op,
 				"networkpolicy re-apply %d must be a no-op (PolicyTypes rendered explicitly so the apiserver never infers and drifts it)", i+1)

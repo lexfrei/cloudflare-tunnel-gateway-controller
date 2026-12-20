@@ -95,6 +95,9 @@ type PerGatewayConfig struct {
 	// GatewayConfig is the source object carrying the render knobs
 	// (replicas, autoscaling, resources, image).
 	GatewayConfig *v1alpha1.GatewayConfig
+
+	// RestrictEgress is the class's restrictPerGatewayEgress.
+	RestrictEgress bool
 }
 
 // DataPlaneRef returns the parametersRef a Gateway's data plane resolves
@@ -157,6 +160,41 @@ func (r *Resolver) dataPlaneRef(
 	ref := DataPlaneRef(gateway, classConfig)
 
 	return ref, ref != nil, nil
+}
+
+// classRestrictsEgress reports the class's restrictPerGatewayEgress, refusing
+// it as InvalidParameters when this controller cannot render the policy: a
+// plane rendered without it would run with the open egress the class rules
+// out. A class that cannot be read is classified as for the tunnel policy, so
+// a GatewayClassConfig that is missing, perhaps mid-apply, is retried rather
+// than refused.
+func (r *Resolver) classRestrictsEgress(ctx context.Context, gateway *gatewayv1.Gateway) (bool, error) {
+	className := string(gateway.Spec.GatewayClassName)
+
+	gatewayClass, err := r.readGatewayClass(ctx, className)
+	if err != nil {
+		return false, tunnelPolicyError(className, err)
+	}
+
+	classConfig, err := r.readClassConfig(ctx, gatewayClass.Spec.ParametersRef)
+	if err != nil {
+		return false, tunnelPolicyError(className, err)
+	}
+
+	if !classConfig.Spec.RestrictPerGatewayEgress {
+		return false, nil
+	}
+
+	// Kept short: the condition message is cut at its length limit, and the
+	// GatewayClass, hence its config, is named on the Gateway already.
+	if r.perGatewayEgressProblem != "" {
+		return false, errors.Wrapf(ErrInvalidParameters,
+			"restrictPerGatewayEgress is not enforced: %s; "+
+				"a running data plane is not restricted by it and keeps its previous NetworkPolicy",
+			r.perGatewayEgressProblem)
+	}
+
+	return true, nil
 }
 
 // ResolveForGateway resolves the per-Gateway data-plane configuration. A
@@ -232,6 +270,11 @@ func (r *Resolver) resolveStatusConfig(
 		return nil, err
 	}
 
+	restrictEgress, err := r.classRestrictsEgress(ctx, gateway)
+	if err != nil {
+		return nil, err
+	}
+
 	gwConfig, err := r.getGatewayConfig(ctx, gateway, ref, fromClass)
 	if err != nil {
 		return nil, err
@@ -261,6 +304,7 @@ func (r *Resolver) resolveStatusConfig(
 		TunnelToken:       token,
 		TunnelTokenSecret: tokenSecretName,
 		GatewayConfig:     gwConfig,
+		RestrictEgress:    restrictEgress,
 	}, nil
 }
 

@@ -97,6 +97,31 @@ type GatewayClassConfigSpec struct {
 	// +kubebuilder:validation:Minimum=1
 	MaxDataPlanesPerNamespace *int32 `json:"maxDataPlanesPerNamespace,omitempty"`
 
+	// RestrictPerGatewayEgress narrows the egress of the per-Gateway data
+	// planes of this class, and only those: the shared proxy's egress is set
+	// by the chart value proxy.networkPolicy.egressRestricted, which this
+	// field neither reads nor changes. The planes get the rules that value
+	// gives the shared proxy: DNS on port 53, the controller's Cloudflare IP
+	// ranges on TCP 443 and TCP and UDP 7844, and TCP to pods in any
+	// namespace.
+	//
+	// Backends and authorization services outside the cluster stop being
+	// reachable from these planes. NetworkPolicies are additive, so a tenant
+	// allowed to create NetworkPolicies in its namespace can open egress for
+	// its own plane again.
+	//
+	// While the controller cannot render the policy, because it runs with
+	// --render-network-policy=false or has no usable Cloudflare IP ranges, turning
+	// this on restricts nothing: the class's Gateways with a dedicated data
+	// plane are refused with Accepted=False/InvalidParameters, no new plane is
+	// rendered, and a plane already running keeps the NetworkPolicy it had,
+	// so one rendered before the field was set stays unrestricted.
+	// Check the Gateways' Accepted condition after turning it on. It lives
+	// here, on the cluster-scoped GatewayClassConfig, so a tenant cannot
+	// switch it off.
+	// +optional
+	RestrictPerGatewayEgress bool `json:"restrictPerGatewayEgress,omitempty"`
+
 	// PerGatewayDataPlanes makes a dedicated data plane the default for every
 	// Gateway of this class. Omitted, a Gateway without
 	// spec.infrastructure.parametersRef is served by the shared data plane.

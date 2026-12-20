@@ -4,6 +4,7 @@ import (
 	"context"
 	"log/slog"
 	"net"
+	"net/netip"
 	"net/url"
 	"os"
 	"strings"
@@ -199,6 +200,11 @@ type Config struct {
 	// shared proxy.
 	RenderNetworkPolicy bool
 
+	// CloudflareIPRanges (CIDRs) are the edge peers of the restricted egress
+	// policy rendered for the dedicated planes of a class that sets
+	// restrictPerGatewayEgress. The chart wires its networkPolicy.cloudflareIpRanges.
+	CloudflareIPRanges []string
+
 	// ProxyImage is the container image for per-Gateway rendered proxy
 	// Deployments (GatewayConfig data planes). The chart wires it to the
 	// release's proxy image; GatewayConfig.spec.image overrides per Gateway.
@@ -333,7 +339,9 @@ func Run(ctx context.Context, cfg *Config) error {
 
 	// Create config resolver. When tracing is on, instrument the Cloudflare
 	// API client so outbound API calls emit client spans.
-	var resolverOpts []config.ResolverOption
+	cloudflareRanges, egressProblem := perGatewayEgressSetup(logger, cfg.RenderNetworkPolicy, cfg.CloudflareIPRanges)
+
+	resolverOpts := []config.ResolverOption{config.WithPerGatewayEgressProblem(egressProblem)}
 	if cfg.Tracing {
 		resolverOpts = append(resolverOpts, config.WithCloudflareTracing())
 	}
@@ -405,6 +413,7 @@ func Run(ctx context.Context, cfg *Config) error {
 		MonitoringNamespaceSelector: monitoringSelector,
 		ControllerPodSelector:       controllerPodSelector,
 		RenderNetworkPolicy:         cfg.RenderNetworkPolicy,
+		CloudflareIPRanges:          cloudflareRanges,
 		ClusterDomain:               cfg.ClusterDomain,
 	}
 
@@ -728,6 +737,54 @@ func qualifyProxyEndpoints(endpoints []string, clusterDomain string) []string {
 	}
 
 	return out
+}
+
+// perGatewayEgressSetup turns --cloudflare-ip-ranges into the ranges the
+// restricted egress policy is rendered with and the reason, if any, this
+// controller cannot render it. It never fails the start: the ranges matter
+// only to a class that sets restrictPerGatewayEgress, so an unusable list is
+// logged once and refuses those classes alone.
+func perGatewayEgressSetup(logger logr.Logger, renderNetworkPolicy bool, entries []string) ([]netip.Prefix, string) {
+	ranges, err := parseCloudflareIPRanges(entries)
+	if err != nil {
+		logger.Error(err, "--cloudflare-ip-ranges is unusable; GatewayClasses that set restrictPerGatewayEgress "+
+			"have their dedicated data planes refused until it is fixed")
+	}
+
+	return ranges, perGatewayEgressProblem(renderNetworkPolicy, ranges, err != nil)
+}
+
+// parseCloudflareIPRanges parses the --cloudflare-ip-ranges CIDRs, clearing
+// host bits. An entry that is not a CIDR makes the whole list unusable:
+// dropping it would cut the planes off from part of the edge.
+func parseCloudflareIPRanges(ranges []string) ([]netip.Prefix, error) {
+	var prefixes []netip.Prefix
+
+	for _, entry := range ranges {
+		prefix, err := netip.ParsePrefix(strings.TrimSpace(entry))
+		if err != nil {
+			return nil, errors.Wrapf(err, "parsing Cloudflare IP range %q", entry)
+		}
+
+		prefixes = append(prefixes, prefix.Masked())
+	}
+
+	return prefixes, nil
+}
+
+// perGatewayEgressProblem says why a class asking for restricted per-Gateway
+// egress cannot be served by this controller, or returns "" when it can.
+func perGatewayEgressProblem(renderNetworkPolicy bool, ranges []netip.Prefix, rangesUnparsable bool) string {
+	switch {
+	case !renderNetworkPolicy:
+		return "the controller runs with --render-network-policy=false"
+	case rangesUnparsable:
+		return "the controller has an unparsable --cloudflare-ip-ranges"
+	case len(ranges) == 0:
+		return "the controller has no --cloudflare-ip-ranges"
+	}
+
+	return ""
 }
 
 // parseLabelSelector parses a kubectl label-selector string into a

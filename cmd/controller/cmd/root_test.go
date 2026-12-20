@@ -317,3 +317,35 @@ func TestVersion_InitialValues(t *testing.T) {
 	assert.NotEmpty(t, version)
 	assert.NotEmpty(t, gitsha)
 }
+
+// TestControllerConfig_CloudflareIPRanges pins both spellings the controller
+// reads the Cloudflare ranges in: comma-separated on the flag the chart
+// passes, space-separated in the environment variable.
+func TestControllerConfig_CloudflareIPRanges(t *testing.T) {
+	want := []string{"173.245.48.0/20", "2400:cb00::/32"}
+
+	t.Run("flag", func(t *testing.T) {
+		viper.Reset()
+		t.Cleanup(viper.Reset)
+
+		registered := rootCmd.Flags().Lookup("cloudflare-ip-ranges")
+		require.NotNil(t, registered)
+		t.Cleanup(func() { _ = registered.Value.(pflag.SliceValue).Replace(nil) })
+
+		flags := pflag.NewFlagSet("controller", pflag.ContinueOnError)
+		flags.AddFlag(registered)
+		require.NoError(t, flags.Parse([]string{"--cloudflare-ip-ranges=173.245.48.0/20,2400:cb00::/32"}))
+		require.NoError(t, viper.BindPFlags(flags))
+
+		assert.Equal(t, want, controllerConfig(discardLogger(), false).CloudflareIPRanges)
+	})
+
+	t.Run("environment", func(t *testing.T) {
+		viper.Reset()
+		t.Cleanup(viper.Reset)
+		t.Setenv("CF_CLOUDFLARE_IP_RANGES", "173.245.48.0/20 2400:cb00::/32")
+		initConfig()
+
+		assert.Equal(t, want, controllerConfig(discardLogger(), false).CloudflareIPRanges)
+	})
+}
