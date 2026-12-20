@@ -218,6 +218,16 @@ A tenant data plane is locked down by default on three axes:
 
 Authentication and the NetworkPolicy bound reach; TLS provides confidentiality for the bearer token and, where the Gateway configures backend mTLS, the client certificate's private key. With `proxy.configAPITLS.enabled: false` the push is plain HTTP and an on-path party inside the cluster reads both on a CNI without pod-to-pod encryption — see [Config API TLS](../reference/security.md#config-api-tls).
 
+### Restricting egress
+
+Egress from a dedicated plane is open by default. `proxy.networkPolicy.egressRestricted` narrows the shared plane only. To give every dedicated plane of a class the same restriction, set `restrictPerGatewayEgress: true` on its [GatewayClassConfig](../configuration/gatewayclassconfig.md#specrestrictpergatewayegress-optional) (chart value `gatewayClassConfig.restrictPerGatewayEgress` when the chart creates it). The controller then adds egress rules to each plane's NetworkPolicy: DNS on port 53, the chart's `networkPolicy.cloudflareIpRanges` on TCP 443 and TCP and UDP 7844, and TCP to pods in any namespace. A manual edit of those rules is reverted on the next reconcile, and turning the field off returns the policy to ingress-only.
+
+Backends and authorization services outside the cluster stop being reachable unless they sit in the Cloudflare ranges on those ports. An ExternalAuth service that the policy cuts off, on a listener or a route, fails closed: the requests it guards are denied with 403, or `PERMISSION_DENIED` for gRPC. The full list of what a plane dials is in [Proxy Egress Requirements](../reference/security.md#proxy-egress-requirements).
+
+If the controller cannot render the policy, because `proxy.networkPolicy.enabled` is off or the Cloudflare range lists are empty or hold an entry that is not a CIDR, it refuses the class's dedicated-plane Gateways with `Accepted=False`/`InvalidParameters` and a message naming the cause, and renders no new plane for them. A plane that is already running keeps running as it was, NetworkPolicy included, and gets no route changes until the cause is fixed.
+
+NetworkPolicies are additive. A tenant allowed to create NetworkPolicies in its namespace can open egress for its own plane with a policy that selects the plane's pods, the same caveat as for the shared plane. Withhold `create` on NetworkPolicy from tenants for whom the restriction must hold. Where the CNI does not enforce egress policy, the rules have no effect.
+
 Also note the RBAC equivalence: `create` on `GatewayConfig` (plus a Gateway referencing it) lets a user run an arbitrary image via `spec.image` under the namespace's default ServiceAccount — see the [security reference](../reference/security.md).
 
 ## Operational notes

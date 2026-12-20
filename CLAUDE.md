@@ -94,7 +94,7 @@ helm template test charts/cloudflare-tunnel-gateway-controller --values charts/c
 
 ### Custom Resource Definitions
 
-- **GatewayClassConfig** (`api/v1alpha1/`): Cluster-scoped CRD for configuring Cloudflare credentials and tunnel ID. Referenced by GatewayClass via `parametersRef`. Spec carries `cloudflareCredentialsSecretRef`, `tunnelID`, and the optional `accountId`, `allowSharedTunnels`, `maxDataPlanesPerNamespace` and `perGatewayDataPlanes`. Shared-proxy configuration (replicas, tunnel token, probes, access log, websocket timeouts) lives in Helm chart values, not in the CRD.
+- **GatewayClassConfig** (`api/v1alpha1/`): Cluster-scoped CRD for configuring Cloudflare credentials and tunnel ID. Referenced by GatewayClass via `parametersRef`. Spec carries `cloudflareCredentialsSecretRef`, `tunnelID`, and the optional `accountId`, `allowSharedTunnels`, `maxDataPlanesPerNamespace`, `restrictPerGatewayEgress` and `perGatewayDataPlanes`. Shared-proxy configuration (replicas, tunnel token, probes, access log, websocket timeouts) lives in Helm chart values, not in the CRD.
 
 - **GatewayConfig** (`api/v1alpha1/gatewayconfig_types.go`): Namespaced CRD for per-Gateway data planes, referenced from `Gateway.spec.infrastructure.parametersRef`. Carries the namespace-local connector-token Secret ref (tunnel identity is PARSED from the token — no separate tunnelID field), optional API-credential and push-auth overrides, replicas/autoscaling (CEL: mutually exclusive), resources, and image override.
 

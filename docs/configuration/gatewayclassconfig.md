@@ -81,6 +81,19 @@ spec:
   maxDataPlanesPerNamespace: 5
 ```
 
+### `spec.restrictPerGatewayEgress` (optional)
+
+Restricts the egress of every dedicated data plane of the class to what the shared plane allows under the chart's `proxy.networkPolicy.egressRestricted`: DNS on port 53, the Cloudflare ranges on TCP 443 and TCP and UDP 7844, and TCP to pods in any namespace. Defaults to `false`, which keeps the ingress-only NetworkPolicy and leaves egress open. `proxy.networkPolicy.egressRestricted` covers the shared plane only.
+
+The Cloudflare ranges are the chart's `networkPolicy.cloudflareIpRanges`, passed to the controller as `--cloudflare-ip-ranges`. Out-of-cluster backends and authorization services outside those ranges stop being reachable from these planes; see [Proxy Egress Requirements](../reference/security.md#proxy-egress-requirements). Turning the field on while the controller cannot render the policy, because it runs with `--render-network-policy=false`, without Cloudflare ranges, or with a range that is not a CIDR, restricts nothing: the class's dedicated-plane Gateways are refused (`Accepted=False`, reason `InvalidParameters`) with a message naming which of these applies, no new plane is rendered, and a plane already running keeps the NetworkPolicy it had, so one rendered before the field was set stays unrestricted. Check the Gateways' `Accepted` condition after turning the field on.
+
+The field lives on the cluster-scoped GatewayClassConfig so a tenant cannot switch it off. NetworkPolicies are additive, though: a tenant allowed to create NetworkPolicies in its namespace can open egress for its own plane with a policy of its own.
+
+```yaml
+spec:
+  restrictPerGatewayEgress: true
+```
+
 ### `spec.perGatewayDataPlanes` (optional)
 
 Makes a dedicated data plane the default for every Gateway of the class. `defaultGatewayConfigName` names a `GatewayConfig`; a Gateway without its own `spec.infrastructure.parametersRef` is configured as if it referenced the GatewayConfig of that name in its own namespace. Omitted, such Gateways keep the shared data plane.
