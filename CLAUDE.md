@@ -539,7 +539,9 @@ Standalone labels not enumerated above (`epic`, `community`, `help wanted`, `goo
 - `lifecycle/active` — Actively being worked on by a contributor
 - `lifecycle/frozen` — Should not auto-close due to staleness
 - `lifecycle/stale` — Stale due to no activity
-- `lifecycle/rotten` — Aged beyond stale; will auto-close
+- `lifecycle/rotten` — Closed after staying stale
+
+`.github/workflows/stale.yaml` runs daily: an issue or PR idle for 60 days gets `lifecycle/stale`, and one still idle 14 days later is closed with `lifecycle/rotten`; any activity removes `lifecycle/stale`. Label an item `lifecycle/frozen` to keep it open. The workflow's `exempt-issue-labels` and `exempt-pr-labels` list the other labels that exempt an item; PRs carrying `area/dependencies` are among them, so Renovate PRs never go stale, and Renovate keeps `lifecycle/frozen` on the Dependency Dashboard issue through `dependencyDashboard.labels` in `renovate.json`.
 
 ### do-not-merge/ — PR merge blockers (Prow convention)
 
