@@ -342,12 +342,12 @@ func (f fakeRegisterer) MustRegister(...prometheus.Collector) {
 
 func (f fakeRegisterer) Unregister(prometheus.Collector) bool { return false }
 
-// TestRetrySafeRegisterer_SwallowsAlreadyRegistered pins the core behavior:
+// TestRetrySafeRegisterer_DuplicateDoesNotPanic pins the core behavior:
 // registering a fresh collector describing an already-registered metric
 // (same name/labels, different object -- exactly what a second
 // buildOrchestrator call produces) must not panic. Uses its own local
 // registry, not prometheus.DefaultRegisterer, so it is safe to parallelize.
-func TestRetrySafeRegisterer_SwallowsAlreadyRegistered(t *testing.T) {
+func TestRetrySafeRegisterer_DuplicateDoesNotPanic(t *testing.T) {
 	t.Parallel()
 
 	reg := prometheus.NewRegistry()
@@ -360,7 +360,7 @@ func TestRetrySafeRegisterer_SwallowsAlreadyRegistered(t *testing.T) {
 	})
 }
 
-// TestRetrySafeRegisterer_PanicsOnNonDuplicateError pins that the swallow is
+// TestRetrySafeRegisterer_PanicsOnNonDuplicateError pins that the tolerance is
 // scoped to AlreadyRegisteredError specifically: a genuine registration
 // failure (invalid descriptor, inconsistent labels, etc.) must still panic,
 // matching MustRegister's documented contract, not be silently dropped. Uses

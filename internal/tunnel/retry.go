@@ -62,34 +62,24 @@ func markNonRetryable(err error) error {
 }
 
 // ensureRetrySafeRegisterer swaps prometheus.DefaultRegisterer for a
-// wrapper that tolerates re-registering the same collector, unless it is
-// already wrapped. StartTunnelWithRetry calls this before every attempt.
+// retrySafeRegisterer, unless it is already wrapped. StartTunnelWithRetry
+// calls this once, before the first attempt.
 //
 // It exists because a bootstrap retry calls StartTunnel -- and therefore
 // buildOrchestrator and, further in, the vendored supervisor.NewSupervisor
 // -- more than once in the same process. Both unconditionally MustRegister
-// cloudflared's own Prometheus collectors on prometheus.DefaultRegisterer
+// freshly constructed cloudflared collectors on prometheus.DefaultRegisterer
 // (origins.NewMetrics inside buildTunnelConfig; v3.NewMetrics inside
-// NewSupervisor), written assuming "construct once per process." A second
-// bootstrap attempt registering the exact same collector a second time is
-// not a bug to report -- it is the still-registered collector from the
-// first (failed) attempt, so client_golang's AlreadyRegisteredError for
-// that specific case is swallowed rather than left to panic. A genuine
-// registration failure (a different metric, malformed descriptor) is not
-// an AlreadyRegisteredError and still panics.
+// NewSupervisor), written assuming "construct once per process." The plain
+// registry would panic on the second attempt's AlreadyRegisteredError, or,
+// with that error swallowed, keep exposing the failed attempt's collectors
+// while the running attempt writes to collectors nobody scrapes.
+// v3.NewMetrics is inside the vendored fork with no injection point, so the
+// registerer is the only place to fix both without a fork patch.
 //
-// buildOrchestrator's origins.NewMetrics call is the only one this package
-// controls directly and could otherwise fix by memoizing instead (reusing
-// one collector across attempts keeps that specific metric's value alive
-// across retries); v3.NewMetrics is inside the vendored fork with no
-// injection point for a memoized registerer, so this wrapper is the only
-// fix available without a fork patch. One mechanism for both is simpler
-// than two, and it comes at a documented cost: the collectors of the first
-// attempt to reach each registration stay registered, and every later
-// attempt's are dropped as duplicates. Once the attempt that registered them
-// has failed, those metrics stop advancing until the process restarts; a
-// later successful connection does not bring them back. Neither collector is
-// on the proxy's own documented metrics surface.
+// The wrapper makes a scrape read the collectors of the latest attempt to
+// register them. Their counters start from zero on that attempt, as they
+// would after a process restart.
 func ensureRetrySafeRegisterer() {
 	if _, ok := prometheus.DefaultRegisterer.(retrySafeRegisterer); ok {
 		return
@@ -98,29 +88,52 @@ func ensureRetrySafeRegisterer() {
 	prometheus.DefaultRegisterer = retrySafeRegisterer{prometheus.DefaultRegisterer}
 }
 
-// retrySafeRegisterer wraps a prometheus.Registerer so MustRegister no
-// longer panics when a collector describing an already-registered metric
-// (same name and labels, not necessarily the same object) is registered
-// again. See ensureRetrySafeRegisterer for why that happens on a bootstrap
-// retry, and why swallowing it here is safe.
+// retrySafeRegisterer wraps a prometheus.Registerer so MustRegister of a
+// collector describing an already-registered metric replaces what the
+// registry exposes instead of panicking. Every collector MustRegister adds is
+// registered behind a replaceableCollector, so the replacement is one atomic
+// store and no scrape ever misses the family. A duplicate of a collector the
+// wrapper did not register (one registered on the underlying registry
+// directly, as an init() does) is ignored, and that collector stays exposed.
+// Errors other than AlreadyRegisteredError still panic.
 type retrySafeRegisterer struct {
 	prometheus.Registerer
 }
 
 func (r retrySafeRegisterer) MustRegister(collectors ...prometheus.Collector) {
 	for _, c := range collectors {
-		err := r.Register(c)
+		replaceable := &replaceableCollector{}
+		replaceable.current.Store(&c)
+
+		err := r.Register(replaceable)
 		if err == nil {
 			continue
 		}
 
 		var alreadyRegistered prometheus.AlreadyRegisteredError
-		if errors.As(err, &alreadyRegistered) {
-			continue
+		if !errors.As(err, &alreadyRegistered) {
+			panic(err)
 		}
 
-		panic(err)
+		if existing, ok := alreadyRegistered.ExistingCollector.(*replaceableCollector); ok {
+			existing.current.Store(&c)
+		}
 	}
+}
+
+// replaceableCollector exposes whichever collector was stored last. The
+// registry keys collectors by their descriptors, which every replacement
+// shares, so swapping the inner collector never re-registers anything.
+type replaceableCollector struct {
+	current atomic.Pointer[prometheus.Collector]
+}
+
+func (r *replaceableCollector) Describe(ch chan<- *prometheus.Desc) {
+	(*r.current.Load()).Describe(ch)
+}
+
+func (r *replaceableCollector) Collect(ch chan<- prometheus.Metric) {
+	(*r.current.Load()).Collect(ch)
 }
 
 // StartTunnelWithRetry wraps StartTunnel in a capped exponential-backoff
