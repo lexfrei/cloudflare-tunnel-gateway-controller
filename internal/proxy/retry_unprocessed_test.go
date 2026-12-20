@@ -422,6 +422,8 @@ func redialRefusedBackend(t *testing.T) (string, func()) {
 		once.Do(func() {
 			reopened, err := (&net.ListenConfig{}).Listen(ctx, "tcp", addr)
 			if err != nil {
+				t.Errorf("reopen %s: %v", addr, err)
+
 				return
 			}
 
@@ -517,8 +519,8 @@ func TestRetry_DialRefusedAfterTransportReplayIsRetried(t *testing.T) {
 
 			assert.Equal(t, tt.wantStatus, rec.Code)
 			assert.InDelta(t, tt.wantRetries, gatherValue(t, reg, retriesMetric, map[string]string{"reason": "dial"}), 0)
-			// A retried POST dials the still-closed port and fails too, so
-			// only a retry of any reason shows it.
+			// A wrongly retried POST is counted under the lost connection's
+			// reason, not "dial", and still ends in 502.
 			assert.InDelta(t, tt.wantRetries, gatherValue(t, reg, retriesMetric, map[string]string{}), 0)
 		})
 	}
