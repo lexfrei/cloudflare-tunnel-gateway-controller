@@ -62,9 +62,6 @@ func UnsupportedExternalAuth(auth *gatewayv1.HTTPExternalAuthFilter) *ExternalAu
 	case auth.ExternalAuthProtocol != gatewayv1.HTTPRouteExternalAuthHTTPProtocol:
 		return accepted("protocol " + string(auth.ExternalAuthProtocol) + " is not supported; use HTTP")
 	case auth.ForwardBody != nil && auth.ForwardBody.MaxSize > 0:
-		// Gateway API v1.7.0 contradicts itself on an oversize body:
-		// HTTPExternalAuthFilter.ForwardBody says reject it with a 4xx,
-		// ForwardBodyConfig.MaxSize says truncate it. Neither is picked.
 		return accepted("forwardBody is not supported; omit it or set maxSize to 0")
 	case (auth.BackendRef.Group != nil && !coregroup.Is(string(*auth.BackendRef.Group))) ||
 		(auth.BackendRef.Kind != nil && *auth.BackendRef.Kind != "Service"):
@@ -75,11 +72,45 @@ func UnsupportedExternalAuth(auth *gatewayv1.HTTPExternalAuthFilter) *ExternalAu
 		return &ExternalAuthRefusal{
 			Target: ExternalAuthRefusalResolvedRefs, Reason: gatewayv1.RouteReasonUnsupportedValue, Detail: "backendRef must set a valid port",
 		}
-	case auth.HTTPAuthConfig != nil && auth.HTTPAuthConfig.Path != "" && !ValidExternalAuthPath(auth.HTTPAuthConfig.Path):
-		return accepted("http.path is not a usable path prefix: it may not contain a dot segment, an encoded '?' or '#'")
+	}
+
+	if detail := unsupportedHTTPAuthConfig(auth.HTTPAuthConfig); detail != "" {
+		return accepted(detail)
 	}
 
 	return nil
+}
+
+func unsupportedHTTPAuthConfig(cfg *gatewayv1.HTTPAuthConfig) string {
+	if cfg == nil {
+		return ""
+	}
+
+	if cfg.Path != "" && !ValidExternalAuthPath(cfg.Path) {
+		return "http.path is not a usable path prefix: it may not contain a dot segment, an encoded '?' or '#'"
+	}
+
+	for _, name := range cfg.AllowedResponseHeaders {
+		if ControlResponseHeader(name) {
+			return "http.allowedResponseHeaders may not list the control header " + name
+		}
+	}
+
+	return ""
+}
+
+// ControlResponseHeader reports whether an ExternalAuth filter that lists name
+// in allowedResponseHeaders must be rejected, to prevent request smuggling
+// (HTTPAuthConfig.AllowedResponseHeaders). Header names are case-insensitive.
+func ControlResponseHeader(name string) bool {
+	switch strings.ToLower(name) {
+	case "content-length", "transfer-encoding", "te", "connection", "keep-alive",
+		"upgrade", "proxy-connection", "trailer", "http2-settings", "expect",
+		"host", "authority", ":authority", "proxy-authenticate", "proxy-authorization":
+		return true
+	default:
+		return false
+	}
 }
 
 // ValidExternalAuthPath accepts the spec's character set and refuses a dot

@@ -83,6 +83,13 @@ func TestConvertHTTPRoutes_ExternalAuthThatCannotRunFailsClosed(t *testing.T) {
 			target: proxy.DiagnosticAccepted, reason: gatewayv1.RouteReasonUnsupportedValue,
 		},
 		{
+			name: "control header in allowedResponseHeaders",
+			mutate: func(auth *gatewayv1.HTTPExternalAuthFilter) {
+				auth.HTTPAuthConfig = &gatewayv1.HTTPAuthConfig{AllowedResponseHeaders: []string{"X-User", "transfer-encoding"}}
+			},
+			target: proxy.DiagnosticAccepted, reason: gatewayv1.RouteReasonUnsupportedValue,
+		},
+		{
 			name: "not a Service",
 			mutate: func(auth *gatewayv1.HTTPExternalAuthFilter) {
 				auth.BackendRef.Group = new(gatewayv1.Group("example.com"))
@@ -180,7 +187,9 @@ func TestRouteExternalAuth_AllowAndDeny(t *testing.T) {
 
 	allowed := backendRule(nil, backend.server.URL)
 	allowed.Matches = []proxy.RouteMatch{{Path: &proxy.PathMatch{Type: proxy.PathMatchPathPrefix, Value: "/open"}}}
-	allowed.Filters = []proxy.RouteFilter{externalAuth(allow.server.URL)}
+	allowFilter := externalAuth(allow.server.URL)
+	allowFilter.ExternalAuth.AllowedResponseHeaders = []string{"X-User"}
+	allowed.Filters = []proxy.RouteFilter{allowFilter}
 
 	denied := backendRule(nil, backend.server.URL)
 	denied.Filters = []proxy.RouteFilter{externalAuth(deny.server.URL)}

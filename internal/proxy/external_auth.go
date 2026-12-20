@@ -63,6 +63,8 @@ var (
 	errExternalAuthPath     = errors.New("externalAuth path is not a valid path prefix")
 	errExternalAuthAnswer   = errors.New("authorization answer exceeds the proxy's bounds")
 	errExternalAuthNoDialer = errors.New("externalAuth needs the handler's transport pool")
+
+	errExternalAuthControlHeader = errors.New("externalAuth allowedResponseHeaders lists a control header")
 )
 
 // externalAuthOwnedHeader reports a header never copied from an
@@ -109,6 +111,12 @@ func validateExternalAuth(cfg *ExternalAuthConfig) error {
 
 	if cfg.Path != "" && !routebinding.ValidExternalAuthPath(cfg.Path) {
 		return errors.Wrapf(errExternalAuthPath, "%q", cfg.Path)
+	}
+
+	for _, name := range cfg.AllowedResponseHeaders {
+		if routebinding.ControlResponseHeader(name) {
+			return errors.Wrapf(errExternalAuthControlHeader, "%q", name)
+		}
 	}
 
 	return nil
@@ -162,11 +170,9 @@ func newExternalAuthFilter(cfg *ExternalAuthConfig, factory TransportFactory, ti
 		filter.allowedRequest = append(filter.allowedRequest, http.CanonicalHeaderKey(name))
 	}
 
-	if len(cfg.AllowedResponseHeaders) > 0 {
-		filter.allowedResponse = make(map[string]bool, len(cfg.AllowedResponseHeaders))
-		for _, name := range cfg.AllowedResponseHeaders {
-			filter.allowedResponse[http.CanonicalHeaderKey(name)] = true
-		}
+	filter.allowedResponse = make(map[string]bool, len(cfg.AllowedResponseHeaders))
+	for _, name := range cfg.AllowedResponseHeaders {
+		filter.allowedResponse[http.CanonicalHeaderKey(name)] = true
 	}
 
 	return filter, nil
@@ -295,20 +301,16 @@ func headerWithinBounds(header http.Header) bool {
 	return values <= maxExternalAuthHeaderValues && size <= maxExternalAuthHeaderBytes
 }
 
-// admit copies an allowing answer's headers onto req, replacing the client's
-// values of the same name, except the headers the proxy owns and any the
-// answer's Connection header nominates.
+// admit copies an allowing answer's allowed headers onto req, replacing the
+// client's values of the same name, except the headers the proxy owns and any
+// the answer's Connection header nominates.
 func (f *externalAuthFilter) admit(req *http.Request, header http.Header) {
 	nominated := connectionNominated(header)
 
 	for name, values := range header {
 		canonical := http.CanonicalHeaderKey(name)
 
-		if externalAuthOwnedHeader(canonical) || nominated[canonical] {
-			continue
-		}
-
-		if f.allowedResponse != nil && !f.allowedResponse[canonical] {
+		if !f.allowedResponse[canonical] || externalAuthOwnedHeader(canonical) || nominated[canonical] {
 			continue
 		}
 

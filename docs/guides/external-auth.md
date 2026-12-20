@@ -6,7 +6,7 @@ The proxy can ask an authorization service about every request an HTTPRoute rule
 
 The proxy sends the authorization service a request with the client's method, path (behind `http.path` when it is set) and query, the client's `Host`, its `Authorization` header and the headers listed in `http.allowedHeaders`. The body is never sent.
 
-- A `200` answer lets the request continue. The answer's headers listed in `http.allowedResponseHeaders`, or all of them when the list is empty, replace the request's headers of the same name. Headers the proxy owns are never copied; see [limitations](../gateway-api/limitations.md#external-authorization).
+- A `200` answer lets the request continue. The answer's headers listed in `http.allowedResponseHeaders` replace the request's headers of the same name; with the list empty, no header of the answer is copied. Headers the proxy owns are never copied, even when listed; see [limitations](../gateway-api/limitations.md#external-authorization).
 - Any answer from `300` up ends the request: the client receives that status, the answer's headers and its body. A redirect is relayed to the client and never followed, so a login redirect works.
 - Anything else denies with `403` and the body `external authorization failed`: the service cannot be reached, it answers more slowly than 5 seconds, it answers a `1xx` or a `2xx` other than `200`, or its answer is larger than 64 KiB of body, 64 header values or 16 KiB of headers. There is no setting that lets a failure through.
 
@@ -46,7 +46,9 @@ spec:
           port: 80
 ```
 
-The `backendRef` must be a core `Service` with a port. In another namespace it needs a `ReferenceGrant` from the HTTPRoute to that Service. A rule whose filter cannot run (another protocol, a forwarded body, an `http.path` with a dot segment or an encoded `?` or `#`, a reference that is not a Service with a port, or a cross-namespace reference without a `ReferenceGrant`) answers 500 and says why on the route status. Such a rule never holds up the rest of the configuration. A missing Service is not reported on the route: the call then fails and every request is denied with 403.
+The control headers `http.allowedResponseHeaders` may not list are `Content-Length`, `Transfer-Encoding`, `TE`, `Connection`, `Keep-Alive`, `Upgrade`, `Proxy-Connection`, `Trailer`, `HTTP2-Settings`, `Expect`, `Host`, `Authority`, `:authority`, `Proxy-Authenticate` and `Proxy-Authorization`, in any case; on a listener, such a filter refuses the listener with reason `UnsupportedValue`.
+
+The `backendRef` must be a core `Service` with a port. In another namespace it needs a `ReferenceGrant` from the HTTPRoute to that Service. A rule whose filter cannot run (another protocol, a forwarded body, an `http.path` with a dot segment or an encoded `?` or `#`, an `http.allowedResponseHeaders` that lists a control header, a reference that is not a Service with a port, or a cross-namespace reference without a `ReferenceGrant`) answers 500 and says why on the route status. Such a rule never holds up the rest of the configuration. A missing Service is not reported on the route: the call then fails and every request is denied with 403.
 
 ## On a listener
 
@@ -96,3 +98,5 @@ The proxy forwards the client's `Authorization` header, and any header you allow
 ## Rolling upgrade
 
 A proxy older than this feature does not know the filter type and answers 500 for a rule that carries it, so while a rollout replaces such proxy pods the rule is never served without the filter. The same holds for a route behind a filtered listener: an older proxy answers it with 500.
+
+A v6.0 proxy still copies every header of an allowing answer when `http.allowedResponseHeaders` is empty, so a filter with an empty list copies none only once the proxy pods run the current version; the order in which the controller and the proxy roll does not matter. See [Upgrading from v6.0 to v6.1](../upgrading/v6.0-to-v6.1.md#externalauth-follows-the-gateway-api-v171-text).

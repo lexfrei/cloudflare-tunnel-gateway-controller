@@ -108,6 +108,12 @@ func listenerFilterModes() []listenerFilterMode {
 			}),
 		},
 		{
+			name: "control header in allowedResponseHeaders", class: modeUnsupported, objects: ownService,
+			filters: authFiltersWith(func(auth *gatewayv1.HTTPExternalAuthFilter) {
+				auth.HTTPAuthConfig = &gatewayv1.HTTPAuthConfig{AllowedResponseHeaders: []string{"Content-Length"}}
+			}),
+		},
+		{
 			name: "second filter unsupported", class: modeUnsupported, objects: ownService,
 			filters: func() *gatewayv1.ListenerFilters {
 				filters := servableListenerFilters()

@@ -27,39 +27,34 @@ func TestExternalAuthAdmit_SkipsOwnedHeaders(t *testing.T) {
 		"Te", "Trailer", "Upgrade",
 	}
 
-	for _, allowList := range []map[string]bool{nil, {}} {
-		filter := &externalAuthFilter{allowedResponse: allowList}
-		if allowList != nil {
-			for _, name := range owned {
-				filter.allowedResponse[name] = true
-			}
-		}
-
-		answer := http.Header{"X-User": {"alice"}}
-		for _, name := range owned {
-			answer[name] = []string{"from-auth"}
-		}
-
-		req := httptest.NewRequestWithContext(context.Background(), http.MethodGet, "http://app.example.com/", nil)
-		filter.admit(req, answer)
-
-		for _, name := range owned {
-			assert.NotContains(t, req.Header.Values(name), "from-auth", name)
-		}
-
-		if allowList == nil {
-			assert.Equal(t, "alice", req.Header.Get("X-User"))
-		}
+	filter := &externalAuthFilter{allowedResponse: map[string]bool{"X-User": true}}
+	for _, name := range owned {
+		filter.allowedResponse[name] = true
 	}
+
+	answer := http.Header{"X-User": {"alice"}, "X-Groups": {"admin"}}
+	for _, name := range owned {
+		answer[name] = []string{"from-auth"}
+	}
+
+	req := httptest.NewRequestWithContext(context.Background(), http.MethodGet, "http://app.example.com/", nil)
+	filter.admit(req, answer)
+
+	for _, name := range owned {
+		assert.NotContains(t, req.Header.Values(name), "from-auth", name)
+	}
+
+	assert.Equal(t, "alice", req.Header.Get("X-User"))
+	assert.Empty(t, req.Header.Values("X-Groups"), "an unlisted header is not copied")
 }
 
 // TestExternalAuthAdmit_SkipsConnectionNominatedHeaders pins that a header the
 // answer's own Connection header names is not copied, even when the allow list
-// names it.
+// names it, and that an empty allow list copies nothing.
 func TestExternalAuthAdmit_SkipsConnectionNominatedHeaders(t *testing.T) {
 	t.Parallel()
 
-	for _, allowList := range []map[string]bool{nil, {"X-Hop": true, "X-User": true}} {
+	for _, allowList := range []map[string]bool{{}, {"X-Hop": true, "X-User": true}} {
 		filter := &externalAuthFilter{allowedResponse: allowList}
 		answer := http.Header{
 			"Connection": {"x-hop"},
@@ -71,9 +66,12 @@ func TestExternalAuthAdmit_SkipsConnectionNominatedHeaders(t *testing.T) {
 		filter.admit(req, answer)
 
 		assert.Empty(t, req.Header.Values("X-Hop"))
-		// An empty allow list still copies everything here; v1.7.1 asks for
-		// nothing (#1149), so this nil-case assertion flips with that fix.
-		assert.Equal(t, "alice", req.Header.Get("X-User"))
+
+		if allowList["X-User"] {
+			assert.Equal(t, "alice", req.Header.Get("X-User"))
+		} else {
+			assert.Empty(t, req.Header.Values("X-User"))
+		}
 	}
 }
 
@@ -137,6 +135,8 @@ func TestValidateExternalAuth(t *testing.T) {
 		{name: "encoded dot-dot prefix", cfg: &ExternalAuthConfig{URL: "http://auth:80", Path: "/check/%2e%2e/admin"}},
 		{name: "encoded query in prefix", cfg: &ExternalAuthConfig{URL: "http://auth:80", Path: "/check%3Fx=1"}},
 		{name: "space in prefix", cfg: &ExternalAuthConfig{URL: "http://auth:80", Path: "/a b"}},
+		{name: "listable response headers", cfg: &ExternalAuthConfig{URL: "http://auth:80", AllowedResponseHeaders: []string{"X-User", "Content-Type"}}, ok: true},
+		{name: "control response header", cfg: &ExternalAuthConfig{URL: "http://auth:80", AllowedResponseHeaders: []string{"X-User", "te"}}},
 	}
 
 	for _, tt := range tests {

@@ -135,6 +135,7 @@ func TestExternalAuth_AllowForwardsWithAuthHeaders(t *testing.T) {
 	filter := externalAuth(auth.server.URL)
 	filter.ExternalAuth.Path = "/check"
 	filter.ExternalAuth.AllowedRequestHeaders = []string{"x-tenant"}
+	filter.ExternalAuth.AllowedResponseHeaders = []string{"x-user"}
 	handler := newHandlerWith(t, authConfig([]proxy.RouteFilter{filter},
 		backendRule(nil, backend.server.URL)))
 
@@ -337,12 +338,14 @@ func TestExternalAuth_FailuresAnswer403(t *testing.T) {
 
 // TestExternalAuth_ResponseCannotOverwriteProxyHeaders covers every header
 // the proxy sets, trusts or frames the request with. An allowing answer
-// carrying any of them leaves the request as it was.
+// carrying any of them leaves the request as it was, also when the filter
+// lists every one of them a valid filter may list.
 func TestExternalAuth_ResponseCannotOverwriteProxyHeaders(t *testing.T) {
 	t.Parallel()
 
 	// The framing and connection headers a real answer cannot carry with an
-	// arbitrary value are covered by TestExternalAuthAdmit_SkipsOwnedHeaders.
+	// arbitrary value are covered by TestExternalAuthAdmit_SkipsOwnedHeaders;
+	// a filter listing a control header does not build at all.
 	protected := []string{
 		"Host", "Authority",
 		"X-Original-Host", "X-Original-Proto", "X-Original-Port", "X-Proxy-Host-Rewritten",
@@ -350,8 +353,13 @@ func TestExternalAuth_ResponseCannotOverwriteProxyHeaders(t *testing.T) {
 		"Content-Type", "Content-Encoding", "Proxy-Authenticate", "Proxy-Authorization",
 		"Upgrade", "X-Nominated",
 	}
+	listable := []string{
+		"X-Original-Host", "X-Original-Proto", "X-Original-Port", "X-Proxy-Host-Rewritten",
+		"Forwarded", "X-Forwarded-For", "X-Forwarded-Host", "X-Forwarded-Proto",
+		"Content-Type", "Content-Encoding", "X-Nominated",
+	}
 
-	for _, allowList := range [][]string{nil, protected} {
+	for _, allowList := range [][]string{nil, listable} {
 		auth := newRecordingServer(t, func(w http.ResponseWriter, _ *http.Request) {
 			for _, name := range protected {
 				w.Header()[name] = []string{"from-auth"}
@@ -399,8 +407,11 @@ func TestExternalAuth_ChainRunsInOrderAndStopsAtADenial(t *testing.T) {
 	second := externalAuth(denying.server.URL)
 	second.ExternalAuth.AllowedRequestHeaders = []string{"X-Step"}
 
+	firstFilter := externalAuth(first.server.URL)
+	firstFilter.ExternalAuth.AllowedResponseHeaders = []string{"X-Step"}
+
 	handler := newHandlerWith(t, authConfig(
-		[]proxy.RouteFilter{externalAuth(first.server.URL), second, externalAuth(never.server.URL)},
+		[]proxy.RouteFilter{firstFilter, second, externalAuth(never.server.URL)},
 		backendRule(nil, backend.server.URL)))
 
 	recorder := do(handler, guardedRequest(http.MethodGet, "/", nil))
