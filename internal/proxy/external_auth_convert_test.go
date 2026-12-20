@@ -74,3 +74,30 @@ func TestExternalAuthFilter(t *testing.T) {
 		})
 	}
 }
+
+// TestExternalAuthFilter_ForwardBody pins that a forwarded body travels as
+// its own filter type, which a proxy that predates it fails closed, while a
+// filter without one keeps the document an older proxy already serves.
+func TestExternalAuthFilter_ForwardBody(t *testing.T) {
+	t.Parallel()
+
+	for _, tt := range []struct {
+		forward  *gatewayv1.ForwardBodyConfig
+		wantType proxy.RouteFilterType
+		wantSize int64
+	}{
+		{wantType: proxy.FilterExternalAuth},
+		{forward: &gatewayv1.ForwardBodyConfig{}, wantType: proxy.FilterExternalAuth},
+		{forward: &gatewayv1.ForwardBodyConfig{MaxSize: 1024}, wantType: proxy.FilterExternalAuthForwardBody, wantSize: 1024},
+	} {
+		filter := proxy.ExternalAuthFilter(t.Context(), &gatewayv1.HTTPExternalAuthFilter{
+			ExternalAuthProtocol: gatewayv1.HTTPRouteExternalAuthHTTPProtocol,
+			BackendRef:           gatewayv1.BackendObjectReference{Name: "authz", Port: new(gatewayv1.PortNumber(9000))},
+			ForwardBody:          tt.forward,
+		}, "infra", "cluster.local", nil)
+
+		assert.Equal(t, tt.wantType, filter.Type)
+		require.NotNil(t, filter.ExternalAuth)
+		assert.Equal(t, tt.wantSize, filter.ExternalAuth.ForwardBodyMaxSize)
+	}
+}

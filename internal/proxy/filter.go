@@ -825,7 +825,12 @@ func compileFilter(filter RouteFilter, env filterEnv) (Filter, error) {
 		return compileMirror(filter.RequestMirror, env), nil
 	case FilterCORS:
 		return NewCORSFilter(filter.CORS), nil
-	case FilterExternalAuth:
+	case FilterExternalAuth, FilterExternalAuthForwardBody:
+		err := validateForwardBody(filter.Type, filter.ExternalAuth)
+		if err != nil {
+			return nil, err
+		}
+
 		auth, err := newExternalAuthFilter(filter.ExternalAuth, env.factory, externalAuthTimeout)
 		if err != nil {
 			return nil, err

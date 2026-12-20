@@ -106,7 +106,7 @@ func TestExternalAuth_MetricSeriesExistBeforeAnyCall(t *testing.T) {
 		}
 	}
 
-	assert.Equal(t, map[string]bool{"allowed": true, "denied": true, "error": true}, outcomes)
+	assert.Equal(t, map[string]bool{"allowed": true, "denied": true, "error": true, "rejected": true}, outcomes)
 }
 
 // TestExternalAuth_AccessLogCarriesTheOutcome covers the access log: a line

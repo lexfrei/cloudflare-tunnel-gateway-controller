@@ -161,6 +161,7 @@ func TestExternalAuthTransportSurvivesThePrune(t *testing.T) {
 
 	plain := &ExternalAuthConfig{URL: "http://rule-auth:9000"}
 	tls := &ExternalAuthConfig{URL: "https://tls-auth:9443", TLS: &BackendTLSConfig{ServerName: "tls-auth"}}
+	forwarding := &ExternalAuthConfig{URL: "http://body-auth:9000", ForwardBodyMaxSize: 1024}
 
 	router := NewRouter()
 	handler := NewHandler(router)
@@ -173,6 +174,7 @@ func TestExternalAuthTransportSurvivesThePrune(t *testing.T) {
 			Filters: []RouteFilter{
 				{Type: FilterExternalAuth, ExternalAuth: plain},
 				{Type: FilterExternalAuth, ExternalAuth: tls},
+				{Type: FilterExternalAuthForwardBody, ExternalAuth: forwarding},
 			},
 		}},
 	}))
@@ -180,6 +182,7 @@ func TestExternalAuthTransportSurvivesThePrune(t *testing.T) {
 	for _, key := range []string{
 		transportKey("rule-auth:9000", backendProtocolExternalAuth, nil, 0),
 		transportKey("tls-auth:9443", backendProtocolExternalAuth, tls.TLS, 0),
+		transportKey("body-auth:9000", backendProtocolExternalAuth, nil, 0),
 	} {
 		_, pooled := handler.transports.Load(key)
 		assert.True(t, pooled, key)

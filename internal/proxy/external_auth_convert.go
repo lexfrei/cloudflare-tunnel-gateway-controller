@@ -42,5 +42,11 @@ func ExternalAuthFilter(
 		cfg.AllowedResponseHeaders = httpCfg.AllowedResponseHeaders
 	}
 
+	if auth.ForwardBody != nil && auth.ForwardBody.MaxSize > 0 {
+		cfg.ForwardBodyMaxSize = int64(auth.ForwardBody.MaxSize)
+
+		return RouteFilter{Type: FilterExternalAuthForwardBody, ExternalAuth: cfg}
+	}
+
 	return RouteFilter{Type: FilterExternalAuth, ExternalAuth: cfg}
 }

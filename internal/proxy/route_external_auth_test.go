@@ -76,9 +76,9 @@ func TestConvertHTTPRoutes_ExternalAuthThatCannotRunFailsClosed(t *testing.T) {
 			target: proxy.DiagnosticAccepted, reason: gatewayv1.RouteReasonUnsupportedValue,
 		},
 		{
-			name: "forwarded body",
+			name: "forwarded body over the limit",
 			mutate: func(auth *gatewayv1.HTTPExternalAuthFilter) {
-				auth.ForwardBody = &gatewayv1.ForwardBodyConfig{MaxSize: 512}
+				auth.ForwardBody = &gatewayv1.ForwardBodyConfig{MaxSize: 65537}
 			},
 			target: proxy.DiagnosticAccepted, reason: gatewayv1.RouteReasonUnsupportedValue,
 		},
