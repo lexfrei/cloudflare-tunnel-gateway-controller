@@ -11,6 +11,7 @@ import (
 	"github.com/stretchr/testify/require"
 	"go.opentelemetry.io/otel"
 	"go.opentelemetry.io/otel/attribute"
+	"go.opentelemetry.io/otel/propagation"
 	sdktrace "go.opentelemetry.io/otel/sdk/trace"
 	"go.opentelemetry.io/otel/sdk/trace/tracetest"
 )
@@ -37,14 +38,16 @@ func saveGlobals(t *testing.T) {
 func TestSetup_Disabled_LeavesGlobalsUntouched(t *testing.T) {
 	saveGlobals(t)
 
-	before := otel.GetTextMapPropagator().Fields()
+	// A marker no enabled Setup installs, so the check does not depend on
+	// what an earlier test left in the global.
+	otel.SetTextMapPropagator(propagation.TraceContext{})
 
 	shutdown, err := Setup(context.Background(), Config{Enabled: false})
 	require.NoError(t, err)
 	require.NotNil(t, shutdown, "shutdown must be non-nil even when disabled")
 
 	// Disabled setup must not install a propagator.
-	assert.Equal(t, before, otel.GetTextMapPropagator().Fields())
+	assert.Equal(t, propagation.TraceContext{}, otel.GetTextMapPropagator())
 
 	// The no-op shutdown returns nil.
 	assert.NoError(t, shutdown(context.Background()))

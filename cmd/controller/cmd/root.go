@@ -242,6 +242,7 @@ func setupTracing(ctx context.Context, logger *slog.Logger, enabled bool) func()
 		SampleRate:  viper.GetFloat64("tracing-sample-rate"),
 		ServiceName: "controller",
 		Version:     version,
+		Logger:      logger,
 	}
 
 	shutdown, err := tracing.Setup(ctx, cfg)

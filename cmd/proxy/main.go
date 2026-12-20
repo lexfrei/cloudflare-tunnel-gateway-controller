@@ -205,6 +205,7 @@ func tracingConfigFromEnv(logger *slog.Logger) tracing.Config {
 		SampleRate:  parseTracingSampleRate(logger),
 		ServiceName: "proxy",
 		Version:     Version,
+		Logger:      logger,
 	}
 }
 

@@ -7,11 +7,14 @@ package tracing
 
 import (
 	"context"
+	"log/slog"
 	"net/http"
 	"net/url"
 	"strings"
+	"time"
 
 	"github.com/cockroachdb/errors"
+	"github.com/go-logr/logr"
 	"go.opentelemetry.io/contrib/instrumentation/net/http/otelhttp"
 	"go.opentelemetry.io/otel"
 	"go.opentelemetry.io/otel/exporters/otlp/otlptrace/otlptracegrpc"
@@ -37,6 +40,9 @@ type Config struct {
 	ServiceName string
 	// Version is the OTel service.version resource attribute.
 	Version string
+	// Logger receives the SDK's errors, such as failed span exports. Nil
+	// means slog.Default().
+	Logger *slog.Logger
 }
 
 // noopShutdown is the shutdown function returned when tracing is disabled.
@@ -52,6 +58,17 @@ func Setup(ctx context.Context, cfg Config) (func(context.Context) error, error)
 	if !cfg.Enabled {
 		return noopShutdown, nil
 	}
+
+	logger := cfg.Logger
+	if logger == nil {
+		logger = slog.Default()
+	}
+
+	// Installed before the exporter, which reports OTEL_* parse errors while
+	// it is built.
+	reporter := newErrorReporter(logger, time.Now)
+	otel.SetErrorHandler(reporter)
+	otel.SetLogger(logr.New(reporter))
 
 	exporter, err := newExporter(ctx, cfg)
 	if err != nil {
