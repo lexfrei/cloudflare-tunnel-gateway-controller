@@ -54,8 +54,11 @@ func TestUnsupportedListenerFilter(t *testing.T) {
 		{name: "GRPC protocol", unsupported: true, filters: with(func(auth *gatewayv1.HTTPExternalAuthFilter) {
 			auth.ExternalAuthProtocol = gatewayv1.HTTPRouteExternalAuthGRPCProtocol
 		})},
-		{name: "forwarded body", unsupported: true, filters: with(func(auth *gatewayv1.HTTPExternalAuthFilter) {
-			auth.ForwardBody = &gatewayv1.ForwardBodyConfig{MaxSize: 1024}
+		{name: "forwarded body at the limit", filters: with(func(auth *gatewayv1.HTTPExternalAuthFilter) {
+			auth.ForwardBody = &gatewayv1.ForwardBodyConfig{MaxSize: MaxExternalAuthForwardBody}
+		})},
+		{name: "forwarded body over the limit", unsupported: true, filters: with(func(auth *gatewayv1.HTTPExternalAuthFilter) {
+			auth.ForwardBody = &gatewayv1.ForwardBodyConfig{MaxSize: MaxExternalAuthForwardBody + 1}
 		})},
 		{name: "backendRef kind not Service", unsupported: true, filters: with(func(auth *gatewayv1.HTTPExternalAuthFilter) {
 			auth.BackendRef.Kind = new(gatewayv1.Kind("ServiceImport"))
@@ -287,5 +290,30 @@ func TestUnsupportedExternalAuth_ControlResponseHeaders(t *testing.T) {
 
 			assert.Nil(t, UnsupportedExternalAuth(withResponseHeaders(names...)))
 		})
+	}
+}
+
+// TestUnsupportedExternalAuth_ForwardBodyLimit pins that a forwarded body is
+// accepted up to the proxy's buffer and refused, naming that buffer, above it.
+func TestUnsupportedExternalAuth_ForwardBodyLimit(t *testing.T) {
+	t.Parallel()
+
+	withMaxSize := func(size int32) *gatewayv1.HTTPExternalAuthFilter {
+		auth := servableAuth()
+		auth.ForwardBody = &gatewayv1.ForwardBodyConfig{MaxSize: size}
+
+		return auth
+	}
+
+	for _, size := range []int32{0, 1, 1024, 65536} {
+		assert.Nil(t, UnsupportedExternalAuth(withMaxSize(size)), size)
+	}
+
+	for _, size := range []int32{65537, 1 << 30} {
+		refusal := UnsupportedExternalAuth(withMaxSize(size))
+		require.NotNil(t, refusal, size)
+		assert.Equal(t, ExternalAuthRefusalAccepted, refusal.Target)
+		assert.Equal(t, gatewayv1.RouteReasonUnsupportedValue, refusal.Reason)
+		assert.Contains(t, refusal.Detail, "65536")
 	}
 }

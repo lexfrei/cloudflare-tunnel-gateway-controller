@@ -29,6 +29,10 @@ var errListenerHostnameNotPermitted = errors.New("listener hostname is outside i
 // the Gateway API (httproute_types.go, HTTPAuthConfig.Path).
 var externalAuthPathPattern = regexp.MustCompile(`^(?:[-A-Za-z0-9/._~!$&'()*+,;=:@]|%[0-9a-fA-F]{2})+$`)
 
+// MaxExternalAuthForwardBody is the largest forwardBody.maxSize the proxy
+// buffers.
+const MaxExternalAuthForwardBody = 64 << 10
+
 // ExternalAuthRefusalTarget is the condition an unsupported ExternalAuth
 // filter is reported on.
 type ExternalAuthRefusalTarget int
@@ -61,8 +65,8 @@ func UnsupportedExternalAuth(auth *gatewayv1.HTTPExternalAuthFilter) *ExternalAu
 		return accepted("has no externalAuth configuration")
 	case auth.ExternalAuthProtocol != gatewayv1.HTTPRouteExternalAuthHTTPProtocol:
 		return accepted("protocol " + string(auth.ExternalAuthProtocol) + " is not supported; use HTTP")
-	case auth.ForwardBody != nil && auth.ForwardBody.MaxSize > 0:
-		return accepted("forwardBody is not supported; omit it or set maxSize to 0")
+	case auth.ForwardBody != nil && auth.ForwardBody.MaxSize > MaxExternalAuthForwardBody:
+		return accepted(fmt.Sprintf("forwardBody.maxSize %d exceeds the %d bytes the proxy buffers", auth.ForwardBody.MaxSize, MaxExternalAuthForwardBody))
 	case (auth.BackendRef.Group != nil && !coregroup.Is(string(*auth.BackendRef.Group))) ||
 		(auth.BackendRef.Kind != nil && *auth.BackendRef.Kind != "Service"):
 		return &ExternalAuthRefusal{

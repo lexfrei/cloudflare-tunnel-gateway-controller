@@ -71,7 +71,7 @@ Fields:
 | `bytes_written` | integer | response body bytes sent to the client (does not count headers) |
 | `duration_ms` | integer | wall-clock from ServeHTTP entry to the deferred log emission |
 | `user_agent` | string | `User-Agent` request header (`""` if absent) |
-| `external_auth` | string | present only when an `ExternalAuth` filter decided the request (not when the client went away during the call): the deciding outcome, `allowed`, `denied` or `error` ([External Authorization](../guides/external-auth.md)) |
+| `external_auth` | string | present only when an `ExternalAuth` filter decided the request (not when the client went away during the call): the deciding outcome, `allowed`, `denied`, `error` or `rejected` ([External Authorization](../guides/external-auth.md)) |
 
 ## Always-log-errors carve-out
 

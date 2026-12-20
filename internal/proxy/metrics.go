@@ -167,7 +167,7 @@ func NewMetrics(reg prometheus.Registerer) *Metrics {
 		}),
 		externalAuth: prometheus.NewCounterVec(prometheus.CounterOpts{
 			Name: "cftunnel_proxy_external_auth_total",
-			Help: "Authorization calls made by ExternalAuth filters, by outcome (allowed, denied, error).",
+			Help: "Requests ExternalAuth filters decided, by outcome (allowed, denied, error, rejected).",
 		}, []string{"outcome"}),
 	}
 
@@ -224,7 +224,7 @@ func (m *Metrics) backendRetried(hostname, reason string) {
 // initExternalAuthOutcomes creates every outcome series at zero, so a rate
 // query works before the first call.
 func (m *Metrics) initExternalAuthOutcomes() {
-	for _, outcome := range []string{externalAuthAllowed, externalAuthDenied, externalAuthError} {
+	for _, outcome := range []string{externalAuthAllowed, externalAuthDenied, externalAuthError, externalAuthRejected} {
 		m.externalAuth.WithLabelValues(outcome)
 	}
 }

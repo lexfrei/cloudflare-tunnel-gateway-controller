@@ -10,20 +10,20 @@ Clause-by-clause audit of the implementation against the normative (RFC-2119) su
 4. Ran the official conformance suite (Gateway HTTP + gRPC profiles) against a fresh kind cluster + real Cloudflare test tunnel as pass/fail ground truth.
 5. Adversarially re-verified every GAP — a skeptic tried to refute each (CRD enforcement, N/A, conditional-satisfied, documented-deviation) before it was allowed to stand. 18 of 25 first-pass GAPs did not survive.
 
-## Dashboard (436 clauses: 376 from the v1.5.1 first-pass classification, 2 added by the v1.6.0 refresh — GW-106 MET, RG-06 NA — 2 covering the tunnel-ownership refusal — GW-107 MET, SH-78 GAP — SH-48 MET, 16 added by the v1.6.2 sync — classified 11 MET, GW-112 PARTIAL, 4 NA — and 22 added by the v1.7.0 refresh — classified 5 MET, HR-79 PARTIAL, HR-77 DOWNGRADE-DOCUMENTED (since moved), 15 NA — and 17 added for the ExternalAuth text and two v1.7 lowercase clauses beside it — classified 7 MET, 4 PARTIAL (one since moved), 2 GAP (since moved), 4 NA)
+## Dashboard (436 clauses: 376 from the v1.5.1 first-pass classification, 2 added by the v1.6.0 refresh — GW-106 MET, RG-06 NA — 2 covering the tunnel-ownership refusal — GW-107 MET, SH-78 GAP — SH-48 MET, 16 added by the v1.6.2 sync — classified 11 MET, GW-112 PARTIAL, 4 NA — and 22 added by the v1.7.0 refresh — classified 5 MET, HR-79 PARTIAL, HR-77 DOWNGRADE-DOCUMENTED (since moved), 15 NA — and 17 added for the ExternalAuth text and two v1.7 lowercase clauses beside it — classified 7 MET, 4 PARTIAL (one since moved), 2 GAP (since moved), 4 NA (one since moved))
 
 Counts are the current `rows-*.md` verdicts (`cat rows-*.md | grep -E '^\| [A-Z]+-[0-9]+ \|' | awk -F'|' '{print $5}' | sort | uniq -c`); rows move as fixes land, so the table drifts from the first-pass split of 221 MET / 31 PARTIAL / 25 GAP / 99 N/A that this table carried when the matrix was first published. The 25 first-pass GAPs are traced under "Adversarial verification".
 
 | Status | Count |
 | --- | --- |
-| MET | 307 |
+| MET | 308 |
 | PARTIAL | 21 |
 | REFUTED | 1 |
 | DOWNGRADE-NA | 1 |
 | DOWNGRADE-MET | 1 |
 | DOWNGRADE-CONDITIONAL | 1 |
 | DOWNGRADE-DOCUMENTED | 6 |
-| N/A (tunnel architecture / exempt / MAY not taken) | 98 |
+| N/A (tunnel architecture / exempt / MAY not taken) | 97 |
 
 DOWNGRADE-DOCUMENTED marks a recommendation the controller does not follow on purpose, with the reason in limitations.md: OR-03 (ExternalName Services), since the v1.6.2 sync BTLS-04 (a policy may list several targetRefs), SH-78 (Pending with Accepted=False for a permanent refusal), since the v1.7.0 refresh HR-77 (since moved), and since retries were narrowed HR-81 (no retry after a backendRequest timeout, which HR-77 asks for), and GEP-17 and GEP-18 in `02-gep-notes.md` (the tunnel CNAME stays in `status.addresses` when it matches no entry; `AddressNotUsable` where GEP-5093 names `AddressNotAssigned`), and HR-84 and GR-56 (`GatewayRouteHostnameIntersectionPrecedence` supported but not claimed). It is the rows' spelling of DEVIATED-DOCUMENTED in the `shouldmay-*.md` tables.
 
@@ -91,7 +91,8 @@ The inventory took its rows from uppercase keywords, and the ExternalAuth godoc 
 | HR-87, HR-89, HR-91, HR-94, HR-96, HR-97, HR-100 | MET | Evidence in `rows-HR.md`. HR-96 and HR-97 were GAP when these rows were added: the proxy kept the v1.7.0 copy-all behaviour for an empty `allowedResponseHeaders`, and the controller did not refuse a list naming a control header. |
 | HR-93, HR-95, HR-99 | PARTIAL | `Content-Length: 0` is not sent on every authorization request, and a listed response header the proxy owns is not copied; limitations.md "External authorization". |
 | HR-98 | MET | Was PARTIAL when these rows were added: an HTTP/1.1 answer that also asked to close the connection lost its `Connection` names inside Go's client before the check. The proxy now reads them back from the answer's recorded header block, pinned by `TestExternalAuth_ConnectionNominationBesideCloseIsNotCopied`; an HTTP/2 answer cannot carry the field (RFC 9113 section 8.2.2), pinned by `TestExternalAuth_HTTP2ConnectionHeaderIsNotRecognised`. |
-| HR-86, HR-88, HR-90, HR-92 | NA | The GRPC protocol and `forwardBody` are refused and fail closed; HR-88 binds the authorization service. |
+| HR-90 | MET | Was NA when these rows were added, while `forwardBody` was refused: a body over `maxSize` is now answered 413, pinned by `TestExternalAuth_ForwardBodyUpToMaxSize`; a `maxSize` above 65536 is refused and fails the rule closed. |
+| HR-86, HR-88, HR-92 | NA | The GRPC protocol is refused and fails closed; HR-88 binds the authorization service. |
 
 The same check over the rest of the v1.6.3 → v1.7.1 diff found two more lowercase obligations, both enforced at admission and MET: BTLS-29 (exactly one of `caCertificateRefs` and `wellKnownCACertificates`) and GW-121 (a `routability` under `k8s.io` is reserved). The other lowercase text it adds is CEL messages, a session-persistence header that binds the client, cookie-name guidance for users carried over from the removed `SessionName` (SH-77), and descriptive restatements of rowed retry, hostname-precedence and listener-filter clauses.
 

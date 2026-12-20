@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -83,4 +84,45 @@ func TestExternalAuthRollout_OlderControllerDocument(t *testing.T) {
 	assert.Equal(t, http.StatusInternalServerError, do(handler, guardedRequest(http.MethodGet, "/control", nil)).Code)
 	assert.Equal(t, 1, auth.count(), "a rule whose filter does not build calls no service")
 	assert.Equal(t, 1, backend.count())
+}
+
+// TestExternalAuthRollout_ForwardBodyFailsClosedOnAnOlderProxy pins what a
+// proxy that predates body forwarding does with the controller's document:
+// the filter type it does not know fails its rule closed with 500, so it never
+// authorizes such a request without the body. The type is renamed here to one
+// this proxy does not know either, which is the code path an older proxy runs.
+func TestExternalAuthRollout_ForwardBodyFailsClosedOnAnOlderProxy(t *testing.T) {
+	t.Parallel()
+
+	auth := newRecordingServer(t, respondStatus(http.StatusOK))
+	backend := newRecordingServer(t, respondStatus(http.StatusOK))
+
+	cfg := proxy.ConvertHTTPRoutes(context.Background(), routeWithAuth(routeAuthFilter(func(auth *gatewayv1.HTTPExternalAuthFilter) {
+		auth.ForwardBody = &gatewayv1.ForwardBodyConfig{MaxSize: 1024}
+	})), "cluster.local", nil, nil, nil, nil)
+	require.Len(t, cfg.Rules, 1)
+	require.Len(t, cfg.Rules[0].Filters, 1)
+	assert.Zero(t, cfg.Rules[0].UnavailableStatus)
+
+	raw, err := json.Marshal(cfg.Rules[0].Filters[0])
+	require.NoError(t, err)
+	assert.Contains(t, string(raw), `"type":"ExternalAuthForwardBody"`)
+	assert.Contains(t, string(raw), `"forwardBodyMaxSize":1024`)
+
+	older := strings.Replace(string(raw), `"ExternalAuthForwardBody"`, `"ExternalAuthFromTheFuture"`, 1)
+	older = strings.Replace(older, `"url":"http://authz.default.svc.cluster.local:9000"`, fmt.Sprintf(`"url":%q`, auth.server.URL), 1)
+
+	var filter proxy.RouteFilter
+	require.NoError(t, json.Unmarshal([]byte(older), &filter))
+
+	handler := newHandlerWith(t, authConfig([]proxy.RouteFilter{filter}, backendRule(nil, backend.server.URL)))
+
+	assert.Equal(t, http.StatusInternalServerError, do(handler, guardedRequest(http.MethodPost, "/", strings.NewReader("body"))).Code)
+
+	chained := newHandlerWith(t, chainConfig([]proxy.ListenerChain{chainOn(guardedListener, filter)},
+		guardedRule(guardedListener, backend.server.URL)))
+
+	assert.Equal(t, http.StatusInternalServerError, do(chained, guardedRequest(http.MethodPost, "/", strings.NewReader("body"))).Code)
+	assert.Zero(t, auth.count())
+	assert.Zero(t, backend.count())
 }
