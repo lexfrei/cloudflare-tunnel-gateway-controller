@@ -308,10 +308,18 @@ func headerWithinBounds(header http.Header) bool {
 	return values <= maxExternalAuthHeaderValues && size <= maxExternalAuthHeaderBytes
 }
 
-// admit copies an allowing answer's allowed headers onto req, replacing the
-// client's values of the same name, except the headers the proxy owns and any
-// the answer's Connection header nominates.
+// admit gives every allowed header but those the proxy owns the answer's
+// value or none. The value the request carries when the filter runs, the
+// client's or one an earlier filter set, is removed first, so a header the
+// answer leaves out, or nominates in its Connection header, is dropped.
 func (f *externalAuthFilter) admit(req *http.Request, header http.Header) {
+	for name := range req.Header {
+		canonical := http.CanonicalHeaderKey(name)
+		if f.allowedResponse[canonical] && !externalAuthOwnedHeader(canonical) {
+			delete(req.Header, name)
+		}
+	}
+
 	nominated := connectionNominated(header)
 
 	for name, values := range header {

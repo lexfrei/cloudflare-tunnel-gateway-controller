@@ -185,3 +185,17 @@ func TestExternalAuthTransportSurvivesThePrune(t *testing.T) {
 		assert.True(t, pooled, key)
 	}
 }
+
+func TestExternalAuthAdmit_RemovesListedHeadersInAnyCase(t *testing.T) {
+	t.Parallel()
+
+	filter := &externalAuthFilter{allowedResponse: map[string]bool{"X-User": true, headerXFF: true}}
+	req := httptest.NewRequestWithContext(context.Background(), http.MethodGet, "http://app.example.com/", nil)
+	req.Header["x-user"] = []string{"admin"}
+	req.Header["X-User"] = []string{"root"}
+	req.Header[headerXFF] = []string{"192.0.2.1"}
+
+	filter.admit(req, http.Header{})
+
+	assert.Equal(t, http.Header{headerXFF: {"192.0.2.1"}}, req.Header)
+}
