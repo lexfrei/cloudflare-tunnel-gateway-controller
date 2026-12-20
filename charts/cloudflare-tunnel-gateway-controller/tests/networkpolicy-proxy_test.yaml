@@ -161,11 +161,6 @@ tests:
             protocol: UDP
             port: 53
       - contains:
-          path: spec.egress[1].ports
-          content:
-            protocol: UDP
-            port: 7844
-      - contains:
           path: spec.egress[1].to
           content:
             ipBlock:
@@ -174,6 +169,38 @@ tests:
           path: spec.egress[2].to
           content:
             namespaceSelector: {}
+
+  # The edge rule carries every port the tunnel dials: QUIC on UDP 7844, the
+  # http2 transport on TCP 7844, the Tunnel API on TCP 443. Pinned as the whole
+  # list so a dropped port fails, and with the peers so the ports stay scoped to
+  # the Cloudflare ranges rather than opening to every destination.
+  - it: should admit the tunnel transports and the Tunnel API to the Cloudflare ranges only
+    set:
+      proxy:
+        tunnelTokenSecretRef:
+          name: tunnel-token-secret
+        networkPolicy:
+          egressRestricted: true
+      networkPolicy:
+        cloudflareIpRanges:
+          ipv4: ["198.51.100.0/24"]
+          ipv6: ["2001:db8::/32"]
+    asserts:
+      - equal:
+          path: spec.egress[1]
+          value:
+            to:
+              - ipBlock:
+                  cidr: 198.51.100.0/24
+              - ipBlock:
+                  cidr: 2001:db8::/32
+            ports:
+              - protocol: TCP
+                port: 443
+              - protocol: TCP
+                port: 7844
+              - protocol: UDP
+                port: 7844
 
   # Guard the empty-to foot-gun: egressRestricted with empty cloudflareIpRanges
   # would render an edge rule with an empty `to:`, which NetworkPolicy reads as

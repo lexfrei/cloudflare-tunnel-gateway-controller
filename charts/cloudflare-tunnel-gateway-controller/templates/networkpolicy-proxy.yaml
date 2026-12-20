@@ -50,7 +50,8 @@ spec:
           port: 53
         - protocol: TCP
           port: 53
-    # Cloudflare edge (tunnel transport)
+    # Cloudflare edge: QUIC on UDP 7844, the http2 transport on TCP 7844,
+    # the Tunnel API on TCP 443
     - to:
         {{- range .Values.networkPolicy.cloudflareIpRanges.ipv4 }}
         - ipBlock:
@@ -63,6 +64,8 @@ spec:
       ports:
         - protocol: TCP
           port: 443
+        - protocol: TCP
+          port: 7844
         - protocol: UDP
           port: 7844
     # Cluster services (backend routing). The empty namespaceSelector is

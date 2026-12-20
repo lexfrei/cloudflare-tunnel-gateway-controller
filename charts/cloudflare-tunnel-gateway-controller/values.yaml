@@ -657,7 +657,12 @@ proxy:
     # -- Render the proxy NetworkPolicy (ingress-only; locks the config-API
     # port to the controller pod by default)
     enabled: true
-    # -- Also restrict EGRESS to DNS + the Cloudflare edge + cluster services.
+    # -- Also restrict EGRESS to DNS on 53, the cloudflareIpRanges on TCP 443
+    # and TCP/UDP 7844 (both tunnel transports and the Tunnel API), and TCP to
+    # pods in any namespace. Backends, authorization services and trace
+    # collectors outside the cluster are not admitted unless they sit in those
+    # ranges on those ports or listen on 53; see
+    # https://cf.k8s.lex.la/latest/reference/security/#proxy-egress-requirements.
     # Off by default: the static Cloudflare CIDR list can drift and break the
     # tunnel. Enable only if you keep cloudflareIpRanges current.
     egressRestricted: false
