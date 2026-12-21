@@ -64,13 +64,6 @@
       "automerge": true
     },
     {
-      "description": "The Claude Code CLI that dependency-check.yaml installs is handed a subscription token and decides whether dependency updates merge by themselves, so a new version of it is read by a person before it runs",
-      "matchPackageNames": [
-        "@anthropic-ai/claude-code"
-      ],
-      "automerge": false
-    },
-    {
       "description": "Pin Go version in Containerfile",
       "matchManagers": [
         "dockerfile"
