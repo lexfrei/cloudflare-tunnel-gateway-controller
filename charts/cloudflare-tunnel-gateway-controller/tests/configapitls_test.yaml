@@ -129,12 +129,15 @@ tests:
       - contains:
           path: spec.template.spec.containers[0].args
           content: "--proxy-endpoints=http://RELEASE-NAME-cloudflare-tunnel-gateway-controlle-proxy-headless.NAMESPACE.svc:8081/config"
-      - notContains:
-          path: spec.template.spec.containers[0].args
-          content: "--proxy-config-ca-secret=NAMESPACE/RELEASE-NAME-cloudflare-tunnel-gateway-controller-config-ca"
-      - notContains:
-          path: spec.template.spec.containers[0].args
-          content: "--proxy-config-tls-secret=NAMESPACE/RELEASE-NAME-cloudflare-tunnel-gateway-controller-proxy-config-tls"
+      - notMatchRegex:
+          path: spec.template.spec.containers[0].args[*]
+          pattern: "^--proxy-endpoints(=(.*,)?https:|$)"
+      - notMatchRegex:
+          path: spec.template.spec.containers[0].args[*]
+          pattern: "^--proxy-config-(ca|tls)-secret(=|$)"
+      - notMatchRegex:
+          path: spec.template.spec.containers[0].env[*].name
+          pattern: "^CF_PROXY_CONFIG_(CA|TLS)_SECRET$"
 
   - it: should render no TLS wiring on the proxy when disabled
     template: deployment-proxy.yaml
@@ -147,11 +150,9 @@ tests:
           path: spec.template.spec.volumes
       - notExists:
           path: spec.template.spec.containers[0].volumeMounts
-      - notContains:
-          path: spec.template.spec.containers[0].env
-          content:
-            name: PROXY_CONFIG_TLS_CERT_FILE
-            value: /etc/cf-proxy/config-tls/tls.crt
+      - notMatchRegex:
+          path: spec.template.spec.containers[0].env[*].name
+          pattern: "^PROXY_CONFIG_TLS_(CERT|KEY)_FILE$"
       - equal:
           path: spec.template.spec.containers[0].startupProbe.httpGet.scheme
           value: HTTP

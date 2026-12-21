@@ -4,6 +4,15 @@ suite: test deployment
 # assertions read only raw output such as NOTES.txt and pass on any YAML
 # template, and notContains matches a string element only whole, even
 # with any: true.
+#
+# To assert that a flag does not carry a value, match every spelling the
+# controller reads the same way, over args[*]: a bool flag is true bare or
+# with any strconv.ParseBool true value, so use
+# ^--<flag>(=(1|t|T|TRUE|true|True))?$. The controller also reads every flag
+# from CF_<FLAG> (viper AutomaticEnv), so add notMatchRegex over env[*].name
+# for that name. contains proves only membership: the last occurrence of a
+# flag wins, and a repeated string-slice flag appends, so a contains on the
+# wanted value needs a notMatchRegex on the unwanted one beside it.
 templates:
   - deployment.yaml
 tests:
@@ -628,9 +637,9 @@ tests:
           path: spec.template.spec.containers[0].args
           content: "--proxy-endpoints=https://RELEASE-NAME-cloudflare-tunnel-gateway-controlle-proxy-headless.NAMESPACE.svc:8900/config"
       - template: deployment.yaml
-        notContains:
-          path: spec.template.spec.containers[0].args
-          content: "--proxy-endpoints=https://RELEASE-NAME-cloudflare-tunnel-gateway-controlle-proxy-headless.NAMESPACE.svc.cluster.local:8900/config"
+        notMatchRegex:
+          path: spec.template.spec.containers[0].args[*]
+          pattern: "^--proxy-endpoints(=.*\\.svc\\.[^:/]|$)"
 
   - it: should hand a configured clusterDomain to the controller rather than the endpoint
     set:
@@ -652,9 +661,13 @@ tests:
   - it: should not enable leader election by default
     asserts:
       - template: deployment.yaml
-        notContains:
-          path: spec.template.spec.containers[0].args
-          content: "--leader-elect=true"
+        notMatchRegex:
+          path: spec.template.spec.containers[0].args[*]
+          pattern: "^--leader-elect(=(1|t|T|TRUE|true|True))?$"
+      - template: deployment.yaml
+        notMatchRegex:
+          path: spec.template.spec.containers[0].env[*].name
+          pattern: "^CF_LEADER_ELECT$"
 
   - it: should enable leader election when configured
     set:
@@ -828,7 +841,11 @@ tests:
       - template: deployment.yaml
         notMatchRegex:
           path: spec.template.spec.containers[0].args[*]
-          pattern: "^--tracing-endpoint="
+          pattern: "^--tracing-endpoint(=|$)"
+      - template: deployment.yaml
+        notMatchRegex:
+          path: spec.template.spec.containers[0].env[*].name
+          pattern: "^CF_TRACING_ENDPOINT$"
       - template: deployment.yaml
         contains:
           path: spec.template.spec.containers[0].args
@@ -839,9 +856,12 @@ tests:
   # knob, two independent enforcement points.
   - it: should not pass hostname-ownership flags by default
     asserts:
-      - notContains:
-          path: spec.template.spec.containers[0].args
-          content: "--hostname-ownership-enforce=true"
+      - notMatchRegex:
+          path: spec.template.spec.containers[0].args[*]
+          pattern: "^--hostname-ownership-enforce(=(1|t|T|TRUE|true|True))?$"
+      - notMatchRegex:
+          path: spec.template.spec.containers[0].env[*].name
+          pattern: "^CF_HOSTNAME_OWNERSHIP_ENFORCE$"
 
   - it: should pass hostname-ownership flags when the policy is enabled
     set:
@@ -957,6 +977,12 @@ tests:
       - contains:
           path: spec.template.spec.containers[0].args
           content: "--render-network-policy=false"
+      - notMatchRegex:
+          path: spec.template.spec.containers[0].args[*]
+          pattern: "^--render-network-policy(=(1|t|T|TRUE|true|True))?$"
+      - notMatchRegex:
+          path: spec.template.spec.containers[0].env[*].name
+          pattern: "^CF_RENDER_NETWORK_POLICY$"
 
   # networkPolicy.cloudflareIpRanges is the one source of the Cloudflare
   # ranges: the shared-proxy policy ranges over it, and the controller renders
@@ -1081,10 +1107,12 @@ tests:
       - contains:
           path: spec.template.spec.containers[0].args
           content: "--proxy-auth-secret-key=my-key"
-      - notContains:
-          path: spec.template.spec.containers[0].args
-          any: true
-          content: "--proxy-auth-secret-generate=true"
+      - notMatchRegex:
+          path: spec.template.spec.containers[0].args[*]
+          pattern: "^--proxy-auth-secret-generate(=(1|t|T|TRUE|true|True))?$"
+      - notMatchRegex:
+          path: spec.template.spec.containers[0].env[*].name
+          pattern: "^CF_PROXY_AUTH_SECRET_GENERATE$"
       - notMatchRegex:
           path: spec.template.spec.containers[0].args[*]
           pattern: ^--proxy-auth-token(=|$)
@@ -1169,6 +1197,14 @@ tests:
         contains:
           path: spec.template.spec.containers[0].args
           content: "--render-network-policy=false"
+      - template: deployment.yaml
+        notMatchRegex:
+          path: spec.template.spec.containers[0].args[*]
+          pattern: "^--render-network-policy(=(1|t|T|TRUE|true|True))?$"
+      - template: deployment.yaml
+        notMatchRegex:
+          path: spec.template.spec.containers[0].env[*].name
+          pattern: "^CF_RENDER_NETWORK_POLICY$"
 
   # Same shape as --ws-idle-timeout: the controller renders the proxy log
   # level onto per-Gateway data planes.
