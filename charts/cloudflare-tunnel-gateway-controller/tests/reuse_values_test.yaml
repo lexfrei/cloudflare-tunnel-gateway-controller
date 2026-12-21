@@ -132,9 +132,12 @@ tests:
     set:
       hostnameOwnershipPolicy: null
     asserts:
-      - notContains:
-          path: spec.template.spec.containers[0].args
-          content: "--hostname-ownership-enforce=true"
+      - notMatchRegex:
+          path: spec.template.spec.containers[0].args[*]
+          pattern: "^--hostname-ownership-enforce(=(1|t|T|TRUE|true|True))?$"
+      - notMatchRegex:
+          path: spec.template.spec.containers[0].env[*].name
+          pattern: "^CF_HOSTNAME_OWNERSHIP_ENFORCE$"
 
   - it: should render no rule-name admission policy when the values carry no ruleNameUniquenessPolicy
     template: validatingadmissionpolicy.yaml
