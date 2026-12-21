@@ -101,6 +101,10 @@ type GatewayInfraReconciler struct {
 	// CloudflareIPRanges are the edge peers of the restricted egress policy a
 	// class's restrictPerGatewayEgress asks for.
 	CloudflareIPRanges []netip.Prefix
+	// EgressAdvisory is set while the shared proxy runs with restricted
+	// egress; dedicated planes of a class that does not restrict them then get
+	// a one-off advisory. Nil emits none.
+	EgressAdvisory *EgressAdvisory
 	// TriggerRouteSync runs a full route sync (cache + push to every
 	// partition). It is invoked when a data plane's spec is created or changed
 	// so the new partition's config is built and delivered — a per-Gateway
@@ -207,6 +211,8 @@ func (r *GatewayInfraReconciler) Reconcile(ctx context.Context, req ctrl.Request
 	if err != nil {
 		return r.handleResolveError(ctx, &gateway, err)
 	}
+
+	r.adviseOnEgress(ctx, &gateway, perGateway.RestrictEgress)
 
 	return r.renderWithConfigTLS(ctx, &gateway, perGateway)
 }

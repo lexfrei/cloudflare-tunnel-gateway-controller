@@ -311,6 +311,18 @@ curl --head https://api.cloudflare.com
 
 With `networkPolicy.enabled: true` the controller admits only the sources listed in `networkPolicy.ingress.from` to its metrics and health ports, so the first two requests from a debug pod fail unless the pod matches one of them. An empty list admits no in-cluster source.
 
+### `PerGatewayEgressUnrestricted` Event on a GatewayClass
+
+**Symptoms**: a Warning Event with reason `PerGatewayEgressUnrestricted` on a GatewayClass, and a controller log line at `warn` that names the class.
+
+**Cause**: the shared proxy runs with `proxy.networkPolicy.egressRestricted` and `proxy.networkPolicy.enabled` on, but the class's GatewayClassConfig leaves `restrictPerGatewayEgress` off, so its dedicated data planes have open egress. The two are separate switches.
+
+**Solution**: to restrict those planes too, set `restrictPerGatewayEgress: true`; see [Restricting egress](../guides/per-gateway-isolation.md#restricting-egress). If the planes are meant to stay open, ignore it: the signal is advisory and comes once per class per controller start.
+
+```bash
+kubectl describe gatewayclass <class-name>
+```
+
 ### DNS Resolution Issues
 
 **Symptoms**:
