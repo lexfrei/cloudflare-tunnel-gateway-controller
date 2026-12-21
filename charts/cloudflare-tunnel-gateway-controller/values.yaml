@@ -687,6 +687,8 @@ proxy:
     # shared proxy only; per-Gateway data planes take the same restriction from
     # gatewayClassConfig.restrictPerGatewayEgress, or from the
     # restrictPerGatewayEgress field of a GatewayClassConfig created outside the chart.
+    # While this is on, a class whose dedicated planes stay open gets an
+    # advisory Warning Event once per controller start.
     egressRestricted: false
     # -- Ingress source configuration
     ingress:

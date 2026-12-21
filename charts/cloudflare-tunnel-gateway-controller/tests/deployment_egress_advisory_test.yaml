@@ -1,0 +1,106 @@
+suite: test the shared-proxy egress flag
+# The controller reads whether the shared proxy's egress is restricted from
+# --shared-proxy-egress-restricted. The shared policy renders only with
+# proxy.networkPolicy.enabled, so egressRestricted alone restricts nothing.
+# Values are pinned over every spelling, as the header of
+# deployment_test.yaml describes.
+templates:
+  - deployment.yaml
+tests:
+  - it: should pass false by default
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[0].args
+          content: "--shared-proxy-egress-restricted=false"
+      - notMatchRegex:
+          path: spec.template.spec.containers[0].args[*]
+          pattern: "^--shared-proxy-egress-restricted(=(1|t|T|TRUE|true|True))?$"
+      - notMatchRegex:
+          path: spec.template.spec.containers[0].env[*].name
+          pattern: "^CF_SHARED_PROXY_EGRESS_RESTRICTED$"
+
+  - it: should pass true when the shared proxy's egress is restricted
+    set:
+      proxy:
+        networkPolicy:
+          enabled: true
+          egressRestricted: true
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[0].args
+          content: "--shared-proxy-egress-restricted=true"
+      - notMatchRegex:
+          path: spec.template.spec.containers[0].args[*]
+          pattern: "^--shared-proxy-egress-restricted=(0|f|F|FALSE|false|False)$"
+      - notMatchRegex:
+          path: spec.template.spec.containers[0].env[*].name
+          pattern: "^CF_SHARED_PROXY_EGRESS_RESTRICTED$"
+
+  - it: should pass false when the proxy NetworkPolicy is disabled
+    set:
+      proxy:
+        networkPolicy:
+          enabled: false
+          egressRestricted: true
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[0].args
+          content: "--shared-proxy-egress-restricted=false"
+      - notMatchRegex:
+          path: spec.template.spec.containers[0].args[*]
+          pattern: "^--shared-proxy-egress-restricted(=(1|t|T|TRUE|true|True))?$"
+      - notMatchRegex:
+          path: spec.template.spec.containers[0].env[*].name
+          pattern: "^CF_SHARED_PROXY_EGRESS_RESTRICTED$"
+
+  - it: should pass false when egressRestricted is off
+    set:
+      proxy:
+        networkPolicy:
+          enabled: true
+          egressRestricted: false
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[0].args
+          content: "--shared-proxy-egress-restricted=false"
+      - notMatchRegex:
+          path: spec.template.spec.containers[0].args[*]
+          pattern: "^--shared-proxy-egress-restricted(=(1|t|T|TRUE|true|True))?$"
+      - notMatchRegex:
+          path: spec.template.spec.containers[0].env[*].name
+          pattern: "^CF_SHARED_PROXY_EGRESS_RESTRICTED$"
+
+  - it: should pass false when proxy.networkPolicy is null
+    set:
+      proxy:
+        tunnelTokenSecretRef:
+          name: tunnel-token
+        networkPolicy: null
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[0].args
+          content: "--shared-proxy-egress-restricted=false"
+      - notMatchRegex:
+          path: spec.template.spec.containers[0].args[*]
+          pattern: "^--shared-proxy-egress-restricted(=(1|t|T|TRUE|true|True))?$"
+      - notMatchRegex:
+          path: spec.template.spec.containers[0].env[*].name
+          pattern: "^CF_SHARED_PROXY_EGRESS_RESTRICTED$"
+
+  # A release older than egressRestricted, upgraded with --reuse-values.
+  - it: should pass false when egressRestricted is absent
+    set:
+      proxy:
+        networkPolicy:
+          enabled: true
+          egressRestricted: null
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[0].args
+          content: "--shared-proxy-egress-restricted=false"
+      - notMatchRegex:
+          path: spec.template.spec.containers[0].args[*]
+          pattern: "^--shared-proxy-egress-restricted(=(1|t|T|TRUE|true|True))?$"
+      - notMatchRegex:
+          path: spec.template.spec.containers[0].env[*].name
+          pattern: "^CF_SHARED_PROXY_EGRESS_RESTRICTED$"

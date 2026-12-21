@@ -140,6 +140,9 @@ spec:
             # so disabling it is the real escape hatch on strict CNIs that block
             # node-sourced kubelet probes.
             - "--render-network-policy={{ $proxyNetworkPolicy.enabled | default false }}"
+            # The shared proxy's egress is restricted only when its policy
+            # renders at all.
+            - "--shared-proxy-egress-restricted={{ and $proxyNetworkPolicy.enabled $proxyNetworkPolicy.egressRestricted | default false }}"
             {{- $cfRanges := (.Values.networkPolicy | default dict).cloudflareIpRanges | default dict }}
             {{- $cfList := concat ($cfRanges.ipv4 | default list) ($cfRanges.ipv6 | default list) }}
             {{- if $cfList }}
