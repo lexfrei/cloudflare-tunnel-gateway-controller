@@ -1,0 +1,235 @@
+name: Dependency Check
+
+# A dependency update can change behaviour or normative API text while every
+# build and test stays green. On a Renovate pull request that moves vendor/,
+# go.mod or go.sum, this workflow has Claude read the vendored diff and fails
+# unless the answer is "unchanged". The decisions live in
+# .github/scripts/dependency-check.js (unit-tested via node --test); this file
+# fetches the inputs and applies them.
+#
+# Trigger choice: pull_request_target, because the job holds a secret. It runs
+# this file, the script and the prompt from the base branch, so a pull request
+# cannot rewrite the job that reads the token. Nothing from the pull request is
+# checked out or executed: its diff is fetched into a bare repository and
+# handed to the model as a file. Consequence: an edit to this workflow, the
+# script or the prompt takes effect only after it merges.
+#
+# GitHub blocks pull_request_target in public repositories unless an Actions
+# event policy of the repository allows it for this file. Without that policy
+# a run fails at startup with no job and no check, which a required check
+# shows as a merge that waits forever.
+#
+# The job runs on every pull request, with no paths filter, so that the check
+# can be made required: a required check that never reports blocks the merge.
+#
+# A red result is lifted by a person: approve the pull request, then re-run
+# the job. An approval of the head commit by someone with write access skips
+# the model. No review trigger does that re-run, on purpose: a run a later
+# event starts and then skips would report green over the red one.
+
+on:
+  pull_request_target:
+    types: [opened, synchronize, reopened]
+
+permissions:
+  contents: read
+  pull-requests: read
+
+concurrency:
+  group: dependency-check-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+env:
+  WORK_DIR: /dependency-check
+  # A larger diff fails without a verdict: nothing shows that a model read all
+  # of it. The size keeps the whole diff well inside one context; the line
+  # length keeps out lines the model's file tool may not return whole.
+  MAX_DIFF_BYTES: "500000"
+  MAX_LINE_BYTES: "2000"
+
+jobs:
+  check:
+    name: Dependency Check
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          sparse-checkout: .github
+          persist-credentials: false
+
+      - name: Decide whether a verdict is needed
+        id: plan
+        uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9
+        with:
+          script: |
+            const { plan } = require('./.github/scripts/dependency-check.js');
+            const pull = context.payload.pull_request;
+            const where = { owner: context.repo.owner, repo: context.repo.repo, pull_number: pull.number };
+            const files = await github.paginate(github.rest.pulls.listFiles, { ...where, per_page: 100 });
+            const reviews = await github.paginate(github.rest.pulls.listReviews, { ...where, per_page: 100 });
+            const got = plan({
+              files: files.flatMap((file) => [file.filename, file.previous_filename].filter(Boolean)),
+              changedFiles: files.length,
+              pullRequest: pull,
+              reviews,
+            });
+            core.info(`${got.action}: ${got.reason}`);
+            core.setOutput('action', got.action);
+            core.setOutput('reason', got.reason);
+
+      - name: Write the dependency diff
+        id: diff
+        if: steps.plan.outputs.action == 'ask'
+        env:
+          REPOSITORY_URL: ${{ github.server_url }}/${{ github.repository }}.git
+          PULL_NUMBER: ${{ github.event.pull_request.number }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          set -euo pipefail
+
+          sudo mkdir "${WORK_DIR}"
+          sudo chown "$(id --user)" "${WORK_DIR}"
+          pull_git="${RUNNER_TEMP}/pull.git"
+          git init --quiet --bare "${pull_git}"
+
+          # GitHub builds the merge ref after the push, so it can lag behind the
+          # event or still be the merge of an earlier head.
+          merged=""
+          for _ in 1 2 3 4 5 6; do
+            if git -C "${pull_git}" fetch --quiet --depth 2 "${REPOSITORY_URL}" "refs/pull/${PULL_NUMBER}/merge" &&
+              [ "$(git -C "${pull_git}" rev-parse --verify --quiet 'FETCH_HEAD^2')" = "${HEAD_SHA}" ]; then
+              merged="yes"
+              break
+            fi
+            sleep 10
+          done
+          if [ -z "${merged}" ]; then
+            echo "::error::no merge commit for ${HEAD_SHA}: the pull request conflicts with its base, or has moved on"
+            exit 1
+          fi
+
+          # --text: a vendored file git takes for binary would otherwise show as "Binary files differ".
+          git -C "${pull_git}" diff --text --unified=10 'FETCH_HEAD^1' FETCH_HEAD -- vendor go.mod go.sum \
+            > "${WORK_DIR}/dependency-check.diff"
+          cp .github/dependency-check-prompt.txt "${WORK_DIR}/prompt.txt"
+
+          echo "The dependency diff is $(wc --bytes < "${WORK_DIR}/dependency-check.diff") bytes."
+          # Read as UTF-8: bytes that are not valid UTF-8 are replaced by a character of at least as many, so the count never shrinks.
+          node --eval '
+            const { tooLong } = require(process.argv[1] + "/dependency-check.js");
+            const diff = require("node:fs").readFileSync(process.argv[2], "utf8");
+            const limits = { maxBytes: Number(process.env.MAX_DIFF_BYTES), maxLineBytes: Number(process.env.MAX_LINE_BYTES) };
+            console.log("too_large=" + tooLong(diff, limits));
+          ' "${GITHUB_WORKSPACE}/.github/scripts" "${WORK_DIR}/dependency-check.diff" >> "${GITHUB_OUTPUT}"
+
+      # A step of its own, so that the package's install scripts run without the token.
+      - name: Install the Claude Code CLI
+        if: steps.plan.outputs.action == 'ask' && steps.diff.outputs.too_large != 'true'
+        run: |
+          set -euo pipefail
+
+          # renovate: datasource=npm depName=@anthropic-ai/claude-code
+          CLAUDE_CODE_VERSION="2.1.353"
+          npm install --global --no-fund --no-audit "@anthropic-ai/claude-code@${CLAUDE_CODE_VERSION}"
+
+      - name: Ask for a verdict
+        id: verdict
+        if: steps.plan.outputs.action == 'ask' && steps.diff.outputs.too_large != 'true'
+        env:
+          CLAUDE_CODE_OAUTH_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
+          SCHEMA: >-
+            {"type":"object","properties":{"result":{"type":"string","enum":["unchanged","changed"]},"findings":{"type":"array","items":{"type":"object","properties":{"kind":{"type":"string"},"module":{"type":"string"},"file":{"type":"string"},"summary":{"type":"string"}},"required":["kind","module","file","summary"]}}},"required":["result","findings"]}
+        run: |
+          set -euo pipefail
+
+          scripts="${GITHUB_WORKSPACE}/.github/scripts"
+          mkdir "${RUNNER_TEMP}/claude-home"
+          cd "${WORK_DIR}"
+
+          # The diff is text other people wrote, and the run holds the token in
+          # its own environment, which Linux also shows as a file under /proc.
+          # So the run has one built-in tool, Read, --restricted confines it to
+          # this directory, which holds the diff and the prompt and nothing
+          # else, and --strict-mcp-config keeps every configured MCP server out.
+          # With compaction off, a context that fills up ends the run in an
+          # error instead of an answer about a diff it no longer holds.
+          status=0
+          env --ignore-environment PATH="${PATH}" HOME="${RUNNER_TEMP}/claude-home" DISABLE_COMPACT=1 DISABLE_AUTO_COMPACT=1 \
+            CLAUDE_CODE_OAUTH_TOKEN="${CLAUDE_CODE_OAUTH_TOKEN}" \
+            timeout 20m claude --print "Read the file prompt.txt in the working directory and do what it says." \
+            --model claude-opus-5-5 \
+            --max-turns 80 \
+            --restricted \
+            --strict-mcp-config \
+            --tools "Read" \
+            --permission-mode manual \
+            --json-schema "${SCHEMA}" \
+            --output-format json \
+            < /dev/null > "${RUNNER_TEMP}/claude-output.json" 2> "${RUNNER_TEMP}/claude-stderr.txt" || status=$?
+
+          # Only these fields are printed: the rest of the output is text the model wrote.
+          echo "claude exited with ${status}"
+          jq --compact-output '{subtype, is_error, num_turns, duration_ms}' "${RUNNER_TEMP}/claude-output.json" || true
+          # A run that did not end well has no verdict, whatever it printed.
+          : > verdict.json
+          if [ "${status}" -eq 0 ]; then
+            jq --compact-output 'select(.subtype == "success" and .is_error == false) | .structured_output // empty' \
+              "${RUNNER_TEMP}/claude-output.json" > verdict.json || true
+          fi
+
+          # The scan runs here, so that no later step needs the token. Exit 3
+          # is a leak; any other failure of the scan withholds the verdict too.
+          scan=0
+          node --eval '
+            const { leaks } = require(process.argv[1] + "/dependency-check.js");
+            const text = require("node:fs").readFileSync("verdict.json", "utf8");
+            process.exit(leaks(text, process.env.CLAUDE_CODE_OAUTH_TOKEN) ? 3 : 0);
+          ' "${scripts}" || scan=$?
+          if [ "${scan}" -ne 0 ]; then
+            : > verdict.json
+          fi
+          if [ "${scan}" -eq 3 ]; then
+            echo "leaked=true" >> "${GITHUB_OUTPUT}"
+          fi
+
+      - name: Apply the verdict
+        id: apply
+        uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9
+        env:
+          PLAN_ACTION: ${{ steps.plan.outputs.action }}
+          PLAN_REASON: ${{ steps.plan.outputs.reason }}
+          TOO_LARGE: ${{ steps.diff.outputs.too_large }}
+          LEAKED: ${{ steps.verdict.outputs.leaked }}
+        with:
+          script: |
+            const fs = require('node:fs');
+            const { decide, renderFindings } = require('./.github/scripts/dependency-check.js');
+            const lift = 'To merge anyway, approve the pull request and re-run this job.';
+            const finish = async (pass, text, findings = []) => {
+              core.summary.addRaw(`${pass ? 'Passed' : 'Failed'}: ${text}.`, true);
+              if (findings.length > 0) {
+                core.summary.addCodeBlock(renderFindings(findings), 'json');
+              }
+              if (!pass) {
+                core.summary.addRaw(lift, true);
+                core.setFailed(text);
+              }
+              await core.summary.write();
+            };
+
+            if (process.env.PLAN_ACTION === 'pass') {
+              return finish(true, process.env.PLAN_REASON);
+            }
+            if (process.env.PLAN_ACTION !== 'ask') {
+              return finish(false, process.env.PLAN_REASON);
+            }
+            if (process.env.TOO_LARGE !== 'false') {
+              return finish(false, 'the dependency diff is too long to judge');
+            }
+            if (process.env.LEAKED === 'true') {
+              return finish(false, 'the verdict was withheld because it carries part of a secret; rotate CLAUDE_CODE_OAUTH_TOKEN');
+            }
+            const verdictFile = `${process.env.WORK_DIR}/verdict.json`;
+            const got = decide(fs.existsSync(verdictFile) ? fs.readFileSync(verdictFile, 'utf8') : '');
+            return finish(got.pass, got.reason, got.findings);
