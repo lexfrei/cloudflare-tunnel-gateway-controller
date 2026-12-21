@@ -13,6 +13,8 @@ import (
 	"github.com/go-logr/logr"
 	apiextensionsv1 "k8s.io/apiextensions-apiserver/pkg/apis/apiextensions/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/runtime"
+	"k8s.io/client-go/tools/events"
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/healthz"
@@ -26,6 +28,7 @@ import (
 	"github.com/lexfrei/cloudflare-tunnel-gateway-controller/api/v1alpha1"
 	"github.com/lexfrei/cloudflare-tunnel-gateway-controller/internal/cfmetrics"
 	"github.com/lexfrei/cloudflare-tunnel-gateway-controller/internal/config"
+	"github.com/lexfrei/cloudflare-tunnel-gateway-controller/internal/configtls"
 	"github.com/lexfrei/cloudflare-tunnel-gateway-controller/internal/hostnameownership"
 	"github.com/lexfrei/cloudflare-tunnel-gateway-controller/internal/logging"
 	"github.com/lexfrei/cloudflare-tunnel-gateway-controller/internal/render"
@@ -389,45 +392,21 @@ func Run(ctx context.Context, cfg *Config) error {
 	// Per-Gateway data planes (#479): renders a dedicated proxy Deployment +
 	// config Service (+ optional HPA) for Gateways carrying
 	// infrastructure.parametersRef. Status stays with gatewayReconciler.
-	controllerPodSelector, err := parseLabelSelector(cfg.ControllerPodSelector)
-	if err != nil {
-		return errors.Wrap(err, "invalid --controller-pod-selector")
+	deps := infraDeps{
+		client:           mgr.GetClient(),
+		scheme:           mgr.GetScheme(),
+		recorder:         mgr.GetEventRecorder("gateway-infra-controller"),
+		resolver:         configResolver,
+		namespace:        defaultNamespace,
+		cloudflareRanges: cloudflareRanges,
 	}
-
-	monitoringSelector, err := parseLabelSelector(cfg.MonitoringNamespaceSelector)
-	if err != nil {
-		return errors.Wrap(err, "invalid --monitoring-namespace-selector")
-	}
-
-	gatewayInfraReconciler := &GatewayInfraReconciler{
-		Client:         mgr.GetClient(),
-		Scheme:         mgr.GetScheme(),
-		ControllerName: cfg.ControllerName,
-		ConfigResolver: configResolver,
-		Recorder:       mgr.GetEventRecorder("gateway-infra-controller"),
-		RenderDefaults: render.Defaults{
-			ProxyImage:         cfg.ProxyImage,
-			TunnelProtocol:     cfg.TunnelProtocol,
-			WSIdleTimeout:      cfg.WSIdleTimeout,
-			LogLevel:           cfg.ProxyLogLevel,
-			MirrorMaxInFlight:  cfg.MirrorMaxInFlight,
-			ConfigAPIPort:      cfg.ProxyConfigAPIPort,
-			AllowXOriginalHost: cfg.ProxyAllowXOriginalHost,
-		},
-		ControllerNamespace:         defaultNamespace,
-		MonitoringNamespaceSelector: monitoringSelector,
-		ControllerPodSelector:       controllerPodSelector,
-		RenderNetworkPolicy:         cfg.RenderNetworkPolicy,
-		CloudflareIPRanges:          cloudflareRanges,
-		ClusterDomain:               cfg.ClusterDomain,
-	}
-
 	if configTLS != nil {
-		gatewayInfraReconciler.ConfigAuthority = configTLS.authority
+		deps.configAuthority = configTLS.authority
 	}
 
-	if cfg.SharedProxyEgressRestricted {
-		gatewayInfraReconciler.EgressAdvisory = &EgressAdvisory{}
+	gatewayInfraReconciler, err := newGatewayInfraReconciler(cfg, &deps)
+	if err != nil {
+		return err
 	}
 
 	if err := gatewayInfraReconciler.SetupWithManager(mgr); err != nil {
@@ -746,6 +725,60 @@ func qualifyProxyEndpoints(endpoints []string, clusterDomain string) []string {
 	}
 
 	return out
+}
+
+type infraDeps struct {
+	client           client.Client
+	scheme           *runtime.Scheme
+	recorder         events.EventRecorder
+	resolver         *config.Resolver
+	namespace        string
+	cloudflareRanges []netip.Prefix
+	configAuthority  *configtls.Authority
+}
+
+// newGatewayInfraReconciler is kept out of Run so a test can check the
+// reconciler's wiring without a manager.
+func newGatewayInfraReconciler(cfg *Config, deps *infraDeps) (*GatewayInfraReconciler, error) {
+	controllerPodSelector, err := parseLabelSelector(cfg.ControllerPodSelector)
+	if err != nil {
+		return nil, errors.Wrap(err, "invalid --controller-pod-selector")
+	}
+
+	monitoringSelector, err := parseLabelSelector(cfg.MonitoringNamespaceSelector)
+	if err != nil {
+		return nil, errors.Wrap(err, "invalid --monitoring-namespace-selector")
+	}
+
+	reconciler := &GatewayInfraReconciler{
+		Client:         deps.client,
+		Scheme:         deps.scheme,
+		ControllerName: cfg.ControllerName,
+		ConfigResolver: deps.resolver,
+		Recorder:       deps.recorder,
+		RenderDefaults: render.Defaults{
+			ProxyImage:         cfg.ProxyImage,
+			TunnelProtocol:     cfg.TunnelProtocol,
+			WSIdleTimeout:      cfg.WSIdleTimeout,
+			LogLevel:           cfg.ProxyLogLevel,
+			MirrorMaxInFlight:  cfg.MirrorMaxInFlight,
+			ConfigAPIPort:      cfg.ProxyConfigAPIPort,
+			AllowXOriginalHost: cfg.ProxyAllowXOriginalHost,
+		},
+		ControllerNamespace:         deps.namespace,
+		MonitoringNamespaceSelector: monitoringSelector,
+		ControllerPodSelector:       controllerPodSelector,
+		RenderNetworkPolicy:         cfg.RenderNetworkPolicy,
+		CloudflareIPRanges:          deps.cloudflareRanges,
+		ClusterDomain:               cfg.ClusterDomain,
+		ConfigAuthority:             deps.configAuthority,
+	}
+
+	if cfg.SharedProxyEgressRestricted {
+		reconciler.EgressAdvisory = &EgressAdvisory{}
+	}
+
+	return reconciler, nil
 }
 
 // perGatewayEgressSetup turns --cloudflare-ip-ranges into the ranges the

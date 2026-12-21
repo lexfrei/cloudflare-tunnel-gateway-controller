@@ -332,3 +332,31 @@ func TestPerGatewayEgressProblem(t *testing.T) {
 	assert.Contains(t, perGatewayEgressProblem(false, nil, true), "--render-network-policy=false",
 		"with no policy rendered at all, the ranges are not the cause to fix first")
 }
+
+// TestNewGatewayInfraReconciler pins the start-up wiring of the per-Gateway
+// infra reconciler: the egress advisory exists exactly when the shared proxy
+// is restricted, and the parsed Cloudflare ranges reach the renderer.
+func TestNewGatewayInfraReconciler(t *testing.T) {
+	t.Parallel()
+
+	ranges := []netip.Prefix{netip.MustParsePrefix("173.245.48.0/20")}
+	authority := testAuthority(t)
+
+	for _, restricted := range []bool{true, false} {
+		reconciler, err := newGatewayInfraReconciler(
+			&Config{SharedProxyEgressRestricted: restricted, ProxyImage: "example.com/proxy:v1"},
+			&infraDeps{cloudflareRanges: ranges, configAuthority: authority})
+		require.NoError(t, err)
+
+		assert.Equal(t, restricted, reconciler.EgressAdvisory != nil)
+		assert.Equal(t, ranges, reconciler.CloudflareIPRanges)
+		assert.Same(t, authority, reconciler.ConfigAuthority)
+		assert.Equal(t, "example.com/proxy:v1", reconciler.RenderDefaults.ProxyImage)
+	}
+
+	_, err := newGatewayInfraReconciler(&Config{ControllerPodSelector: "a in (b"}, &infraDeps{})
+	require.ErrorContains(t, err, "--controller-pod-selector")
+
+	_, err = newGatewayInfraReconciler(&Config{MonitoringNamespaceSelector: "a in (b"}, &infraDeps{})
+	require.ErrorContains(t, err, "--monitoring-namespace-selector")
+}
