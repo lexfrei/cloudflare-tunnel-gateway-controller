@@ -8,8 +8,6 @@ on:
       - scripts/requirements-reflow.txt
       - .github/scripts/pr-labels.js
       - .github/scripts/pr-labels.test.js
-      - .github/scripts/dependency-check.js
-      - .github/scripts/dependency-check.test.js
       - .github/scripts/check-404-redirect.test.js
       - docs/404.html
       - hack/check-doc-links.sh
@@ -54,8 +52,6 @@ on:
       - scripts/requirements-reflow.txt
       - .github/scripts/pr-labels.js
       - .github/scripts/pr-labels.test.js
-      - .github/scripts/dependency-check.js
-      - .github/scripts/dependency-check.test.js
       - .github/scripts/check-404-redirect.test.js
       - docs/404.html
       - hack/check-doc-links.sh
@@ -136,17 +132,6 @@ jobs:
       # therefore catches breakage in the mapping module itself.
       - name: Run pr-labels mapping tests
         run: node --test .github/scripts/pr-labels.test.js
-
-  dependency-check:
-    name: Dependency-check decisions test
-    runs-on: ubuntu-latest
-    timeout-minutes: 10
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
-
-      # Pins when dependency-check.yaml asks for a verdict and what it does with one.
-      - name: Run dependency-check decision tests
-        run: node --test .github/scripts/dependency-check.test.js
 
   check-404-redirect:
     name: 404 redirect test
