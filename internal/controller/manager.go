@@ -205,6 +205,11 @@ type Config struct {
 	// restrictPerGatewayEgress. The chart wires its networkPolicy.cloudflareIpRanges.
 	CloudflareIPRanges []string
 
+	// SharedProxyEgressRestricted reports that the shared proxy runs with
+	// restricted egress. The chart wires proxy.networkPolicy.enabled AND
+	// proxy.networkPolicy.egressRestricted.
+	SharedProxyEgressRestricted bool
+
 	// ProxyImage is the container image for per-Gateway rendered proxy
 	// Deployments (GatewayConfig data planes). The chart wires it to the
 	// release's proxy image; GatewayConfig.spec.image overrides per Gateway.
@@ -419,6 +424,10 @@ func Run(ctx context.Context, cfg *Config) error {
 
 	if configTLS != nil {
 		gatewayInfraReconciler.ConfigAuthority = configTLS.authority
+	}
+
+	if cfg.SharedProxyEgressRestricted {
+		gatewayInfraReconciler.EgressAdvisory = &EgressAdvisory{}
 	}
 
 	if err := gatewayInfraReconciler.SetupWithManager(mgr); err != nil {

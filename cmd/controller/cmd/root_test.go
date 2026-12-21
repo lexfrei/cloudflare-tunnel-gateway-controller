@@ -349,3 +349,24 @@ func TestControllerConfig_CloudflareIPRanges(t *testing.T) {
 		assert.Equal(t, want, controllerConfig(discardLogger(), false).CloudflareIPRanges)
 	})
 }
+
+// TestControllerConfig_SharedProxyEgressRestricted pins that the flag the
+// chart derives from the shared proxy's egress restriction reaches the
+// controller config, and that it is off when not passed.
+func TestControllerConfig_SharedProxyEgressRestricted(t *testing.T) {
+	viper.Reset()
+	t.Cleanup(viper.Reset)
+
+	registered := rootCmd.Flags().Lookup("shared-proxy-egress-restricted")
+	require.NotNil(t, registered)
+	assert.Equal(t, "false", registered.DefValue)
+	t.Cleanup(func() { _ = registered.Value.Set(registered.DefValue) })
+
+	flags := pflag.NewFlagSet("controller", pflag.ContinueOnError)
+	flags.AddFlag(registered)
+	require.NoError(t, viper.BindPFlags(flags))
+	assert.False(t, controllerConfig(discardLogger(), false).SharedProxyEgressRestricted)
+
+	require.NoError(t, flags.Parse([]string{"--shared-proxy-egress-restricted=true"}))
+	assert.True(t, controllerConfig(discardLogger(), false).SharedProxyEgressRestricted)
+}

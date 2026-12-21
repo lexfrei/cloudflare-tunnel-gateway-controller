@@ -106,6 +106,7 @@ func init() {
 	rootCmd.Flags().String("monitoring-namespace-selector", "", "Label selector (kubectl syntax) for namespaces additionally allowed to reach a per-Gateway proxy's config-API/metrics port in the rendered NetworkPolicy. Empty allows the controller pod only.")
 	rootCmd.Flags().String("controller-pod-selector", "", "Label selector (kubectl syntax) identifying this controller's own pods, AND'd with the controller namespace in the rendered per-Gateway NetworkPolicy. Empty admits the whole controller namespace, which is every pod scheduled there.")
 	rootCmd.Flags().StringSlice("cloudflare-ip-ranges", nil, "Cloudflare edge CIDRs (comma-separated) admitted by the restricted egress policy of per-Gateway data planes whose GatewayClassConfig sets restrictPerGatewayEgress (wired from the chart's networkPolicy.cloudflareIpRanges). Host bits are cleared; with none, or an entry that is not a CIDR, such Gateways are refused with InvalidParameters and the start goes on.")
+	rootCmd.Flags().Bool("shared-proxy-egress-restricted", false, "The shared proxy runs with restricted egress (wired from the chart's proxy.networkPolicy.enabled and proxy.networkPolicy.egressRestricted). A GatewayClass whose dedicated data planes are not restricted by restrictPerGatewayEgress then gets one advisory Warning Event and log line per controller start.")
 	rootCmd.Flags().Bool("render-network-policy", true, "Render the per-Gateway config-API NetworkPolicy (wired from the chart's proxy.networkPolicy.enabled). Set false on strict CNIs where node-sourced kubelet probes are blocked by the policy's namespaceSelector ingress rule; a previously-rendered policy is then deleted.")
 
 	// Distributed tracing (OpenTelemetry). Off by default. When enabled, the
@@ -230,6 +231,7 @@ func controllerConfig(logger *slog.Logger, tracingEnabled bool) controller.Confi
 		ControllerPodSelector:              viper.GetString("controller-pod-selector"),
 		RenderNetworkPolicy:                viper.GetBool("render-network-policy"),
 		CloudflareIPRanges:                 viper.GetStringSlice("cloudflare-ip-ranges"),
+		SharedProxyEgressRestricted:        viper.GetBool("shared-proxy-egress-restricted"),
 	}
 }
 
