@@ -194,8 +194,10 @@ test('tooLong: more bytes than the limit, however short the lines', () => {
 });
 
 test('tooLong: a missing limit is an error, not a pass', () => {
-  assert.throws(() => tooLong('a', { maxBytes: Number(undefined), maxLineBytes: 2000 }), TypeError);
-  assert.throws(() => tooLong('a', { maxBytes: 10, maxLineBytes: Number('') / 0 }), TypeError);
+  assert.throws(() => tooLong('a', { maxBytes: Number.NaN, maxLineBytes: 2000 }), TypeError);
+  assert.throws(() => tooLong('a', { maxBytes: 10, maxLineBytes: Number.NaN }), TypeError);
+  assert.throws(() => tooLong('a', { maxBytes: Number.POSITIVE_INFINITY, maxLineBytes: 2000 }), TypeError);
+  assert.throws(() => tooLong('a', { maxBytes: 10, maxLineBytes: Number.POSITIVE_INFINITY }), TypeError);
   assert.throws(() => tooLong('a', { maxBytes: 10 }), TypeError);
 });
 
