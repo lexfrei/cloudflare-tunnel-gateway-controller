@@ -412,3 +412,34 @@ func TestRetryTransport_EarlyAnswerToOpenUploadIsNotHeldBack(t *testing.T) {
 		t.Fatal("the backend's answer waited for the client's body")
 	}
 }
+
+// TestRequestBudget_NoStartAfterSettling pins that a budget settled with the
+// final attempt does not start later, when a slow body ends after the answer.
+func TestRequestBudget_NoStartAfterSettling(t *testing.T) {
+	t.Parallel()
+
+	var cancelled atomic.Bool
+
+	budget := &requestBudget{timeout: time.Millisecond, cancel: func(error) { cancelled.Store(true) }}
+
+	assert.False(t, budget.spent())
+
+	budget.start()
+	time.Sleep(20 * time.Millisecond)
+
+	assert.False(t, cancelled.Load())
+}
+
+func TestRequestBudget_StartsOnceAndReportsSpent(t *testing.T) {
+	t.Parallel()
+
+	var cancels atomic.Int32
+
+	budget := &requestBudget{timeout: time.Millisecond, cancel: func(error) { cancels.Add(1) }}
+	budget.start()
+	budget.start()
+	time.Sleep(20 * time.Millisecond)
+
+	assert.True(t, budget.spent())
+	assert.Equal(t, int32(1), cancels.Load())
+}
