@@ -1,0 +1,6 @@
+version: 1
+description: "Does this dependency update change behaviour or API text that a caller can observe?"
+model: opus
+tools: [findings]
+outputs:
+  result: { type: criteria, values: [unchanged, changed] }

@@ -1,8 +1,9 @@
 # markdownlint-cli2 configuration
 
-# Ignore vendor directory
+# Ignore vendor directory, and classifier prompts: a prompt is sent to the model as written and takes no heading
 ignores:
   - vendor/**
+  - .claude/classifiers/**
 
 # Rule configuration
 config:

@@ -1,0 +1,11 @@
+version: 1
+mode: observe
+rules:
+  - purpose: "This rule asks nobody: GitHub's own branch rules decide. Claude never approves."
+    paths: ["**"]
+    verdict: { claude: comments, seats: 0 }
+  - purpose: "A dependency update takes one person unless the dependency check finds nothing that reaches this project."
+    paths: ["vendor/**", "go.mod", "go.sum"]
+    verdict: { claude: comments, seats: 1 }  # holds on "changed", and when the check has no result
+    override:
+      - { if: "repo/dependency_change = unchanged", verdict: { claude: comments, seats: 0 } }
