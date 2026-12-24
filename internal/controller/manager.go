@@ -345,16 +345,8 @@ func Run(ctx context.Context, cfg *Config) error {
 	// Determine default namespace for secret lookups
 	defaultNamespace := getControllerNamespace()
 
-	// Create config resolver. When tracing is on, instrument the Cloudflare
-	// API client so outbound API calls emit client spans.
-	cloudflareRanges, egressProblem := perGatewayEgressSetup(logger, cfg.RenderNetworkPolicy, cfg.CloudflareIPRanges)
-
-	resolverOpts := []config.ResolverOption{config.WithPerGatewayEgressProblem(egressProblem)}
-	if cfg.Tracing {
-		resolverOpts = append(resolverOpts, config.WithCloudflareTracing())
-	}
-
-	configResolver := config.NewResolver(mgr.GetClient(), defaultNamespace, metricsCollector, resolverOpts...)
+	deps := newInfraDeps(cfg, logger, mgr.GetClient(), defaultNamespace, metricsCollector)
+	configResolver := deps.resolver
 
 	// Create base logger for component injection
 	// Uses slog.Default() which can be configured with TraceHandler at startup
@@ -392,14 +384,9 @@ func Run(ctx context.Context, cfg *Config) error {
 	// Per-Gateway data planes (#479): renders a dedicated proxy Deployment +
 	// config Service (+ optional HPA) for Gateways carrying
 	// infrastructure.parametersRef. Status stays with gatewayReconciler.
-	deps := infraDeps{
-		client:           mgr.GetClient(),
-		scheme:           mgr.GetScheme(),
-		recorder:         mgr.GetEventRecorder("gateway-infra-controller"),
-		resolver:         configResolver,
-		namespace:        defaultNamespace,
-		cloudflareRanges: cloudflareRanges,
-	}
+	deps.scheme = mgr.GetScheme()
+	deps.recorder = mgr.GetEventRecorder("gateway-infra-controller")
+
 	if configTLS != nil {
 		deps.configAuthority = configTLS.authority
 	}
@@ -735,6 +722,32 @@ type infraDeps struct {
 	namespace        string
 	cloudflareRanges []netip.Prefix
 	configAuthority  *configtls.Authority
+}
+
+// newInfraDeps builds the config resolver and the part of the infra
+// reconciler's dependencies that comes from the controller's flags. It is
+// kept out of Run so a test can check that the per-Gateway egress flags reach
+// both.
+func newInfraDeps(
+	cfg *Config,
+	logger logr.Logger,
+	kube client.Client,
+	namespace string,
+	metricsCollector cfmetrics.Collector,
+) infraDeps {
+	cloudflareRanges, egressProblem := perGatewayEgressSetup(logger, cfg.RenderNetworkPolicy, cfg.CloudflareIPRanges)
+
+	resolverOpts := []config.ResolverOption{config.WithPerGatewayEgressProblem(egressProblem)}
+	if cfg.Tracing {
+		resolverOpts = append(resolverOpts, config.WithCloudflareTracing())
+	}
+
+	return infraDeps{
+		client:           kube,
+		resolver:         config.NewResolver(kube, namespace, metricsCollector, resolverOpts...),
+		namespace:        namespace,
+		cloudflareRanges: cloudflareRanges,
+	}
 }
 
 // newGatewayInfraReconciler is kept out of Run so a test can check the

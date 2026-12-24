@@ -6,9 +6,18 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/go-logr/logr"
 	"github.com/go-logr/logr/funcr"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	corev1 "k8s.io/api/core/v1"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/types"
+	gatewayv1 "sigs.k8s.io/gateway-api/apis/v1"
+
+	"github.com/lexfrei/cloudflare-tunnel-gateway-controller/api/v1alpha1"
+	"github.com/lexfrei/cloudflare-tunnel-gateway-controller/internal/cfmetrics"
+	"github.com/lexfrei/cloudflare-tunnel-gateway-controller/internal/config"
 )
 
 // TestRun_RequiresProxyEndpoints pins the v3 bootstrap invariant: the
@@ -359,4 +368,58 @@ func TestNewGatewayInfraReconciler(t *testing.T) {
 
 	_, err = newGatewayInfraReconciler(&Config{MonitoringNamespaceSelector: "a in (b"}, &infraDeps{})
 	require.ErrorContains(t, err, "--monitoring-namespace-selector")
+}
+
+// TestNewInfraDeps_EgressFlagsReachResolverAndRenderer pins the step between
+// the controller's flags and the two places that act on the per-Gateway
+// egress restriction: the resolver, which refuses a class asking for it when
+// it cannot be applied, and the ranges the restricted policy is rendered with.
+func TestNewInfraDeps_EgressFlagsReachResolverAndRenderer(t *testing.T) {
+	t.Parallel()
+
+	objects := infraFixtures(t)
+	for _, obj := range objects {
+		if classConfig, ok := obj.(*v1alpha1.GatewayClassConfig); ok {
+			classConfig.Spec.RestrictPerGatewayEgress = true
+		}
+	}
+
+	// The reconciler generates this Secret before it resolves; here the
+	// resolver is called directly.
+	objects = append(objects, &corev1.Secret{
+		ObjectMeta: metav1.ObjectMeta{Name: "cf-proxy-edge-auth", Namespace: infraNamespace},
+		Data:       map[string][]byte{"auth-token": []byte("token")},
+	})
+
+	kube := newInfraReconciler(t, objects...).Client
+	ctx := context.Background()
+
+	var gateway gatewayv1.Gateway
+	require.NoError(t, kube.Get(ctx, types.NamespacedName{Name: "edge", Namespace: infraNamespace}, &gateway))
+
+	unrendered := newInfraDeps(
+		&Config{RenderNetworkPolicy: false, CloudflareIPRanges: []string{"173.245.48.1/20"}},
+		logr.Discard(), kube, "cf-system", cfmetrics.NewNoopCollector())
+
+	_, err := unrendered.resolver.ResolveForGateway(ctx, &gateway)
+	require.ErrorIs(t, err, config.ErrInvalidParameters)
+	assert.ErrorContains(t, err, "--render-network-policy=false")
+
+	cfg := &Config{RenderNetworkPolicy: true, CloudflareIPRanges: []string{"173.245.48.1/20"}}
+	deps := newInfraDeps(cfg, logr.Discard(), kube, "cf-system", cfmetrics.NewNoopCollector())
+
+	resolved, err := deps.resolver.ResolveForGateway(ctx, &gateway)
+	require.NoError(t, err)
+	require.NotNil(t, resolved, "the fixture Gateway has a dedicated data plane")
+	assert.True(t, resolved.RestrictEgress)
+
+	ranges := []netip.Prefix{netip.MustParsePrefix("173.245.48.0/20")}
+	assert.Equal(t, ranges, deps.cloudflareRanges)
+	assert.Equal(t, "cf-system", deps.namespace)
+	assert.Same(t, kube, deps.client)
+
+	reconciler, err := newGatewayInfraReconciler(cfg, &deps)
+	require.NoError(t, err)
+	assert.Equal(t, ranges, reconciler.CloudflareIPRanges)
+	assert.Same(t, deps.resolver, reconciler.ConfigResolver)
 }
