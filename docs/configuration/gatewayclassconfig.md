@@ -95,6 +95,8 @@ spec:
   restrictPerGatewayEgress: true
 ```
 
+An installation that runs with dedicated data planes disabled (the chart's `perGatewayDataPlanes.enabled=false`) has no plane for the field to restrict. The chart refuses to render a GatewayClassConfig with the field set in that case; on a GatewayClassConfig created outside the chart the field then does nothing.
+
 ### `spec.perGatewayDataPlanes` (optional)
 
 Makes a dedicated data plane the default for every Gateway of the class. `defaultGatewayConfigName` names a `GatewayConfig`; a Gateway without its own `spec.infrastructure.parametersRef` is configured as if it referenced the GatewayConfig of that name in its own namespace. Omitted, such Gateways keep the shared data plane.
@@ -106,6 +108,8 @@ spec:
   perGatewayDataPlanes:
     defaultGatewayConfigName: edge-config
 ```
+
+An installation that runs with dedicated data planes disabled (the chart's `perGatewayDataPlanes.enabled=false`) cannot serve such a class. The chart refuses to render a GatewayClassConfig with `defaultGatewayConfigName` set in that case; on a GatewayClassConfig created outside the chart every Gateway of the class is refused with `Accepted=False`, reason `PerGatewayDataPlanesDisabled`, whether or not its namespace holds the GatewayConfig.
 
 ### `spec.cloudflareCredentialsSecretRef` (optional)
 
