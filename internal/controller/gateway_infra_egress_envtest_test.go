@@ -54,7 +54,7 @@ func newEgressEnv(ctx context.Context, t *testing.T, restrict bool) egressEnv {
 		ObjectMeta: metav1.ObjectMeta{Name: class},
 		Spec: v1alpha1.GatewayClassConfigSpec{
 			TunnelID: "99999999-9999-4999-8999-999999999999",
-			CloudflareCredentialsSecretRef: v1alpha1.SecretReference{
+			CloudflareCredentialsSecretRef: &v1alpha1.SecretReference{
 				Name: "class-credentials", Namespace: namespace,
 			},
 			RestrictPerGatewayEgress: restrict,
