@@ -428,3 +428,24 @@ func TestNewInfraDeps_EgressFlagsReachResolverAndRenderer(t *testing.T) {
 	assert.Equal(t, ranges, reconciler.CloudflareIPRanges)
 	assert.Same(t, deps.resolver, reconciler.ConfigResolver)
 }
+
+// TestSetupGatewayInfraReconciler_DisabledStillValidatesItsFlags pins that
+// the flags the infra reconciler takes are checked even when it does not run:
+// a value that is wrong today would otherwise surface only on the day
+// per-Gateway data planes are switched back on.
+func TestSetupGatewayInfraReconciler_DisabledStillValidatesItsFlags(t *testing.T) {
+	t.Parallel()
+
+	reconciler, err := setupGatewayInfraReconciler(nil,
+		&Config{DisablePerGatewayDataPlanes: true}, &infraDeps{})
+	require.NoError(t, err)
+	assert.Nil(t, reconciler, "disabled: nothing is registered")
+
+	_, err = setupGatewayInfraReconciler(nil,
+		&Config{DisablePerGatewayDataPlanes: true, ControllerPodSelector: "a in (b"}, &infraDeps{})
+	require.ErrorContains(t, err, "--controller-pod-selector")
+
+	_, err = setupGatewayInfraReconciler(nil,
+		&Config{DisablePerGatewayDataPlanes: true, MonitoringNamespaceSelector: "a in (b"}, &infraDeps{})
+	require.ErrorContains(t, err, "--monitoring-namespace-selector")
+}
