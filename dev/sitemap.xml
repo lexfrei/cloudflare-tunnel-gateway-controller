@@ -208,4 +208,8 @@
          <loc>https://cf.k8s.lex.la/dev/upgrading/v6.0-to-v6.1/</loc>
          <lastmod>2026-12-25</lastmod>
     </url>
+    <url>
+         <loc>https://cf.k8s.lex.la/dev/upgrading/v6.1-to-v6.2/</loc>
+         <lastmod>2026-12-25</lastmod>
+    </url>
 </urlset>
