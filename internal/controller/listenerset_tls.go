@@ -112,7 +112,7 @@ func validateListenerSetSecretExists(
 			return listenerEntryRefsCheck{
 				Status:  metav1.ConditionFalse,
 				Reason:  string(gatewayv1.ListenerReasonInvalidCertificateRef),
-				Message: fmt.Sprintf("Secret %s/%s not found", namespace, ref.Name),
+				Message: secretNotFoundMessage(err, fmt.Sprintf("Secret %s/%s not found", namespace, ref.Name)),
 			}, nil
 		}
 

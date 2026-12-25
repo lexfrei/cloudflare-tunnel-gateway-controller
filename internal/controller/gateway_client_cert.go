@@ -112,6 +112,12 @@ func loadGatewayClientCertPEM(
 	secret := &corev1.Secret{}
 	if err := c.Get(ctx, types.NamespacedName{Namespace: targetNS, Name: string(ref.Name)}, secret); err != nil {
 		if apierrors.IsNotFound(err) {
+			// A read the scoped Secret cache refused carries its remedy; keep
+			// it in the message while errors.Is still matches the sentinel.
+			if message := secretNotFoundMessage(err, ""); message != "" {
+				return nil, nil, errors.Wrap(errGatewayClientCertSecretNotFound, message)
+			}
+
 			return nil, nil, errGatewayClientCertSecretNotFound
 		}
 

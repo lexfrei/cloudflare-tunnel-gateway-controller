@@ -1,0 +1,4 @@
+perGatewayDataPlanes:
+  enabled: false
+  extraSecretNamespaces:
+    - "123"
