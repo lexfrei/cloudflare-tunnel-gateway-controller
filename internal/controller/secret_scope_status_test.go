@@ -69,7 +69,7 @@ func TestGatewayClassConfigReconciler_CredentialsSecretOutsideSecretScope(t *tes
 
 	config := &v1alpha1.GatewayClassConfig{
 		Spec: v1alpha1.GatewayClassConfigSpec{
-			CloudflareCredentialsSecretRef: v1alpha1.SecretReference{Name: "cf-creds", Namespace: "creds"},
+			CloudflareCredentialsSecretRef: &v1alpha1.SecretReference{Name: "cf-creds", Namespace: "creds"},
 		},
 	}
 
