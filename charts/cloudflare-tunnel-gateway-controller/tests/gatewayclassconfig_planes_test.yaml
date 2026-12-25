@@ -43,3 +43,25 @@ tests:
     asserts:
       - notExists:
           path: spec.perGatewayDataPlanes
+
+  # restrictPerGatewayEgress restricts the egress of dedicated data planes.
+  # With the planes disabled there is none to restrict, so the value would be
+  # accepted and do nothing.
+  - it: should fail when the egress restriction is set with per-Gateway planes disabled
+    set:
+      perGatewayDataPlanes:
+        enabled: false
+      gatewayClassConfig:
+        restrictPerGatewayEgress: true
+    asserts:
+      - failedTemplate:
+          errorPattern: restrictPerGatewayEgress.*perGatewayDataPlanes.enabled=false
+
+  - it: should render the egress restriction while per-Gateway planes are enabled
+    set:
+      gatewayClassConfig:
+        restrictPerGatewayEgress: true
+    asserts:
+      - equal:
+          path: spec.restrictPerGatewayEgress
+          value: true

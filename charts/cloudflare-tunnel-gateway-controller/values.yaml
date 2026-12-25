@@ -56,7 +56,9 @@ gatewayClassConfig:
   # outside the cluster stop being reachable from those planes. With
   # proxy.networkPolicy.enabled off, or cloudflareIpRanges empty or holding an
   # entry that is not a CIDR, the class's dedicated-plane Gateways are refused
-  # with Accepted=False/InvalidParameters. See
+  # with Accepted=False/InvalidParameters. With perGatewayDataPlanes.enabled
+  # off there is no dedicated plane to restrict, and the chart refuses the
+  # pair. See
   # https://cf.k8s.lex.la/latest/reference/security/#proxy-egress-requirements.
   restrictPerGatewayEgress: false
   # -- (int) Cap on how many Gateways in one namespace may each have a dedicated
