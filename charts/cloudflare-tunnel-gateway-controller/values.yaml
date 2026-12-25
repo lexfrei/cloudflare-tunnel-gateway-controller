@@ -574,14 +574,14 @@ proxy:
   # data plane as a mounted Secret file named by `TUNNEL_TOKEN_FILE`, instead
   # of a `TUNNEL_TOKEN` environment variable. An env token stays readable in
   # `/proc/<pid>/environ` for the pod's whole life and in anything that
-  # captures the process environment; a file read once at start does not (the
-  # token still sits in the proxy's memory). Needs a proxy image that supports
-  # `TUNNEL_TOKEN_FILE`: an older image, such as one pinned through
-  # `proxy.image.*` or a `GatewayConfig.spec.image`, sees no token and starts
-  # in standalone mode, Ready but without a tunnel. It also passes
-  # `--proxy-token-from-file` to the controller, so a controller image pinned
-  # through `image.*` must know that flag too (an older one exits on it).
-  # Turning it on rolls the shared proxy and every dedicated plane once.
+  # captures the process environment; a mounted file keeps it out of both (the
+  # file stays mounted, and the token still sits in the proxy's memory). Needs
+  # a proxy image that supports `TUNNEL_TOKEN_FILE`: an older image, such as
+  # one pinned through `proxy.image.*` or a `GatewayConfig.spec.image`, sees no
+  # token and starts in standalone mode, Ready but without a tunnel. It also
+  # passes `--proxy-token-from-file` to the controller, so a controller image
+  # pinned through `image.*` must know that flag too (an older one exits on
+  # it). Turning it on rolls the shared proxy and every dedicated plane once.
   tunnelTokenFromFile: false
   # -- WebSocket knobs, one per phase. dialTimeout caps the TCP/TLS
   # connect to the backend and handshakeTimeout the wait for its 101
