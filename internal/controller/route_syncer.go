@@ -1140,6 +1140,26 @@ func (s *RouteSyncer) buildResultForError(ctx context.Context) *SyncResult {
 	return result
 }
 
+// stashAccountID resolves the account ID (auto-detected if not in config)
+// and stashes it on the resolved config so the shared tunnel group skips a
+// second lookup. The account only serves the document write, so a failure
+// here is left to that write, which retries it and counts the failure. In
+// no-API mode (no class credentials) there is no document write to serve, and
+// no credential to ask with, so the lookup is skipped entirely.
+func (s *RouteSyncer) stashAccountID(ctx context.Context, logger *slog.Logger, resolvedConfig *config.ResolvedConfig) {
+	if resolvedConfig.APIToken == "" {
+		return
+	}
+
+	accountID, err := s.ConfigResolver.ResolveAccountID(ctx, s.cloudflareClient(resolvedConfig), resolvedConfig)
+	if err != nil {
+		level := s.logRepeats.Level("account id", cfmetrics.ClassifyCloudflareError(err), slog.LevelError)
+		logger.Log(ctx, level, "failed to resolve account ID; the tunnel document write will retry it", "error", err)
+	}
+
+	resolvedConfig.AccountID = accountID
+}
+
 // SyncAllRoutes synchronizes all HTTPRoute and GRPCRoute resources to Cloudflare Tunnel.
 //
 //nolint:funlen // complex sync logic requires length
@@ -1175,23 +1195,7 @@ func (s *RouteSyncer) SyncAllRoutes(ctx context.Context) (ctrl.Result, *SyncResu
 	// the same physical tunnel as distinct and break the merge.
 	resolvedConfig.TunnelID = canonicalTunnelID(resolvedConfig.TunnelID)
 
-	// Resolve account ID (auto-detect if not in config) and stash it on the
-	// resolved config so the shared tunnel group below skips a second lookup.
-	// The account only serves the document write, so a failure here is left
-	// to that write, which retries it and counts the failure. In no-API mode
-	// (no class credentials) there is no document write to serve, and no
-	// credential to ask with, so the lookup is skipped entirely.
-	if resolvedConfig.APIToken != "" {
-		cfClient := s.cloudflareClient(resolvedConfig)
-
-		accountID, err := s.ConfigResolver.ResolveAccountID(ctx, cfClient, resolvedConfig)
-		if err != nil {
-			level := s.logRepeats.Level("account id", cfmetrics.ClassifyCloudflareError(err), slog.LevelError)
-			logger.Log(ctx, level, "failed to resolve account ID; the tunnel document write will retry it", "error", err)
-		}
-
-		resolvedConfig.AccountID = accountID
-	}
+	s.stashAccountID(ctx, logger, resolvedConfig)
 
 	// One merge-view cache for the whole sync: every route's ListenerSet
 	// parentRefs that resolve to the same Gateway reuse a single merge instead
