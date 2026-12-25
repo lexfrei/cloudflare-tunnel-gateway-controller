@@ -149,6 +149,11 @@ type PerGatewayDataPlanes struct {
 	// two are never merged. Tunnel arbitration, AllowSharedTunnels and
 	// MaxDataPlanesPerNamespace apply to these Gateways as to any other with
 	// a dedicated data plane.
+	//
+	// A controller that runs with dedicated data planes disabled refuses
+	// every Gateway of such a class with
+	// Accepted=False/PerGatewayDataPlanesDisabled, whether or not the
+	// GatewayConfig exists.
 	// +optional
 	// +kubebuilder:validation:MinLength=1
 	// +kubebuilder:validation:MaxLength=253

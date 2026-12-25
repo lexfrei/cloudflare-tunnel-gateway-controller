@@ -925,13 +925,16 @@ func parseLabelSelector(selectorStr string) (*metav1.LabelSelector, error) {
 // need a list/watch the slimmed-down ClusterRole no longer carries —
 // GatewayReconciler refuses opted-in Gateways with a clear condition instead.
 func setupGatewayInfraReconciler(mgr ctrl.Manager, cfg *Config, deps *infraDeps) (*GatewayInfraReconciler, error) {
-	if cfg.DisablePerGatewayDataPlanes {
-		return nil, nil //nolint:nilnil // nil reconciler IS the disabled outcome, not an error
-	}
-
+	// Built before the disabled check so that its flags are validated either
+	// way: a selector that does not parse would otherwise pass unnoticed until
+	// the day dedicated data planes are switched back on.
 	gatewayInfraReconciler, err := newGatewayInfraReconciler(cfg, deps)
 	if err != nil {
 		return nil, err
+	}
+
+	if cfg.DisablePerGatewayDataPlanes {
+		return nil, nil //nolint:nilnil // nil reconciler IS the disabled outcome, not an error
 	}
 
 	if err := gatewayInfraReconciler.SetupWithManager(mgr); err != nil {
