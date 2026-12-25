@@ -681,9 +681,17 @@
           "properties": {
             "matchLabels": {
               "type": "object",
-              "additionalProperties": {
-                "type": "string"
-              }
+              "propertyNames": {
+                "pattern": "^([^/]{1,253}/)?[^/]+$"
+              },
+              "patternProperties": {
+                "^([a-z0-9]([-a-z0-9]*[a-z0-9])?(\\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*/)?[a-zA-Z0-9]([-a-zA-Z0-9_.]{0,61}[a-zA-Z0-9])?$": {
+                  "type": "string",
+                  "maxLength": 63,
+                  "pattern": "^(([A-Za-z0-9][-A-Za-z0-9_.]*)?[A-Za-z0-9])?$"
+                }
+              },
+              "additionalProperties": false
             },
             "matchExpressions": {
               "type": "array",
@@ -695,7 +703,15 @@
                 ],
                 "properties": {
                   "key": {
-                    "type": "string"
+                    "type": "string",
+                    "allOf": [
+                      {
+                        "pattern": "^([a-z0-9]([-a-z0-9]*[a-z0-9])?(\\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*/)?[a-zA-Z0-9]([-a-zA-Z0-9_.]{0,61}[a-zA-Z0-9])?$"
+                      },
+                      {
+                        "pattern": "^([^/]{1,253}/)?[^/]+$"
+                      }
+                    ]
                   },
                   "operator": {
                     "type": "string",
@@ -709,7 +725,9 @@
                   "values": {
                     "type": "array",
                     "items": {
-                      "type": "string"
+                      "type": "string",
+                      "maxLength": 63,
+                      "pattern": "^(([A-Za-z0-9][-A-Za-z0-9_.]*)?[A-Za-z0-9])?$"
                     }
                   }
                 },
@@ -1097,9 +1115,17 @@
               "properties": {
                 "matchLabels": {
                   "type": "object",
-                  "additionalProperties": {
-                    "type": "string"
-                  }
+                  "propertyNames": {
+                    "pattern": "^([^/]{1,253}/)?[^/]+$"
+                  },
+                  "patternProperties": {
+                    "^([a-z0-9]([-a-z0-9]*[a-z0-9])?(\\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*/)?[a-zA-Z0-9]([-a-zA-Z0-9_.]{0,61}[a-zA-Z0-9])?$": {
+                      "type": "string",
+                      "maxLength": 63,
+                      "pattern": "^(([A-Za-z0-9][-A-Za-z0-9_.]*)?[A-Za-z0-9])?$"
+                    }
+                  },
+                  "additionalProperties": false
                 },
                 "matchExpressions": {
                   "type": "array",
@@ -1111,7 +1137,15 @@
                     ],
                     "properties": {
                       "key": {
-                        "type": "string"
+                        "type": "string",
+                        "allOf": [
+                          {
+                            "pattern": "^([a-z0-9]([-a-z0-9]*[a-z0-9])?(\\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*/)?[a-zA-Z0-9]([-a-zA-Z0-9_.]{0,61}[a-zA-Z0-9])?$"
+                          },
+                          {
+                            "pattern": "^([^/]{1,253}/)?[^/]+$"
+                          }
+                        ]
                       },
                       "operator": {
                         "type": "string",
@@ -1125,7 +1159,9 @@
                       "values": {
                         "type": "array",
                         "items": {
-                          "type": "string"
+                          "type": "string",
+                          "maxLength": 63,
+                          "pattern": "^(([A-Za-z0-9][-A-Za-z0-9_.]*)?[A-Za-z0-9])?$"
                         }
                       }
                     },
