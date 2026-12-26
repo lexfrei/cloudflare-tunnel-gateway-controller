@@ -125,7 +125,7 @@ helm uninstall cloudflare-tunnel-gateway-controller \
 
 ## CRDs
 
-The chart installs two CRDs: `GatewayClassConfig` and `ExternalBackend`. Gateway API CRDs must be installed separately:
+The chart installs three CRDs on the first `helm install`: `GatewayClassConfig`, `GatewayConfig` and `ExternalBackend`. `helm upgrade` does not update them; apply them by hand as described in [CRD upgrades](../upgrading/index.md#crd-upgrades). Gateway API CRDs must be installed separately:
 
 ```bash
 kubectl apply --filename https://github.com/kubernetes-sigs/gateway-api/releases/download/v1.7.1/standard-install.yaml

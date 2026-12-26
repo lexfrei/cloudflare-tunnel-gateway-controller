@@ -161,7 +161,7 @@ kubectl delete namespace cloudflare-tunnel-system
 
 | Aspect | Helm | Manual |
 |--------|------|--------|
-| CRD management | Automatic | Manual |
+| CRD management | Installed on first install, applied by hand on upgrade | Manual |
 | RBAC setup | Automatic | Manual |
 | Upgrades | `helm upgrade` | `kubectl apply` |
 | Rollback | `helm rollback` | Manual |

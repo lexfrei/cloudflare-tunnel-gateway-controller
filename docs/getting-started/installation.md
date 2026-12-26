@@ -4,7 +4,7 @@ This guide covers installing the Cloudflare Tunnel Gateway Controller using Helm
 
 ## Helm Installation
 
-Helm is the only supported installation method. It handles CRD installation, RBAC setup, and provides a simple upgrade path.
+Helm is the only supported installation method. It installs the CRDs and RBAC on the first install; `helm upgrade` does not update the CRDs, so apply them by hand on each upgrade, as [Upgrading](#upgrading) below describes.
 
 ### Basic Installation
 
@@ -100,7 +100,7 @@ cloudflare-tunnel  cf.k8s.lex.la/tunnel-controller     True       30s
 
 ## Upgrading
 
-To upgrade to a newer version:
+`helm upgrade` does not update the project CRDs. Apply the CRDs of the release you upgrade to first, as described in [CRD upgrades](../upgrading/index.md#crd-upgrades), and read the [upgrade guide](../upgrading/index.md) for each version you pass. Then upgrade the chart:
 
 ```bash
 helm upgrade cloudflare-tunnel-gateway-controller \

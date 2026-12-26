@@ -152,13 +152,14 @@ spec:
 
 !!! warning "Apply the CRD before dropping the reference on an existing install"
 
-    Helm never updates the `crds/` directory on upgrade, and the installed `GatewayClassConfig` CRD still marks `cloudflareCredentialsSecretRef` as required, so removing the reference fails validation until the new CRD is applied. Apply it first (the same command as in [CRD upgrades](../upgrading/index.md#crd-upgrades)):
+    Helm never updates the `crds/` directory on upgrade, and the installed `GatewayClassConfig` CRD still marks `cloudflareCredentialsSecretRef` as required, so removing the reference fails validation until the new CRD is applied. Apply it first, with `vX.Y.Z` replaced by the chart version you upgrade to, prefixed with `v` (the same command as in [CRD upgrades](../upgrading/index.md#crd-upgrades)):
 
     ```bash
+    VERSION=vX.Y.Z
     kubectl apply \
-      --filename https://raw.githubusercontent.com/lexfrei/cloudflare-tunnel-gateway-controller/master/charts/cloudflare-tunnel-gateway-controller/crds/cf.k8s.lex.la_gatewayclassconfigs.yaml \
-      --filename https://raw.githubusercontent.com/lexfrei/cloudflare-tunnel-gateway-controller/master/charts/cloudflare-tunnel-gateway-controller/crds/cf.k8s.lex.la_gatewayconfigs.yaml \
-      --filename https://raw.githubusercontent.com/lexfrei/cloudflare-tunnel-gateway-controller/master/charts/cloudflare-tunnel-gateway-controller/crds/cf.k8s.lex.la_externalbackends.yaml
+      --filename "https://raw.githubusercontent.com/lexfrei/cloudflare-tunnel-gateway-controller/${VERSION}/charts/cloudflare-tunnel-gateway-controller/crds/cf.k8s.lex.la_gatewayclassconfigs.yaml" \
+      --filename "https://raw.githubusercontent.com/lexfrei/cloudflare-tunnel-gateway-controller/${VERSION}/charts/cloudflare-tunnel-gateway-controller/crds/cf.k8s.lex.la_gatewayconfigs.yaml" \
+      --filename "https://raw.githubusercontent.com/lexfrei/cloudflare-tunnel-gateway-controller/${VERSION}/charts/cloudflare-tunnel-gateway-controller/crds/cf.k8s.lex.la_externalbackends.yaml"
     ```
 
 What this changes, and what it does not:

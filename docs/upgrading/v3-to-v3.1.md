@@ -7,7 +7,7 @@ v3.2 hardens multi-tenant isolation. It adds one CRD, `GatewayConfig`, which you
 v3.2 adds the namespaced `GatewayConfig` CRD for per-Gateway data planes, and the controller now always runs a reconciler that watches it. Helm installs the chart's `crds/` files only on the first `helm install` and never touches them on upgrade, so an upgraded cluster does not have it. Apply it once before upgrading:
 
 ```bash
-kubectl apply --filename https://raw.githubusercontent.com/lexfrei/cloudflare-tunnel-gateway-controller/master/charts/cloudflare-tunnel-gateway-controller/crds/cf.k8s.lex.la_gatewayconfigs.yaml
+kubectl apply --filename https://raw.githubusercontent.com/lexfrei/cloudflare-tunnel-gateway-controller/v3.2.0/charts/cloudflare-tunnel-gateway-controller/crds/cf.k8s.lex.la_gatewayconfigs.yaml
 ```
 
 The `GatewayClassConfig` CRD gains no fields in v3.2 and needs nothing. See [CRD upgrades](index.md#crd-upgrades) for the general rule.
