@@ -279,8 +279,8 @@ spec:
 | image.repository | string | `"ghcr.io/lexfrei/cloudflare-tunnel-gateway-controller"` | Image repository |
 | image.tag | string | `""` | Image tag (defaults to appVersion) |
 | imagePullSecrets | list | `[]` | Image pull secrets for private registries |
-| leaderElection | object | `{"enabled":false,"leaseName":"","namespace":""}` | Leader election configuration for high availability |
-| leaderElection.enabled | bool | `false` | Enable leader election. Required for more than one replica |
+| leaderElection | object | `{"enabled":true,"leaseName":"","namespace":""}` | Leader election configuration for high availability |
+| leaderElection.enabled | bool | `true` | Enable leader election. Required for more than one replica. The leader exits when it cannot renew the lease, for instance while the API server is unreachable for longer than the renew deadline, and is restarted |
 | leaderElection.leaseName | string | `""` | Name of the leader election lease. Empty uses `<fullname>-leader`, unique per release |
 | leaderElection.namespace | string | `""` | Namespace for leader election lease (defaults to release namespace) |
 | nameOverride | string | `""` | Override the chart name |

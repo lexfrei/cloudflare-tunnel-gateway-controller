@@ -43,8 +43,6 @@ tests:
   - it: should replace one controller at a time with several replicas
     set:
       replicaCount: 3
-      leaderElection:
-        enabled: true
     asserts:
       - template: deployment.yaml
         equal:
@@ -80,11 +78,9 @@ tests:
         matchRegexRaw:
           pattern: "replicaCount=2 with leader election off"
 
-  - it: should not warn about several replicas with leader election
+  - it: should not warn about several replicas with the defaults
     set:
       replicaCount: 2
-      leaderElection:
-        enabled: true
     asserts:
       - template: NOTES.txt
         notMatchRegexRaw:

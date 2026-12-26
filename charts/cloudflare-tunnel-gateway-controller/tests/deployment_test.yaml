@@ -658,10 +658,7 @@ tests:
           content: "--cluster-domain=custom.local"
 
   # Leader election tests
-  - it: should name the lease after the release
-    set:
-      leaderElection:
-        enabled: true
+  - it: should enable leader election by default with a lease named after the release
     release:
       name: rel
       namespace: rel-ns
@@ -680,9 +677,6 @@ tests:
           content: "--leader-election-namespace=rel-ns"
 
   - it: should give two releases in one namespace different leases
-    set:
-      leaderElection:
-        enabled: true
     release:
       name: other
       namespace: rel-ns
@@ -713,7 +707,6 @@ tests:
   - it: should keep an explicitly configured lease name and namespace
     set:
       leaderElection:
-        enabled: true
         leaseName: "my-lease"
         namespace: "my-namespace"
     asserts:

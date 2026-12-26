@@ -169,7 +169,7 @@
         "enabled": {
           "type": "boolean",
           "description": "Enable leader election",
-          "default": false
+          "default": true
         },
         "namespace": {
           "type": "string",
