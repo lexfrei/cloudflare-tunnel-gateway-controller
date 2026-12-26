@@ -250,6 +250,8 @@ When running multiple replicas for high availability:
 - Other replicas wait in standby mode
 - Automatic failover on leader failure
 
+Without leader election the controller must run as a single process. The chart then rolls the controller Deployment with `maxSurge: 0`, so a rollout scales the old pod away before it adds the new one, instead of running both until the new one is Ready.
+
 ```mermaid
 flowchart LR
     subgraph Replicas

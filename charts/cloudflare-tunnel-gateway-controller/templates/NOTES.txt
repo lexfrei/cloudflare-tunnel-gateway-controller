@@ -70,6 +70,18 @@ App Version: {{ .Chart.AppVersion }}
 {{- end }}
 {{- end }}
 
+{{- if and (gt (.Values.replicaCount | int) 1) (not .Values.leaderElection.enabled) }}
+
+  ⚠️  Warning: replicaCount={{ .Values.replicaCount }} with leader election off.
+     All {{ .Values.replicaCount }} controller pods reconcile at the same time, all the time:
+     each pushes proxy config, writes Gateway and route status, and, unless
+     no-API mode is on, writes the tunnel ingress document, with nothing to
+     order them. Run one replica, or enable leader election so only the
+     elected pod acts:
+       leaderElection:
+         enabled: true
+{{- end }}
+
 {{- if and (gt (.Values.replicaCount | int) 1) (not (.Values.podDisruptionBudget | default dict).enabled) }}
 
   ⚡ High Availability: You are running {{ .Values.replicaCount }} replicas without PodDisruptionBudget.

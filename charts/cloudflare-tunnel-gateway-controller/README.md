@@ -280,7 +280,7 @@ spec:
 | image.tag | string | `""` | Image tag (defaults to appVersion) |
 | imagePullSecrets | list | `[]` | Image pull secrets for private registries |
 | leaderElection | object | `{"enabled":false,"leaseName":"cloudflare-tunnel-gateway-controller-leader","namespace":""}` | Leader election configuration for high availability |
-| leaderElection.enabled | bool | `false` | Enable leader election (required for running multiple replicas) |
+| leaderElection.enabled | bool | `false` | Enable leader election. Required for more than one replica. While it is off the controller Deployment rolls without a surge pod: the old pod is scaled away before the new one is added |
 | leaderElection.leaseName | string | `"cloudflare-tunnel-gateway-controller-leader"` | Name of the leader election lease |
 | leaderElection.namespace | string | `""` | Namespace for leader election lease (defaults to release namespace) |
 | nameOverride | string | `""` | Override the chart name |
@@ -372,7 +372,7 @@ spec:
 | proxy.websocket.dialTimeout | string | `""` | Backend TCP/TLS dial timeout (Go duration, e.g. "10s", "1m"). Empty preserves the 30s default. Use a deliberately large value to effectively disable the bound rather than setting "0". |
 | proxy.websocket.handshakeTimeout | string | `""` | 101-Switching-Protocols read deadline (Go duration). When the backend refuses the upgrade, also the longest its refusal body may go without a byte. Empty preserves the 30s default. |
 | proxy.websocket.idleTimeout | string | `""` | How long an established session may carry no bytes in either direction before the proxy closes it (Go duration). Any traffic resets the window. Empty preserves the 1h default. Edge and transport keepalives are not session bytes and do not hold it open, so an application whose sockets legitimately sit silent for longer needs a larger value here; as with the other two, raise it rather than setting "0". It acts on the read from the backend, so a session wedged writing to a client that stopped reading is not reclaimed by it. |
-| replicaCount | int | `1` | Number of controller replicas |
+| replicaCount | int | `1` | Number of controller replicas. More than one needs leaderElection.enabled: without it every replica reconciles at once |
 | resources | object | See values.yaml for recommended production defaults | Container resource requests and limits When resources is empty ({}), the chart will use recommended defaults. Specify explicit values to override defaults. |
 | ruleNameUniquenessPolicy | object | `{"enabled":false}` | Optional ValidatingAdmissionPolicy that rejects HTTPRoutes/GRPCRoutes whose rules carry duplicate `name` values, enforcing the Gateway API uniqueness MUST at admission on clusters whose Standard-channel CRDs predate v1.7.0 (from v1.7.0 the CRDs carry the same CEL themselves). Disabled by default because it is cluster-scoped and a deliberate operator choice: the policy matches ALL HTTPRoutes/GRPCRoutes in the cluster (a Route carries no controllerName at admission, so it cannot be limited to this controller's routes) and can block updates to routes that already have duplicate rule names. |
 | ruleNameUniquenessPolicy.enabled | bool | `false` | Install the rule-name uniqueness ValidatingAdmissionPolicy and its binding |

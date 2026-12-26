@@ -94,6 +94,8 @@ For high availability deployments with multiple controller replicas, enable lead
 
 Only the leader processes events; other replicas remain on standby for automatic failover.
 
+Without leader election nothing stops two controller processes from acting at once: each pushes proxy config, writes status and, unless no-API mode is on, writes the tunnel ingress document. Run exactly one replica then, rolled with `maxSurge: 0` and `maxUnavailable: 1`, so a rollout scales the old pod away before it adds the new one. The Helm chart renders that strategy for the controller Deployment whenever `leaderElection.enabled` is `false`, and the default Kubernetes rolling update when it is `true`. The two pods still overlap while the old one shuts down: on SIGTERM the controller cancels the work in flight, so its pushes and API writes fail, and the kubelet kills it once `terminationGracePeriodSeconds` runs out. On a node that has lost contact with the API server the kubelet never acts on the deletion, and the old controller keeps running until the node comes back. The proxy Deployment rolls as before; requests keep flowing while the controller restarts.
+
 ```mermaid
 flowchart LR
     subgraph Replicas
