@@ -188,8 +188,9 @@ func (r *ProxyEndpointReconciler) replay(
 // resyncPastUncachedVersion runs resync, and when a replica refused it as a
 // lost race that is not superseded, runs a route sync and resyncs again. Such
 // a replica holds a version this process issued but never cached, left by the
-// pusher's stale-version recovery or by another controller process, and every
-// replay of the cache would lose to it. The sync reserves a version above it,
+// pusher's stale-version recovery of a document the cache no longer holds or
+// by another controller process, and every replay of the cache would lose to
+// it. The sync reserves a version above it,
 // and once a replica accepts the sync's push, that config is what replays.
 //
 // A sync that leaves a retry to the route sync retrier is not run again for
