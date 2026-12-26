@@ -255,8 +255,4 @@ kubectl apply --filename https://github.com/kubernetes-sigs/gateway-api/releases
 
 ### Project CRDs
 
-Installed automatically by the Helm chart. For manual installation:
-
-```bash
-kubectl apply --filename charts/cloudflare-tunnel-gateway-controller/crds/
-```
+Installed automatically by the Helm chart on the first `helm install`. To install them by hand, or to update them on an upgrade, use the command in [CRD upgrades](../upgrading/index.md#crd-upgrades).
