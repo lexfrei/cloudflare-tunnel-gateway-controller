@@ -284,12 +284,12 @@ helm upgrade cloudflare-tunnel-gateway-controller \
 
 !!! tip "Version Pinning"
 
-    Pin to specific versions in production:
+    Pin to a specific chart version in production. Replace `<version>` with the release version without its leading `v`, as listed on the [releases page](https://github.com/lexfrei/cloudflare-tunnel-gateway-controller/releases):
 
     ```bash
     helm upgrade cloudflare-tunnel-gateway-controller \
       oci://ghcr.io/lexfrei/charts/cloudflare-tunnel-gateway-controller \
-      --version 1.0.0 \
+      --version <version> \
       --namespace cloudflare-tunnel-system \
       --values values.yaml
     ```

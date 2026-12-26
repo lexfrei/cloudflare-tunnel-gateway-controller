@@ -4,6 +4,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"strings"
 	"testing"
 
 	"sigs.k8s.io/yaml"
@@ -50,18 +51,20 @@ func TestDeploySampleTunnelIDMatchesCRDPattern(t *testing.T) {
 }
 
 // deployImageRef matches every reference to one of the project's images in
-// the raw manifests, whether as `image:` or as the --proxy-image flag value.
-var deployImageRef = regexp.MustCompile(`ghcr\.io/lexfrei/cloudflare-tunnel-gateway-controller(?:-proxy)?:([^\s"']+)`)
+// the raw manifests, whether as `image:` or as the --proxy-image flag value,
+// and by tag or by digest.
+var deployImageRef = regexp.MustCompile(`ghcr\.io/lexfrei/cloudflare-tunnel-gateway-controller(?:-proxy)?[:@]([^\s"']+)`)
 
-// publishedTag is the form the release workflow publishes: the git tag with
-// its leading "v" removed, both by docker/metadata-action's {{version}} and by
-// the chart job's own shell strip.
-var publishedTag = regexp.MustCompile(`^[0-9]+\.[0-9]+\.[0-9]+$`)
+// deployImageTagPlaceholder is the tag the raw Deployment carries instead of
+// a release. It is not a valid image reference, so an unedited apply leaves
+// the pod in InvalidImageName naming the image, rather than running a stale
+// release or retrying a pull of a tag that does not exist.
+const deployImageTagPlaceholder = "<IMAGE_TAG>"
 
-// TestDeployManifestImagesUsePublishedTagForm pins the raw Deployment's image
-// references to a tag shape the registry actually carries, and keeps the
-// controller and proxy images on the same release.
-func TestDeployManifestImagesUsePublishedTagForm(t *testing.T) {
+// TestDeployManifestImagesCarryTagPlaceholder keeps every project image
+// reference in the raw Deployment on the placeholder. Nothing moves a real
+// tag there on release, so any release it named would go stale.
+func TestDeployManifestImagesCarryTagPlaceholder(t *testing.T) {
 	t.Parallel()
 
 	raw, err := os.ReadFile(filepath.Join(findRepoRoot(t), "deploy", "controller", "deployment.yaml"))
@@ -75,12 +78,31 @@ func TestDeployManifestImagesUsePublishedTagForm(t *testing.T) {
 	}
 
 	for _, ref := range refs {
-		if !publishedTag.MatchString(ref[1]) {
-			t.Errorf("%s: tag %q is not in the published form MAJOR.MINOR.PATCH (no leading v)", ref[0], ref[1])
+		if ref[1] != deployImageTagPlaceholder {
+			t.Errorf("%s: tag %q is not the placeholder %q", ref[0], ref[1], deployImageTagPlaceholder)
 		}
+	}
+}
 
-		if ref[1] != refs[0][1] {
-			t.Errorf("%s: tag %q differs from %q on the first image reference", ref[0], ref[1], refs[0][1])
+// TestManualInstallSedReplacesTagPlaceholder keeps the manual installation
+// page's image-tag edit in step with the placeholder: a sed that does not
+// match it leaves the file unapplyable while reporting success.
+func TestManualInstallSedReplacesTagPlaceholder(t *testing.T) {
+	t.Parallel()
+
+	raw, err := os.ReadFile(filepath.Join(findRepoRoot(t), "docs", "operations", "manual-installation.md"))
+	if err != nil {
+		t.Fatalf("reading manual installation page: %v", err)
+	}
+
+	edits := regexp.MustCompile(`(?m)^sed .*deploy/controller/deployment\.yaml$`).FindAllString(string(raw), -1)
+	if len(edits) == 0 {
+		t.Fatal("no sed edit of deploy/controller/deployment.yaml found on the manual installation page — the extraction regex drifted")
+	}
+
+	for _, edit := range edits {
+		if !strings.Contains(edit, deployImageTagPlaceholder) {
+			t.Errorf("sed edit does not match the placeholder %q: %s", deployImageTagPlaceholder, edit)
 		}
 	}
 }
