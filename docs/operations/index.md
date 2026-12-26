@@ -76,7 +76,7 @@ kubectl get httproute --all-namespaces \
 
 ## Production Checklist
 
-- [ ] Leader election enabled for HA deployments
+- [ ] Leader election left on (the chart default) for HA deployments
 - [ ] Resource limits configured
 - [ ] Prometheus ServiceMonitor deployed
 - [ ] Alerting rules configured

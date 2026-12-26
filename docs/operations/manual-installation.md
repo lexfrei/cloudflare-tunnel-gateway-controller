@@ -47,7 +47,7 @@ kubectl apply --filename deploy/rbac/
 kubectl apply --filename deploy/controller/
 ```
 
-The Deployment runs one replica with leader election off and rolls without a surge pod, so a rollout scales the old controller away before it adds the new one. To run more than one replica, add `--leader-elect=true` and the `--leader-election-*` flags described in [Leader Election](../configuration/controller.md#leader-election); the strategy can then go.
+The Deployment runs one replica with `--leader-elect=true` and rolls without a surge pod, so a rollout scales the old controller away before it adds the new one. The lease is `cloudflare-tunnel-gateway-controller-leader` in the controller's namespace; `--leader-election-name` and `--leader-election-namespace` change it, see [Leader Election](../configuration/controller.md#leader-election). With leader election on the replica count can rise.
 
 !!! danger "Manual manifests ship the controller only — the L7 proxy is not included"
 
