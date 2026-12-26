@@ -26,9 +26,12 @@ Helm installs the files under the chart's `crds/` directory only on the FIRST `h
 
 A field the installed CRD does not declare is pruned by the apiserver on write, with no error and no Event: it disappears on the way in and reads back unset, so a setting you made is not in force. When the controller starts, it logs an error for each field that the installed `GatewayClassConfig`, `GatewayConfig` or `ExternalBackend` CRD does not declare.
 
+Replace `vX.Y.Z` with the chart version you pass to `helm upgrade --version`, **with a `v` in front**: chart version `6.2.1` is the git tag `v6.2.1`. If you upgrade without `--version`, take the newest tag from the [releases page](https://github.com/lexfrei/cloudflare-tunnel-gateway-controller/releases). Without the `v`, kubectl fails with `server reported 404 Not Found` for every file. The files come from that release's tag, not from `master`, which can be ahead of any release with fields or validation rules the released controller does not know.
+
 ```bash
+VERSION=vX.Y.Z
 kubectl apply \
-  --filename https://raw.githubusercontent.com/lexfrei/cloudflare-tunnel-gateway-controller/master/charts/cloudflare-tunnel-gateway-controller/crds/cf.k8s.lex.la_gatewayclassconfigs.yaml \
-  --filename https://raw.githubusercontent.com/lexfrei/cloudflare-tunnel-gateway-controller/master/charts/cloudflare-tunnel-gateway-controller/crds/cf.k8s.lex.la_gatewayconfigs.yaml \
-  --filename https://raw.githubusercontent.com/lexfrei/cloudflare-tunnel-gateway-controller/master/charts/cloudflare-tunnel-gateway-controller/crds/cf.k8s.lex.la_externalbackends.yaml
+  --filename "https://raw.githubusercontent.com/lexfrei/cloudflare-tunnel-gateway-controller/${VERSION}/charts/cloudflare-tunnel-gateway-controller/crds/cf.k8s.lex.la_gatewayclassconfigs.yaml" \
+  --filename "https://raw.githubusercontent.com/lexfrei/cloudflare-tunnel-gateway-controller/${VERSION}/charts/cloudflare-tunnel-gateway-controller/crds/cf.k8s.lex.la_gatewayconfigs.yaml" \
+  --filename "https://raw.githubusercontent.com/lexfrei/cloudflare-tunnel-gateway-controller/${VERSION}/charts/cloudflare-tunnel-gateway-controller/crds/cf.k8s.lex.la_externalbackends.yaml"
 ```
