@@ -1224,7 +1224,34 @@
                 }
               }
             },
-            "additionalProperties": false
+            "additionalProperties": false,
+            "if": {
+              "properties": {
+                "operator": {
+                  "enum": [
+                    "In",
+                    "NotIn"
+                  ]
+                }
+              }
+            },
+            "then": {
+              "required": [
+                "values"
+              ],
+              "properties": {
+                "values": {
+                  "minItems": 1
+                }
+              }
+            },
+            "else": {
+              "properties": {
+                "values": {
+                  "maxItems": 0
+                }
+              }
+            }
           }
         }
       },
