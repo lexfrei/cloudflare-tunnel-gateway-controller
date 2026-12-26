@@ -81,6 +81,9 @@ The controller binary takes no credential environment variables. Cloudflare cred
 # Install Gateway API CRDs
 kubectl apply --filename https://github.com/kubernetes-sigs/gateway-api/releases/download/v1.7.1/standard-install.yaml
 
+# Install this project's CRDs from the checkout
+kubectl apply --filename charts/cloudflare-tunnel-gateway-controller/crds/
+
 # Create namespace
 kubectl create namespace cloudflare-tunnel-system
 
