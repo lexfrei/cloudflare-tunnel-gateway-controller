@@ -6,11 +6,10 @@ This document covers the security policy and best practices for the Cloudflare T
 
 | Version | Supported |
 |---------|-----------|
-| Latest 3.x minor | Yes |
-| Earlier 3.x minors | No |
-| < 3.0 | No |
+| Latest release | Yes |
+| Any earlier release | No |
 
-Fixes land on the latest 3.x minor; older minors are not backported.
+Fixes ship in a new release on top of the latest one, security fixes included. Nothing is backported to an earlier release, so staying supported means upgrading to the latest release.
 
 ## Reporting Vulnerabilities
 

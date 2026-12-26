@@ -2,13 +2,12 @@
 
 ## Supported Versions
 
-| Version            | Supported          |
-|--------------------|--------------------|
-| Latest 3.x minor   | :white_check_mark: |
-| Earlier 3.x minors | :x:                |
-| < 3.0              | :x:                |
+| Version             | Supported          |
+|---------------------|--------------------|
+| Latest release      | :white_check_mark: |
+| Any earlier release | :x:                |
 
-Fixes land on the latest 3.x minor; older minors are not backported.
+Fixes ship in a new release on top of the latest one, security fixes included. Nothing is backported to an earlier release, so staying supported means upgrading to the latest release.
 
 ## Reporting a Vulnerability
 
