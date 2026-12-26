@@ -1,0 +1,74 @@
+suite: test controller rollout strategy
+# Without leader election nothing stops two controller processes from
+# reconciling at once, so the controller Deployment must never surge a
+# second pod. The strategy stays RollingUpdate because server-side apply
+# cannot switch a live Deployment to Recreate. With leader election the
+# second pod waits for the lease and the Kubernetes default applies. The
+# proxy is a data plane and keeps rolling either way.
+templates:
+  - deployment.yaml
+  - deployment-proxy.yaml
+  - NOTES.txt
+set:
+  proxy:
+    tunnelTokenSecretRef:
+      name: tunnel-token
+tests:
+  - it: should never surge a second controller when leader election is off
+    asserts:
+      - template: deployment.yaml
+        equal:
+          path: spec.strategy
+          value:
+            type: RollingUpdate
+            rollingUpdate:
+              maxSurge: 0
+              maxUnavailable: 1
+
+  - it: should keep the default strategy when leader election is on
+    set:
+      leaderElection:
+        enabled: true
+    asserts:
+      - template: deployment.yaml
+        notExists:
+          path: spec.strategy
+
+  - it: should leave the proxy strategy unset when leader election is off
+    asserts:
+      - template: deployment-proxy.yaml
+        notExists:
+          path: spec.strategy
+
+  - it: should leave the proxy strategy unset when leader election is on
+    set:
+      leaderElection:
+        enabled: true
+    asserts:
+      - template: deployment-proxy.yaml
+        notExists:
+          path: spec.strategy
+
+  - it: should warn about several replicas without leader election
+    set:
+      replicaCount: 2
+    asserts:
+      - template: NOTES.txt
+        matchRegexRaw:
+          pattern: "replicaCount=2 with leader election off"
+
+  - it: should not warn about several replicas with leader election
+    set:
+      replicaCount: 2
+      leaderElection:
+        enabled: true
+    asserts:
+      - template: NOTES.txt
+        notMatchRegexRaw:
+          pattern: "with leader election off"
+
+  - it: should not warn about one replica without leader election
+    asserts:
+      - template: NOTES.txt
+        notMatchRegexRaw:
+          pattern: "with leader election off"

@@ -6,6 +6,18 @@ metadata:
     {{- include "cf-tunnel-gw-ctrl.labels" . | nindent 4 }}
 spec:
   replicas: {{ .Values.replicaCount }}
+  {{- if not .Values.leaderElection.enabled }}
+  # Without the lease nothing else keeps two controllers apart. No surge
+  # scales the old pod away before adding the new one, so the two overlap
+  # only while the old one shuts down. Recreate would wait for it, but
+  # server-side apply cannot switch a live Deployment to Recreate: it keeps
+  # the rollingUpdate block the API server defaulted.
+  strategy:
+    type: RollingUpdate
+    rollingUpdate:
+      maxSurge: 0
+      maxUnavailable: 1
+  {{- end }}
   selector:
     matchLabels:
       {{- include "cf-tunnel-gw-ctrl.selectorLabels" . | nindent 6 }}

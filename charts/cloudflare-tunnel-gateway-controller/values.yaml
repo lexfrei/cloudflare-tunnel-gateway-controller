@@ -159,7 +159,9 @@ controller:
 
 # -- Leader election configuration for high availability
 leaderElection:
-  # -- Enable leader election (required for running multiple replicas)
+  # -- Enable leader election. Required for more than one replica. While it
+  # is off the controller Deployment rolls without a surge pod: the old pod
+  # is scaled away before the new one is added
   enabled: false
   # -- Namespace for leader election lease (defaults to release namespace)
   namespace: ""
@@ -295,7 +297,8 @@ dnsPolicy: ""
 #       value: "2"
 dnsConfig: {}
 
-# -- Number of controller replicas
+# -- Number of controller replicas. More than one needs
+# leaderElection.enabled: without it every replica reconciles at once
 replicaCount: 1
 
 # -- PodDisruptionBudget for the controller pods. The proxy has its own
