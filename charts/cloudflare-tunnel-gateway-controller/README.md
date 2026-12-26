@@ -113,7 +113,7 @@ Complete example values files are available in the [examples/](https://github.co
 | Example | Description |
 |---------|-------------|
 | [basic-values.yaml](examples/basic-values.yaml) | Minimal configuration |
-| [external-secrets-values.yaml](examples/external-secrets-values.yaml) | Using existing Kubernetes Secret |
+| [external-secrets-values.yaml](examples/external-secrets-values.yaml) | Using existing Kubernetes Secrets, such as ones External Secrets Operator syncs |
 | [production-values.yaml](examples/production-values.yaml) | Production-ready with HA, monitoring, and security |
 
 ## Documentation

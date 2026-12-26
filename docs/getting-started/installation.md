@@ -138,10 +138,10 @@ helm uninstall cloudflare-tunnel-gateway-controller \
 
 ## Alternative: External Secrets
 
-For production deployments, consider using [external-secrets](https://external-secrets.io/) to manage Cloudflare credentials:
+For production deployments, consider using [External Secrets Operator](https://external-secrets.io/) to sync the Cloudflare credentials from an external store. Configure a `SecretStore` or `ClusterSecretStore` for your provider as the [External Secrets provider guides](https://external-secrets.io/latest/provider/aws-secrets-manager/) describe, then create one `ExternalSecret` per Secret the chart reads:
 
 ```yaml
-apiVersion: external-secrets.io/v1beta1
+apiVersion: external-secrets.io/v1
 kind: ExternalSecret
 metadata:
   name: cloudflare-credentials
@@ -157,7 +157,26 @@ spec:
     - secretKey: api-token
       remoteRef:
         key: cloudflare/api-token
+---
+apiVersion: external-secrets.io/v1
+kind: ExternalSecret
+metadata:
+  name: cloudflare-tunnel-token
+  namespace: cloudflare-tunnel-system
+spec:
+  refreshInterval: 1h
+  secretStoreRef:
+    name: vault-backend
+    kind: ClusterSecretStore
+  target:
+    name: cloudflare-tunnel-token
+  data:
+    - secretKey: tunnel-token
+      remoteRef:
+        key: cloudflare/tunnel-token
 ```
+
+The resulting Secrets carry the names and keys the chart expects, so install with `charts/cloudflare-tunnel-gateway-controller/examples/external-secrets-values.yaml` from this repository after setting your tunnel ID in it.
 
 ## Next Steps
 
