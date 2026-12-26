@@ -7,6 +7,7 @@ import (
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"sync"
 	"sync/atomic"
 	"testing"
 
@@ -94,8 +95,13 @@ func behindPlanes() []behindPlane {
 
 // behindReplay wires a reconciler whose route sync rebuilds the plane's
 // partition the way the route syncer does: a version reserved per sync.
-func behindReplay(t *testing.T, plane behindPlane, replica *versionedReplica) (*ProxyEndpointReconciler, *atomic.Int32) {
+func behindReplay(t *testing.T, plane behindPlane, replicas ...*versionedReplica) (*ProxyEndpointReconciler, *atomic.Int32) {
 	t.Helper()
+
+	urls := make([]string, len(replicas))
+	for i, replica := range replicas {
+		urls[i] = replica.url
+	}
 
 	scheme := runtime.NewScheme()
 	require.NoError(t, discoveryv1.AddToScheme(scheme))
@@ -114,7 +120,7 @@ func behindReplay(t *testing.T, plane behindPlane, replica *versionedReplica) (*
 	sync := func(ctx context.Context) (ctrl.Result, error) {
 		syncs.Add(1)
 
-		_, err := syncer.SyncPartition(ctx, proxy.NextConfigVersion(), plane.key, "", []string{replica.url},
+		_, err := syncer.SyncPartition(ctx, proxy.NextConfigVersion(), plane.key, "", urls,
 			[]*gatewayv1.HTTPRoute{pushFallbackRoute("r-a", "a.example.com")}, nil, nil, nil)
 
 		return ctrl.Result{}, err
@@ -124,7 +130,7 @@ func behindReplay(t *testing.T, plane behindPlane, replica *versionedReplica) (*
 	require.NoError(t, err)
 
 	return &ProxyEndpointReconciler{
-		Client: testClient, ProxySyncer: syncer, ProxyEndpoints: []string{replica.url}, TriggerRouteSync: sync,
+		Client: testClient, ProxySyncer: syncer, ProxyEndpoints: urls, TriggerRouteSync: sync,
 	}, &syncs
 }
 
@@ -182,33 +188,80 @@ func TestProxyEndpointReconcile_ReplayBehindAnUncachedVersionConverges(t *testin
 	}
 }
 
-// TestProxyEndpointReconcile_ReplayAfterItsOwnRecoveryConverges covers the
-// version the pusher's stale-version recovery mints: a replica ahead of the
-// process counter, as after a restart onto a clock that runs behind, makes the
-// replay bump the counter and re-push under a version the cache never learns.
-// The replay succeeds, and every later one would lose the race to it. The
-// planes run one after the other: a recovery bumps the process counter, so a
-// concurrent one could leave the other replica below it.
-func TestProxyEndpointReconcile_ReplayAfterItsOwnRecoveryConverges(t *testing.T) {
+// recoveryMu serializes the tests that drive the stale-version recovery: each
+// one bumps the process counter past a replica it placed ahead of it, which
+// would leave another such test's replica at or below the counter, so that its
+// recovery turns into a lost race.
+var recoveryMu sync.Mutex
+
+// TestProxyEndpointReconcile_SyncRecoveryNeedsNoRouteSync covers a sync whose
+// push one replica takes only through the stale-version recovery, while the
+// other takes the version the sync sent. The next replay sends the cached
+// version, which the recovered replica refuses as older than the one the
+// recovery gave it; that refusal is recognised as the replica already holding
+// the document, so no route sync runs. The planes run one after the other, as
+// a recovery bumps the process counter.
+func TestProxyEndpointReconcile_SyncRecoveryNeedsNoRouteSync(t *testing.T) {
 	t.Parallel()
 
-	for _, plane := range behindPlanes() {
-		replica := newVersionedReplica(t)
-		reconciler, _ := behindReplay(t, plane, replica)
+	recoveryMu.Lock()
+	defer recoveryMu.Unlock()
 
-		cached, version := cachedVersion(t, reconciler.ProxySyncer, plane.key)
-		replica.put(t, cached, proxy.NextConfigVersion()+1_000_000)
+	for _, plane := range behindPlanes() {
+		ahead, behind := newVersionedReplica(t), newVersionedReplica(t)
+		ahead.put(t, &proxy.Config{}, proxy.NextConfigVersion()+1_000_000)
+
+		reconciler, syncs := behindReplay(t, plane, ahead, behind)
+		require.NotEqual(t, ahead.version(), behind.version(), "%s: the replicas took different versions", plane.name)
+
+		requireConvergedWithoutSync(t, reconciler, plane, syncs, ahead, behind)
+	}
+}
+
+// TestProxyEndpointReconcile_ReplayRecoveryNeedsNoRouteSync covers the same
+// recovery on a replay: the replay that recovers lands, and so must the next
+// one, without a route sync.
+func TestProxyEndpointReconcile_ReplayRecoveryNeedsNoRouteSync(t *testing.T) {
+	t.Parallel()
+
+	recoveryMu.Lock()
+	defer recoveryMu.Unlock()
+
+	for _, plane := range behindPlanes() {
+		ahead, behind := newVersionedReplica(t), newVersionedReplica(t)
+		reconciler, syncs := behindReplay(t, plane, ahead, behind)
+
+		cached, _ := cachedVersion(t, reconciler.ProxySyncer, plane.key)
+		ahead.put(t, cached, proxy.NextConfigVersion()+1_000_000)
 
 		_, err := reconciler.Reconcile(context.Background(), ctrl.Request{NamespacedName: plane.sliceKey})
 		require.NoError(t, err, plane.name)
-		require.Greater(t, replica.version(), version,
-			"%s: the recovery left the replica on a version the cache does not hold", plane.name)
+		require.NotEqual(t, ahead.version(), behind.version(), "%s: the replicas took different versions", plane.name)
 
-		_, err = reconciler.Reconcile(context.Background(), ctrl.Request{NamespacedName: plane.sliceKey})
-		require.NoError(t, err, "%s: the next replay recovers instead of failing", plane.name)
-
-		requireConverged(t, reconciler, plane, replica)
+		requireConvergedWithoutSync(t, reconciler, plane, syncs, ahead, behind)
 	}
+}
+
+// requireConvergedWithoutSync replays once more and checks that the replay is
+// clean without a route sync beyond the initial one, and that it moved no
+// replica: the recovered one keeps the version the recovery gave it, the
+// other holds the cached version.
+func requireConvergedWithoutSync(
+	t *testing.T, reconciler *ProxyEndpointReconciler, plane behindPlane, syncs *atomic.Int32,
+	ahead, behind *versionedReplica,
+) {
+	t.Helper()
+
+	recovered := ahead.version()
+
+	result, err := reconciler.Reconcile(context.Background(), ctrl.Request{NamespacedName: plane.sliceKey})
+	require.NoError(t, err, plane.name)
+	assert.Zero(t, result.RequeueAfter, plane.name)
+	assert.Equal(t, int32(1), syncs.Load(), "%s: no route sync beyond the initial one", plane.name)
+
+	_, version := cachedVersion(t, reconciler.ProxySyncer, plane.key)
+	assert.Equal(t, recovered, ahead.version(), "%s: the recovered replica keeps its document", plane.name)
+	assert.Equal(t, version, behind.version(), "%s: the other replica holds the cached document", plane.name)
 }
 
 var errBehindSync = errors.New("route sync failed")

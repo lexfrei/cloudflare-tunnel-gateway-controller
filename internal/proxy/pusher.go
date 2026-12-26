@@ -18,6 +18,11 @@ var errUnexpectedStatusCode = errors.New("unexpected status code")
 type PushResult struct {
 	Endpoint string
 	Err      error
+	// Version is the config version the endpoint holds after the push: the
+	// one it accepted, which the stale-version recovery mints above the one
+	// the caller sent, or on a lost race the one it already held. It is zero
+	// after any other failure.
+	Version int64
 }
 
 // ConfigPusher pushes proxy config to enhanced-cloudflared replicas via HTTP API.
@@ -60,7 +65,7 @@ func (p *ConfigPusher) PushWithToken(ctx context.Context, cfg *Config, endpoints
 
 	for idx, endpoint := range endpoints {
 		waitGroup.Go(func() {
-			results[idx] = p.pushToEndpoint(ctx, endpoint, body, authToken)
+			results[idx] = p.pushToEndpoint(ctx, endpoint, body, cfg.Version, authToken)
 		})
 	}
 
@@ -69,9 +74,13 @@ func (p *ConfigPusher) PushWithToken(ctx context.Context, cfg *Config, endpoints
 	return results
 }
 
-func (p *ConfigPusher) pushToEndpoint(ctx context.Context, endpoint string, body []byte, authToken string) PushResult {
+func (p *ConfigPusher) pushToEndpoint(
+	ctx context.Context, endpoint string, body []byte, version int64, authToken string,
+) PushResult {
 	result := p.doPush(ctx, endpoint, body, authToken)
 	if result.Err == nil {
+		result.Version = version
+
 		return result
 	}
 
@@ -98,7 +107,7 @@ func (p *ConfigPusher) pushToEndpoint(ctx context.Context, endpoint string, body
 	// ran ahead — the restart clock-skew case this recovery exists for, where
 	// bumping the counter above the replica and re-pushing is correct.
 	if proxyVersion <= configVersionCounter.Load() {
-		return PushResult{Endpoint: endpoint, Err: errors.Wrap(ErrLostConfigPushRace, endpoint)}
+		return PushResult{Endpoint: endpoint, Err: errors.Wrap(ErrLostConfigPushRace, endpoint), Version: proxyVersion}
 	}
 
 	bumpVersionCounter(proxyVersion)
@@ -119,7 +128,12 @@ func (p *ConfigPusher) pushToEndpoint(ctx context.Context, endpoint string, body
 		return PushResult{Endpoint: endpoint, Err: fmt.Errorf("stale version recovery marshal: %w", marshalErr)}
 	}
 
-	return p.doPush(ctx, endpoint, retryBody, authToken)
+	result = p.doPush(ctx, endpoint, retryBody, authToken)
+	if result.Err == nil {
+		result.Version = retryCfg.Version
+	}
+
+	return result
 }
 
 func (p *ConfigPusher) doPush(ctx context.Context, endpoint string, body []byte, authToken string) PushResult {

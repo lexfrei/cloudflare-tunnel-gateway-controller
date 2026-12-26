@@ -134,6 +134,11 @@ type ProxySyncer struct {
 // so a stale write can never redirect a tenant's config to another plane.
 type pushTarget struct {
 	lastCfg *proxy.Config
+	// recovered maps an endpoint to the version the pusher's stale-version
+	// recovery delivered lastCfg to it at, above the one lastCfg carries. It
+	// belongs to lastCfg and is dropped whenever lastCfg takes another
+	// document.
+	recovered map[string]int64
 	// lastBuiltCfg is the newest config a sync built for this partition,
 	// whether or not any replica accepted it. A cold-started plane is retried
 	// by pushing it, since building it again is a full route sync.
@@ -1041,9 +1046,11 @@ func (s *ProxySyncer) syncPartition(
 		}
 	}()
 
-	delivered, pushErr := s.pushToEndpoints(ctx, logger, prep.cfg, resolvedEndpoints, authToken)
+	results, pushErr := s.pushToEndpoints(ctx, logger, prep.cfg, resolvedEndpoints, authToken)
 
-	lostRaceRun := s.recordPush(prep.target, key, authToken, prep.cfgHash, prep.cfg, resolved, pushErr, delivered)
+	lostRaceRun := s.recordPush(prep.target, key, authToken, prep.cfgHash, prep.cfg, resolved, pushErr,
+		anyDelivered(results))
+	s.recordRecoveries(key, prep.cfg, results)
 
 	recorded = true
 
@@ -1258,7 +1265,65 @@ func (t *pushTarget) recordFailure(superseded bool) {
 func (t *pushTarget) cacheIfNewer(cfg *proxy.Config) {
 	if t.lastCfg == nil || cfg.Version > t.lastCfg.Version {
 		t.lastCfg = cfg
+		t.recovered = nil
 	}
+}
+
+// recordRecoveries records each endpoint that took cfg only through the
+// stale-version recovery, while cfg is still the cached document.
+func (s *ProxySyncer) recordRecoveries(key string, cfg *proxy.Config, results []proxy.PushResult) {
+	s.syncMu.Lock()
+	defer s.syncMu.Unlock()
+
+	target, ok := s.targets[key]
+	if !ok || target.lastCfg != cfg {
+		return
+	}
+
+	for _, result := range results {
+		if result.Err == nil && result.Version != cfg.Version {
+			if target.recovered == nil {
+				target.recovered = make(map[string]int64)
+			}
+
+			target.recovered[result.Endpoint] = result.Version
+		}
+	}
+}
+
+// recognizeRecoveries clears the lost race of a replay of cfg on each endpoint
+// that reports exactly the version a recovery delivered cfg to it at: that
+// replica holds cfg already. A lost race is the only failure that reports a
+// version.
+func (s *ProxySyncer) recognizeRecoveries(key string, cfg *proxy.Config, results []proxy.PushResult) {
+	s.syncMu.Lock()
+	defer s.syncMu.Unlock()
+
+	target, ok := s.targets[key]
+	if !ok || target.lastCfg != cfg {
+		return
+	}
+
+	for i := range results {
+		// A new pod on a recorded address holds no config and takes the
+		// replay, so it never reaches this check while this process is the
+		// only one pushing.
+		held, recorded := target.recovered[results[i].Endpoint]
+		if recorded && held == results[i].Version {
+			results[i].Err = nil
+		}
+	}
+}
+
+// anyDelivered reports whether at least one endpoint took the push.
+func anyDelivered(results []proxy.PushResult) bool {
+	for _, result := range results {
+		if result.Err == nil {
+			return true
+		}
+	}
+
+	return false
 }
 
 // pushFailureStreak returns the number of consecutive failed pushes for the
@@ -1380,12 +1445,11 @@ func (s *ProxySyncer) ResyncAllPartitions(ctx context.Context) error {
 }
 
 // pushToEndpoints delivers cfg to every resolved endpoint, aggregating
-// per-endpoint failures into one error, and reports whether at least one
-// endpoint accepted it. Extracted from syncPartition to keep it within the funlen
-// budget.
+// per-endpoint failures into one error, and returns each endpoint's result.
+// Extracted from syncPartition to keep it within the funlen budget.
 func (s *ProxySyncer) pushToEndpoints(
 	ctx context.Context, logger *slog.Logger, cfg *proxy.Config, resolved []pushEndpoint, authToken string,
-) (bool, error) {
+) ([]proxy.PushResult, error) {
 	results := s.push(ctx, cfg, resolved, authToken)
 
 	var pushErrors, lostRaces []error
@@ -1408,15 +1472,13 @@ func (s *ProxySyncer) pushToEndpoints(
 		}
 	}
 
-	delivered := len(pushErrors)+len(lostRaces) < len(results)
-
 	if len(pushErrors) > 0 {
-		return delivered, fmt.Errorf("failed to push config to %d/%d endpoints: %w",
+		return results, fmt.Errorf("failed to push config to %d/%d endpoints: %w",
 			len(pushErrors)+len(lostRaces), len(resolved), errors.Join(append(pushErrors, lostRaces...)...))
 	}
 
 	if len(lostRaces) > 0 {
-		return delivered, fmt.Errorf("%w (%d/%d endpoints): %w",
+		return results, fmt.Errorf("%w (%d/%d endpoints): %w",
 			errPushSuperseded, len(lostRaces), len(resolved), errors.Join(lostRaces...))
 	}
 
@@ -1426,7 +1488,7 @@ func (s *ProxySyncer) pushToEndpoints(
 		"version", cfg.Version,
 	)
 
-	return delivered, nil
+	return results, nil
 }
 
 // shouldSkipPush reports whether the rebuilt config is already held by every
@@ -1732,7 +1794,10 @@ func (s *ProxySyncer) resyncTarget(
 	// a newer document that lands first, and the proxy then refuses this older
 	// one. replaySuperseded tells whether the next replay carries the newer
 	// document; the skip key is cleared below either way.
-	pushErrors := resyncFailures(logger, s.push(ctx, cfg, resolvedEndpoints, authToken))
+	results := s.push(ctx, cfg, resolvedEndpoints, authToken)
+	s.recognizeRecoveries(key, cfg, results)
+	s.recordRecoveries(key, cfg, results)
+	pushErrors := resyncFailures(logger, results)
 
 	s.recordResync(key, cfg, observedSeq, authToken, resolved, len(pushErrors) > 0)
 
@@ -1799,6 +1864,8 @@ func (s *ProxySyncer) pushBuiltConfig(ctx context.Context, key string) (bool, er
 		}
 		s.syncMu.Unlock()
 	}
+
+	s.recordRecoveries(key, cfg, results)
 
 	superseded := len(pushErrors) > 0 && s.replaySuperseded(key, cfg, pushErrors)
 	if !superseded {

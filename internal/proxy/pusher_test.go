@@ -56,6 +56,7 @@ func TestConfigPusher_PushToSingleEndpoint(t *testing.T) {
 	require.Len(t, results, 1)
 	assert.NoError(t, results[0].Err)
 	assert.Equal(t, int64(1), receivedConfig.Version)
+	assert.Equal(t, int64(1), results[0].Version, "the result names the version the endpoint accepted")
 }
 
 // TestConfigPusher_TokenIsolation pins THE isolation property of the push
@@ -186,6 +187,8 @@ func TestConfigPusher_PartialFailure(t *testing.T) {
 	for _, result := range results {
 		if result.Err != nil {
 			failCount++
+
+			assert.Zero(t, result.Version, "a refused push names no version")
 		} else {
 			successCount++
 		}
@@ -228,7 +231,10 @@ func TestConfigPusher_StaleVersionRecovery(t *testing.T) {
 	// The replica sits above the counter → restart clock skew, not a lost race.
 	const proxyVersion = counterBase + 1_000
 
-	var pushCount atomic.Int32
+	var (
+		pushCount atomic.Int32
+		accepted  atomic.Int64
+	)
 
 	server := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, req *http.Request) {
 		switch req.Method {
@@ -258,6 +264,7 @@ func TestConfigPusher_StaleVersionRecovery(t *testing.T) {
 				return
 			}
 
+			accepted.Store(cfg.Version)
 			writer.WriteHeader(http.StatusOK)
 
 		case http.MethodGet:
@@ -289,6 +296,8 @@ func TestConfigPusher_StaleVersionRecovery(t *testing.T) {
 	require.Len(t, results, 1)
 	assert.NoError(t, results[0].Err, "restart clock skew should be recovered automatically")
 	assert.Equal(t, int32(2), pushCount.Load(), "should have pushed twice (initial + retry)")
+	assert.Equal(t, accepted.Load(), results[0].Version,
+		"the result names the version the recovery delivered, not the one the caller sent")
 }
 
 // TestConfigPusher_LostRaceAbandonsPush pins the #584 decision: a 409 whose
@@ -329,6 +338,7 @@ func TestConfigPusher_LostRaceAbandonsPush(t *testing.T) {
 		"a 409 at or below the counter is a lost race, not a recoverable restart skew")
 	assert.Equal(t, int32(1), putCount.Load(),
 		"a lost race must not re-push the older payload; exactly one PUT (the initial one) is sent")
+	assert.Equal(t, int64(5000), results[0].Version, "a lost race names the version the replica holds")
 }
 
 // TestConfigPusher_ConcurrentStaleVersionRetry exercises concurrent restart-skew

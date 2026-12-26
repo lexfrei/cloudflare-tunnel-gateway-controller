@@ -5,6 +5,7 @@ import (
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"strconv"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -167,6 +168,273 @@ func TestSyncPartition_InFlightFollowsTheTargetItCounted(t *testing.T) {
 	require.NoError(t, err)
 
 	assert.Zero(t, syncer.syncsInFlightFor(replayRaceKey), "the recreated partition has no sync in flight")
+}
+
+// recoveredPartition syncs a partition to a replica placed above the process
+// counter, so the sync's push lands there only through the stale-version
+// recovery, and returns the cached document and the version the recovery gave
+// the replica. Callers hold recoveryMu.
+func recoveredPartition(t *testing.T, syncer *ProxySyncer, replica *versionedReplica) (*proxy.Config, int64) {
+	t.Helper()
+
+	replica.put(t, &proxy.Config{}, proxy.NextConfigVersion()+1_000_000)
+
+	cached := seedPartition(t, syncer, replica.url)
+	require.Greater(t, replica.version(), cached.Version, "the push went through the recovery")
+
+	return cached, replica.version()
+}
+
+// TestPushBuiltConfig_RecoveryIsRecognisedByTheReplay covers a cold partition
+// whose built config a replica takes only through the stale-version recovery,
+// as after a restart onto a clock that runs behind the replicas: the replay
+// that follows lands without a route sync.
+func TestPushBuiltConfig_RecoveryIsRecognisedByTheReplay(t *testing.T) {
+	t.Parallel()
+
+	recoveryMu.Lock()
+	defer recoveryMu.Unlock()
+
+	replica := newVersionedReplica(t)
+	replica.put(t, &proxy.Config{}, proxy.NextConfigVersion()+1_000_000)
+
+	syncer := newReplaySyncer()
+
+	syncer.syncMu.Lock()
+	target := syncer.targetLocked(replayRaceKey)
+	target.endpointURLs = []string{replica.url}
+	target.lastBuiltCfg = &proxy.Config{Version: proxy.NextConfigVersion()}
+	syncer.syncMu.Unlock()
+
+	built, err := syncer.pushBuiltConfig(context.Background(), replayRaceKey)
+	require.True(t, built)
+	require.NoError(t, err)
+
+	require.NoError(t, syncer.ResyncPartition(context.Background(), replayRaceKey))
+}
+
+// TestResyncTarget_RecoveryRecordBelongsToItsDocument covers a cache that moved
+// to another document after a recovery delivered the previous one: a replica
+// still at the version the recovery gave it does not hold the new document, so
+// a replay of that one lost the push race.
+func TestResyncTarget_RecoveryRecordBelongsToItsDocument(t *testing.T) {
+	t.Parallel()
+
+	recoveryMu.Lock()
+	defer recoveryMu.Unlock()
+
+	replica := newVersionedReplica(t)
+	syncer := newReplaySyncer()
+	recovered, _ := recoveredPartition(t, syncer, replica)
+
+	other := &proxy.Config{Version: recovered.Version + 1, Rules: []proxy.RouteRule{{Hostnames: []string{"b.example.com"}}}}
+	syncer.recordPush(nil, replayRaceKey, "", hashProxyConfig(other), other, []string{replica.url}, nil, true)
+
+	err := syncer.ResyncPartition(context.Background(), replayRaceKey)
+	require.ErrorIs(t, err, proxy.ErrLostConfigPushRace)
+}
+
+// TestResyncTarget_OnlyTheRecordedVersionIsRecognised covers a recovered
+// replica that has moved off the version the recovery gave it: whatever it
+// holds now is not known to be the cached document, so the replay lost the
+// push race, as it does on any replica with no record.
+func TestResyncTarget_OnlyTheRecordedVersionIsRecognised(t *testing.T) {
+	t.Parallel()
+
+	recoveryMu.Lock()
+	defer recoveryMu.Unlock()
+
+	tests := []struct {
+		name string
+		move func(replica *versionedReplica, cached *proxy.Config, recovered int64)
+	}{
+		{name: "above", move: func(replica *versionedReplica, cached *proxy.Config, _ int64) {
+			replica.put(t, cached, proxy.NextConfigVersion())
+		}},
+		{name: "below", move: func(replica *versionedReplica, cached *proxy.Config, recovered int64) {
+			replica.replace()
+			replica.put(t, cached, (cached.Version+recovered)/2)
+		}},
+	}
+
+	for _, tt := range tests {
+		replica := newVersionedReplica(t)
+		syncer := newReplaySyncer()
+		cached, recovered := recoveredPartition(t, syncer, replica)
+		tt.move(replica, cached, recovered)
+
+		err := syncer.ResyncPartition(context.Background(), replayRaceKey)
+		require.ErrorIs(t, err, proxy.ErrLostConfigPushRace, tt.name)
+	}
+}
+
+// TestResyncTarget_UnrecordedEndpointIsNeverRecognised covers a lost race whose
+// replica reports version zero, as a pod replaced between the refused PUT and
+// the version check does: no recovery is recorded for it, so the replay lost.
+func TestResyncTarget_UnrecordedEndpointIsNeverRecognised(t *testing.T) {
+	t.Parallel()
+
+	var refuse atomic.Bool
+
+	replaced := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, req *http.Request) {
+		switch {
+		case req.Method != http.MethodPut:
+			writer.Header().Set("Content-Type", "application/json")
+			_, _ = writer.Write([]byte(`{"version": 0, "ready": false}`))
+		case refuse.Load():
+			writer.WriteHeader(http.StatusConflict)
+		default:
+			writer.WriteHeader(http.StatusOK)
+		}
+	}))
+	t.Cleanup(replaced.Close)
+
+	syncer := newReplaySyncer()
+	seedPartition(t, syncer, replaced.URL+"/config")
+	refuse.Store(true)
+
+	err := syncer.ResyncPartition(context.Background(), replayRaceKey)
+	require.ErrorIs(t, err, proxy.ErrLostConfigPushRace)
+}
+
+// TestSyncPartition_RecoveryOfAnUncachedDocumentRecordsNothing covers a sync
+// whose older document a replica took through the recovery while the cache
+// kept a newer one: that replica holds the older document, so a replay of the
+// cached one lost the push race.
+func TestSyncPartition_RecoveryOfAnUncachedDocumentRecordsNothing(t *testing.T) {
+	t.Parallel()
+
+	recoveryMu.Lock()
+	defer recoveryMu.Unlock()
+
+	replica := newVersionedReplica(t)
+	syncer := newReplaySyncer()
+	older := proxy.NextConfigVersion()
+	newer := &proxy.Config{Version: older + 10, Rules: []proxy.RouteRule{{Hostnames: []string{"b.example.com"}}}}
+
+	syncer.syncMu.Lock()
+	syncer.targetLocked(replayRaceKey)
+	syncer.syncMu.Unlock()
+	syncer.recordPush(nil, replayRaceKey, "", hashProxyConfig(newer), newer, []string{replica.url}, nil, true)
+
+	replica.put(t, &proxy.Config{}, proxy.NextConfigVersion()+1_000_000)
+
+	_, err := syncer.SyncPartition(context.Background(), older, replayRaceKey, "", []string{replica.url},
+		[]*gatewayv1.HTTPRoute{pushFallbackRoute("r-a", "a.example.com")}, nil, nil, nil)
+	require.NoError(t, err)
+
+	err = syncer.ResyncPartition(context.Background(), replayRaceKey)
+	require.ErrorIs(t, err, proxy.ErrLostConfigPushRace)
+}
+
+// TestResyncTarget_RecordForADocumentCachedMidReplayIsNotRecognised covers a
+// replay whose document the cache replaced while it was on the wire, with a
+// recovery recorded for the new one: the replica that refused the replay at
+// that version holds the new document, not the replayed one.
+func TestResyncTarget_RecordForADocumentCachedMidReplayIsNotRecognised(t *testing.T) {
+	t.Parallel()
+
+	holds := proxy.NextConfigVersion()
+
+	var hook atomic.Pointer[func()]
+
+	replica := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, req *http.Request) {
+		if req.Method != http.MethodPut {
+			writer.Header().Set("Content-Type", "application/json")
+			_, _ = writer.Write([]byte(`{"version": ` + strconv.FormatInt(holds, 10) + `, "ready": true}`))
+
+			return
+		}
+
+		if run := hook.Load(); run != nil {
+			(*run)()
+			writer.WriteHeader(http.StatusConflict)
+
+			return
+		}
+
+		writer.WriteHeader(http.StatusOK)
+	}))
+	t.Cleanup(replica.Close)
+
+	endpoint := replica.URL + "/config"
+	syncer := newReplaySyncer()
+	replayed := seedPartition(t, syncer, endpoint)
+
+	recordNewer := func() {
+		newer := &proxy.Config{Version: replayed.Version + 1}
+		syncer.recordPush(nil, replayRaceKey, "", hashProxyConfig(newer), newer, []string{endpoint}, nil, true)
+		syncer.recordRecoveries(replayRaceKey, newer, []proxy.PushResult{{Endpoint: endpoint, Version: holds}})
+	}
+	hook.Store(&recordNewer)
+
+	err := syncer.ResyncPartition(context.Background(), replayRaceKey)
+	require.ErrorIs(t, err, errReplaySuperseded)
+}
+
+// TestResyncTarget_ReplacedPodTakesTheReplay covers a new pod on the address of
+// a recovered replica: it holds no config, takes the replay at the cached
+// version, and the record is never consulted.
+func TestResyncTarget_ReplacedPodTakesTheReplay(t *testing.T) {
+	t.Parallel()
+
+	recoveryMu.Lock()
+	defer recoveryMu.Unlock()
+
+	replica := newVersionedReplica(t)
+	syncer := newReplaySyncer()
+	cached, _ := recoveredPartition(t, syncer, replica)
+	replica.replace()
+
+	require.NoError(t, syncer.ResyncPartition(context.Background(), replayRaceKey))
+	assert.Equal(t, cached.Version, replica.version())
+}
+
+// TestSyncPartition_FailedRecoveryRecordsNothing covers a recovery whose
+// re-push the replica refused: it delivered nothing, so a later refusal from
+// that replica must not be taken for the cached document.
+func TestSyncPartition_FailedRecoveryRecordsNothing(t *testing.T) {
+	t.Parallel()
+
+	recoveryMu.Lock()
+	defer recoveryMu.Unlock()
+
+	ahead := proxy.NextConfigVersion() + 1_000_000
+
+	var puts atomic.Int32
+
+	refusing := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, req *http.Request) {
+		if req.Method != http.MethodPut {
+			writer.Header().Set("Content-Type", "application/json")
+			_, _ = writer.Write([]byte(`{"version": ` + strconv.FormatInt(ahead, 10) + `, "ready": true}`))
+
+			return
+		}
+
+		if puts.Add(1) == 1 {
+			writer.WriteHeader(http.StatusConflict)
+
+			return
+		}
+
+		writer.WriteHeader(http.StatusInternalServerError)
+	}))
+	t.Cleanup(refusing.Close)
+
+	accepting := newRaceReplica(t)
+	syncer := newReplaySyncer()
+
+	_, err := syncer.SyncPartition(context.Background(), 0, replayRaceKey, "",
+		[]string{refusing.URL + "/config", accepting.endpoint()},
+		[]*gatewayv1.HTTPRoute{pushFallbackRoute("r-a", "a.example.com")}, nil, nil, nil)
+	require.Error(t, err)
+	require.Equal(t, int32(2), puts.Load(), "the recovery re-pushed")
+
+	syncer.syncMu.Lock()
+	defer syncer.syncMu.Unlock()
+
+	require.NotNil(t, syncer.targets[replayRaceKey].lastCfg, "the accepting replica made the document the replay source")
+	assert.Empty(t, syncer.targets[replayRaceKey].recovered)
 }
 
 // TestResyncTarget_LostRaceToACachedNewerConfigIsSuperseded covers a replay
