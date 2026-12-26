@@ -187,7 +187,7 @@ spec:
             {{- end }}
             {{- if .Values.leaderElection.enabled }}
             - "--leader-elect=true"
-            - "--leader-election-name={{ .Values.leaderElection.leaseName }}"
+            - "--leader-election-name={{ .Values.leaderElection.leaseName | default (printf "%s-leader" (include "cf-tunnel-gw-ctrl.fullname" .)) }}"
             {{- if .Values.leaderElection.namespace }}
             - "--leader-election-namespace={{ .Values.leaderElection.namespace }}"
             {{- else }}

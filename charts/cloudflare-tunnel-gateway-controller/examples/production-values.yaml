@@ -66,7 +66,6 @@ replicaCount: 2
 # Enable leader election for HA
 leaderElection:
   enabled: true
-  leaseName: "cloudflare-tunnel-gateway-controller-leader"
 
 # PodDisruptionBudget for availability during maintenance
 podDisruptionBudget:

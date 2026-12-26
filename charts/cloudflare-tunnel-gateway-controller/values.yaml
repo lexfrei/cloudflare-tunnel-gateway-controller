@@ -163,8 +163,9 @@ leaderElection:
   enabled: false
   # -- Namespace for leader election lease (defaults to release namespace)
   namespace: ""
-  # -- Name of the leader election lease
-  leaseName: "cloudflare-tunnel-gateway-controller-leader"
+  # -- Name of the leader election lease. Empty uses `<fullname>-leader`,
+  # unique per release
+  leaseName: ""
 
 # -- Container image configuration
 image:

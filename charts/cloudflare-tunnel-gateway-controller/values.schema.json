@@ -177,8 +177,8 @@
         },
         "leaseName": {
           "type": "string",
-          "description": "Name of the leader election lease",
-          "default": "cloudflare-tunnel-gateway-controller-leader"
+          "description": "Name of the leader election lease; empty uses <fullname>-leader",
+          "default": ""
         }
       }
     },
