@@ -159,9 +159,7 @@ controller:
 
 # -- Leader election configuration for high availability
 leaderElection:
-  # -- Enable leader election. Required for more than one replica. While it
-  # is off the controller Deployment rolls without a surge pod: the old pod
-  # is scaled away before the new one is added
+  # -- Enable leader election. Required for more than one replica
   enabled: false
   # -- Namespace for leader election lease (defaults to release namespace)
   namespace: ""

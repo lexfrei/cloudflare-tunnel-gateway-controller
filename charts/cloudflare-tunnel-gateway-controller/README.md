@@ -280,7 +280,7 @@ spec:
 | image.tag | string | `""` | Image tag (defaults to appVersion) |
 | imagePullSecrets | list | `[]` | Image pull secrets for private registries |
 | leaderElection | object | `{"enabled":false,"leaseName":"cloudflare-tunnel-gateway-controller-leader","namespace":""}` | Leader election configuration for high availability |
-| leaderElection.enabled | bool | `false` | Enable leader election. Required for more than one replica. While it is off the controller Deployment rolls without a surge pod: the old pod is scaled away before the new one is added |
+| leaderElection.enabled | bool | `false` | Enable leader election. Required for more than one replica |
 | leaderElection.leaseName | string | `"cloudflare-tunnel-gateway-controller-leader"` | Name of the leader election lease |
 | leaderElection.namespace | string | `""` | Namespace for leader election lease (defaults to release namespace) |
 | nameOverride | string | `""` | Override the chart name |
