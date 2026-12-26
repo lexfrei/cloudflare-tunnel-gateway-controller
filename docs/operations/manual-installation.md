@@ -51,12 +51,12 @@ kubectl create secret generic cloudflare-tunnel-token \
 
 The manifests come from a clone of the repository at the release tag. A plain `git clone` checks out `master`, whose manifests can be ahead of any release.
 
-`deploy/controller/deployment.yaml` names a controller image and, in the `--proxy-image` flag, a proxy image, pinned to an example release. Set both tags to the release you are installing before applying; the `sed` line below does it. An image tag is the release version without its leading `v`: tag `v6.2.1` publishes image tag `6.2.1`, and a `v`-prefixed image tag fails with `ImagePullBackOff`.
+`deploy/controller/deployment.yaml` names a controller image and, in the `--proxy-image` flag, a proxy image, both with the tag `<IMAGE_TAG>`, which is not a valid image reference: applied unchanged, the controller pod stays in `InvalidImageName`. Set both tags to the release you are installing before applying; the `sed` line below does it, and also replaces the numeric tag that earlier releases carry there. An image tag is the release version without its leading `v`: tag `v6.2.1` publishes image tag `6.2.1`, and a `v`-prefixed image tag fails with `ImagePullBackOff`.
 
 ```bash
 git clone --branch "${VERSION}" --depth 1 https://github.com/lexfrei/cloudflare-tunnel-gateway-controller.git
 cd cloudflare-tunnel-gateway-controller
-sed -i.bak -E "s#(ghcr\.io/lexfrei/cloudflare-tunnel-gateway-controller(-proxy)?):[0-9.]+#\1:${VERSION#v}#" deploy/controller/deployment.yaml
+sed -i.bak -E "s#(ghcr\.io/lexfrei/cloudflare-tunnel-gateway-controller(-proxy)?):(<IMAGE_TAG>|[0-9.]+)#\1:${VERSION#v}#" deploy/controller/deployment.yaml
 kubectl apply --filename deploy/rbac/
 kubectl apply --filename deploy/controller/
 ```
@@ -166,7 +166,7 @@ kubectl apply \
   --filename "https://raw.githubusercontent.com/lexfrei/cloudflare-tunnel-gateway-controller/${VERSION}/charts/cloudflare-tunnel-gateway-controller/crds/cf.k8s.lex.la_gatewayclassconfigs.yaml" \
   --filename "https://raw.githubusercontent.com/lexfrei/cloudflare-tunnel-gateway-controller/${VERSION}/charts/cloudflare-tunnel-gateway-controller/crds/cf.k8s.lex.la_gatewayconfigs.yaml" \
   --filename "https://raw.githubusercontent.com/lexfrei/cloudflare-tunnel-gateway-controller/${VERSION}/charts/cloudflare-tunnel-gateway-controller/crds/cf.k8s.lex.la_externalbackends.yaml"
-sed -i.bak -E "s#(ghcr\.io/lexfrei/cloudflare-tunnel-gateway-controller(-proxy)?):[0-9.]+#\1:${VERSION#v}#" deploy/controller/deployment.yaml
+sed -i.bak -E "s#(ghcr\.io/lexfrei/cloudflare-tunnel-gateway-controller(-proxy)?):(<IMAGE_TAG>|[0-9.]+)#\1:${VERSION#v}#" deploy/controller/deployment.yaml
 ```
 
 The fresh clone does not have your edits under `deploy/`, such as the `--proxy-endpoints` URL of your proxy, the config API TLS flags in `deploy/controller/deployment.yaml`, or the `update` grant on the serving-certificate Secret in `deploy/rbac/role.yaml`. `git -C <old clone> diff` lists them, along with the image-tag lines the `sed` above already set, which you skip. Carry the rest over now: applying the files without them puts the shipped defaults back, the controller stops reaching your proxy, and a removed grant fails only later, at certificate renewal. Then apply:
