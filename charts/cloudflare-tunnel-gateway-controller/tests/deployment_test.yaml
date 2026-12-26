@@ -658,7 +658,38 @@ tests:
           content: "--cluster-domain=custom.local"
 
   # Leader election tests
-  - it: should not enable leader election by default
+  - it: should enable leader election by default with a lease named after the release
+    release:
+      name: rel
+      namespace: rel-ns
+    asserts:
+      - template: deployment.yaml
+        contains:
+          path: spec.template.spec.containers[0].args
+          content: "--leader-elect=true"
+      - template: deployment.yaml
+        contains:
+          path: spec.template.spec.containers[0].args
+          content: "--leader-election-name=rel-cloudflare-tunnel-gateway-controller-leader"
+      - template: deployment.yaml
+        contains:
+          path: spec.template.spec.containers[0].args
+          content: "--leader-election-namespace=rel-ns"
+
+  - it: should give two releases in one namespace different leases
+    release:
+      name: other
+      namespace: rel-ns
+    asserts:
+      - template: deployment.yaml
+        contains:
+          path: spec.template.spec.containers[0].args
+          content: "--leader-election-name=other-cloudflare-tunnel-gateway-controller-leader"
+
+  - it: should not enable leader election when disabled
+    set:
+      leaderElection:
+        enabled: false
     asserts:
       - template: deployment.yaml
         notMatchRegex:
@@ -668,11 +699,14 @@ tests:
         notMatchRegex:
           path: spec.template.spec.containers[0].env[*].name
           pattern: "^CF_LEADER_ELECT$"
+      - template: deployment.yaml
+        notMatchRegex:
+          path: spec.template.spec.containers[0].args[*]
+          pattern: "^--leader-election-"
 
-  - it: should enable leader election when configured
+  - it: should keep an explicitly configured lease name and namespace
     set:
       leaderElection:
-        enabled: true
         leaseName: "my-lease"
         namespace: "my-namespace"
     asserts:
@@ -684,6 +718,10 @@ tests:
         contains:
           path: spec.template.spec.containers[0].args
           content: "--leader-election-name=my-lease"
+      - template: deployment.yaml
+        notMatchRegex:
+          path: spec.template.spec.containers[0].args[*]
+          pattern: "^--leader-election-name=.*-cloudflare-tunnel-gateway-controller-leader$"
       - template: deployment.yaml
         contains:
           path: spec.template.spec.containers[0].args

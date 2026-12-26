@@ -279,9 +279,9 @@ spec:
 | image.repository | string | `"ghcr.io/lexfrei/cloudflare-tunnel-gateway-controller"` | Image repository |
 | image.tag | string | `""` | Image tag (defaults to appVersion) |
 | imagePullSecrets | list | `[]` | Image pull secrets for private registries |
-| leaderElection | object | `{"enabled":false,"leaseName":"cloudflare-tunnel-gateway-controller-leader","namespace":""}` | Leader election configuration for high availability |
-| leaderElection.enabled | bool | `false` | Enable leader election. Required for more than one replica. While it is off the controller Deployment rolls without a surge pod: the old pod is scaled away before the new one is added |
-| leaderElection.leaseName | string | `"cloudflare-tunnel-gateway-controller-leader"` | Name of the leader election lease |
+| leaderElection | object | `{"enabled":true,"leaseName":"","namespace":""}` | Leader election configuration for high availability |
+| leaderElection.enabled | bool | `true` | Enable leader election. Required for more than one replica. The leader exits when it cannot renew the lease, for instance while the API server is unreachable for longer than the renew deadline, and is restarted |
+| leaderElection.leaseName | string | `""` | Name of the leader election lease. Empty uses `<fullname>-leader`, unique per release |
 | leaderElection.namespace | string | `""` | Namespace for leader election lease (defaults to release namespace) |
 | nameOverride | string | `""` | Override the chart name |
 | networkPolicy | object | `{"cloudflareIpRanges":{"ipv4":["173.245.48.0/20","103.21.244.0/22","103.22.200.0/22","103.31.4.0/22","141.101.64.0/18","108.162.192.0/18","190.93.240.0/20","188.114.96.0/20","197.234.240.0/22","198.41.128.0/17","162.158.0.0/15","104.16.0.0/13","104.24.0.0/14","172.64.0.0/13","131.0.72.0/22"],"ipv6":["2400:cb00::/32","2606:4700::/32","2803:f800::/32","2405:b500::/32","2405:8100::/32","2a06:98c0::/29","2c0f:f248::/32"]},"enabled":false,"ingress":{"from":[]},"kubernetesApiIpBlocks":[]}` | NetworkPolicy configuration |

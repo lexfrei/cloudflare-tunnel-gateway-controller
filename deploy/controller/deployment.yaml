@@ -7,11 +7,11 @@ metadata:
     app.kubernetes.io/name: cloudflare-tunnel-gateway-controller
     app.kubernetes.io/component: controller
 spec:
-  # Without --leader-elect only the strategy keeps an old and a new
-  # controller apart during a rollout: no surge scales the old pod away
-  # before adding the new one, so the two overlap only while the old one
-  # shuts down. More than one replica means several controllers all the
-  # time. With --leader-elect=true the strategy can go and replicas can rise.
+  # No surge scales the old pod away before adding the new one. Without
+  # --leader-elect it is all that keeps two controllers apart, and the
+  # rollout that adds the flag would otherwise run an old pod without it
+  # next to a new one holding the lease. More than one replica needs
+  # --leader-elect.
   replicas: 1
   strategy:
     type: RollingUpdate
@@ -42,6 +42,10 @@ spec:
           image: ghcr.io/lexfrei/cloudflare-tunnel-gateway-controller:3.5.0
           args:
             - --controller-name=cf.k8s.lex.la/tunnel-controller
+            - --leader-elect=true
+            # Without it the lease namespace comes from the SA-token file,
+            # which is absent when the token is not automounted.
+            - --leader-election-namespace=$(CONTROLLER_NAMESPACE)
             # --proxy-endpoints points at the L7 proxy's headless Service.
             # Replace 'cloudflare-tunnel-system' with the namespace where the
             # proxy Deployment runs if different from the controller's. The

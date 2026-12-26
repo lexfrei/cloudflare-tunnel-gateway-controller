@@ -207,13 +207,28 @@ func runController(_ *cobra.Command, _ []string) error {
 	defer cancel()
 
 	shutdownTracing := setupTracing(ctx, logger, tracingEnabled)
-	defer shutdownTracing()
 
 	cfg := controllerConfig(logger, tracingEnabled)
 
-	err = controller.Run(ctx, &cfg)
+	err = runThenFlush(func() error { return controller.Run(ctx, &cfg) }, shutdownTracing)
 
 	return errors.Wrap(err, "failed to run controller")
+}
+
+// runThenFlush flushes only after a clean run. The manager returns an error
+// when it lost its lease or its runnables outlived the grace period: a
+// reconcile may still be writing, so the process has to exit at once
+// instead of waiting on the exporter while another replica leads. A setup
+// error before the manager started loses only the startup spans.
+func runThenFlush(run func() error, flush func()) error {
+	err := run()
+	if err != nil {
+		return err
+	}
+
+	flush()
+
+	return nil
 }
 
 // controllerConfig reads the manager's configuration from the flags.
@@ -289,9 +304,9 @@ func setupTracing(ctx context.Context, logger *slog.Logger, enabled bool) func()
 			"endpoint", cfg.Endpoint, "sampleRate", cfg.SampleRate)
 	}
 
-	// Deliberately a fresh context, not derived from the run ctx: this runs at
-	// defer time after SIGTERM has already cancelled the run context, and the
-	// OTLP exporter must still get a window to flush.
+	// Deliberately a fresh context, not derived from the run ctx: this runs
+	// after the manager returns, once SIGTERM has already cancelled the run
+	// context, and the OTLP exporter must still get a window to flush.
 	//nolint:contextcheck // shutdown must outlive the cancelled run context to flush spans
 	return func() {
 		shutdownCtx, cancel := context.WithTimeout(context.Background(), tracingShutdownTimeout)

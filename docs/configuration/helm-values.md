@@ -45,8 +45,8 @@ controller:
   # clusterDomain: ""  # Auto-detected from /etc/resolv.conf when empty
 
 leaderElection:
-  enabled: true        # Required when replicaCount > 1
-  leaseName: cloudflare-tunnel-gateway-controller-leader
+  enabled: true        # The default; required when replicaCount > 1
+  leaseName: ""        # Empty uses <fullname>-leader
 ```
 
 ### Controller NetworkPolicy

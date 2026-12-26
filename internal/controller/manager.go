@@ -334,16 +334,7 @@ func Run(ctx context.Context, cfg *Config) error {
 
 	scopeSecretCache(&mgrOptions, cfg.SecretNamespaces, logger)
 
-	if cfg.LeaderElect {
-		mgrOptions.LeaderElection = true
-		mgrOptions.LeaderElectionID = cfg.LeaderElectName
-		mgrOptions.LeaderElectionNamespace = cfg.LeaderElectNS
-
-		logger.Info("leader election enabled",
-			"id", cfg.LeaderElectName,
-			"namespace", cfg.LeaderElectNS,
-		)
-	}
+	applyLeaderElection(&mgrOptions, cfg, logger)
 
 	mgr, err := ctrl.NewManager(ctrl.GetConfigOrDie(), mgrOptions)
 	if err != nil {
@@ -568,6 +559,26 @@ func Run(ctx context.Context, cfg *Config) error {
 	}
 
 	return nil
+}
+
+// applyLeaderElection turns leader election on when the config asks for it.
+// LeaderElectionReleaseOnCancel stays off: client-go runs that release
+// before it reports a lost lease, so a leader cut off from the API server
+// would learn of the loss only after its lease had expired for everyone
+// else, and keep reconciling meanwhile.
+func applyLeaderElection(options *ctrl.Options, cfg *Config, logger logr.Logger) {
+	if !cfg.LeaderElect {
+		return
+	}
+
+	options.LeaderElection = true
+	options.LeaderElectionID = cfg.LeaderElectName
+	options.LeaderElectionNamespace = cfg.LeaderElectNS
+
+	logger.Info("leader election enabled",
+		"id", cfg.LeaderElectName,
+		"namespace", cfg.LeaderElectNS,
+	)
 }
 
 // newHostnameOwnershipPolicy compiles the hostname-ownership policy. A

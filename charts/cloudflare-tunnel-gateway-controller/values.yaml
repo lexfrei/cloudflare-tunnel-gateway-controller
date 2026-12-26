@@ -159,14 +159,16 @@ controller:
 
 # -- Leader election configuration for high availability
 leaderElection:
-  # -- Enable leader election. Required for more than one replica. While it
-  # is off the controller Deployment rolls without a surge pod: the old pod
-  # is scaled away before the new one is added
-  enabled: false
+  # -- Enable leader election. Required for more than one replica. The
+  # leader exits when it cannot renew the lease, for instance while the API
+  # server is unreachable for longer than the renew deadline, and is
+  # restarted
+  enabled: true
   # -- Namespace for leader election lease (defaults to release namespace)
   namespace: ""
-  # -- Name of the leader election lease
-  leaseName: "cloudflare-tunnel-gateway-controller-leader"
+  # -- Name of the leader election lease. Empty uses `<fullname>-leader`,
+  # unique per release
+  leaseName: ""
 
 # -- Container image configuration
 image:
