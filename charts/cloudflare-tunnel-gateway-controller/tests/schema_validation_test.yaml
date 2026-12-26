@@ -1467,6 +1467,59 @@ tests:
     asserts:
       - notFailedTemplate: {}
 
+  - it: should accept a hostnameOwnershipPolicy labelKey with a name of 63 characters
+    set:
+      proxy:
+        tunnelTokenSecretRef:
+          name: tunnel-token
+      hostnameOwnershipPolicy:
+        labelKey: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+    asserts:
+      - notFailedTemplate: {}
+
+  - it: should accept a hostnameOwnershipPolicy labelKey with a prefix of 253 characters and a name of 63
+    set:
+      proxy:
+        tunnelTokenSecretRef:
+          name: tunnel-token
+      hostnameOwnershipPolicy:
+        labelKey: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+    asserts:
+      - notFailedTemplate: {}
+
+  - it: should reject a hostnameOwnershipPolicy labelKey with a name of 64 characters
+    set:
+      proxy:
+        tunnelTokenSecretRef:
+          name: tunnel-token
+      hostnameOwnershipPolicy:
+        labelKey: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+    asserts:
+      - failedTemplate:
+          errorPattern: "hostnameOwnershipPolicy/labelKey"
+
+  - it: should reject a hostnameOwnershipPolicy labelKey with a prefixed name of 64 characters
+    set:
+      proxy:
+        tunnelTokenSecretRef:
+          name: tunnel-token
+      hostnameOwnershipPolicy:
+        labelKey: "example.com/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+    asserts:
+      - failedTemplate:
+          errorPattern: "hostnameOwnershipPolicy/labelKey"
+
+  - it: should reject a hostnameOwnershipPolicy labelKey with a prefix of 254 characters
+    set:
+      proxy:
+        tunnelTokenSecretRef:
+          name: tunnel-token
+      hostnameOwnershipPolicy:
+        labelKey: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/x"
+    asserts:
+      - failedTemplate:
+          errorPattern: "hostnameOwnershipPolicy/labelKey"
+
   - it: should reject negative samplingRate
     set:
       proxy:
