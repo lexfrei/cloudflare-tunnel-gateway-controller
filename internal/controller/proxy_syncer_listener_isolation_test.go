@@ -303,6 +303,43 @@ func TestProxySyncer_ListenerIsolationCountsOnlyThisPlanesGateways(t *testing.T)
 	assert.Equal(t, "wild", answeringRoute(t, cfg, "bar.example.com", "wild"))
 }
 
+// TestProxySyncer_ListenerIsolationAcrossGateways pins that the Gateways one
+// data plane serves are one merged set of listeners: a request for a host an
+// exact listener of one Gateway owns is not answered by another Gateway's
+// wildcard route when no exact-bucket rule matches it.
+func TestProxySyncer_ListenerIsolationAcrossGateways(t *testing.T) {
+	t.Parallel()
+
+	gateway := func(name string, hostname gatewayv1.Hostname) *gatewayv1.Gateway {
+		return allowingListenerSets(&gatewayv1.Gateway{
+			ObjectMeta: metav1.ObjectMeta{Name: name, Namespace: "infra"},
+			Spec: gatewayv1.GatewaySpec{Listeners: []gatewayv1.Listener{
+				isolationListener("http", hostname, gatewayv1.HTTPProtocolType),
+			}},
+		})
+	}
+
+	route := func(path, gatewayName string) *gatewayv1.HTTPRoute {
+		r := isolationRoute(path, "", "*.example.com")
+		r.Name = "r-" + path
+		r.Spec.ParentRefs[0].Name = gatewayv1.ObjectName(gatewayName)
+
+		return r
+	}
+
+	syncer := NewProxySyncer("cluster.local", "token", "",
+		isolationClient(t, gateway("gw-wild", "*.example.com"), gateway("gw-exact", "abc.example.com")), nil)
+	cfg := syncer.buildProxyConfig(context.Background(), []*gatewayv1.HTTPRoute{
+		route("wild", "gw-wild"),
+		route("exact", "gw-exact"),
+	}, nil, nil, nil, clientCertParents{})
+
+	assert.Equal(t, "exact", answeringRoute(t, cfg, "abc.example.com", "exact"))
+	assert.Empty(t, answeringRoute(t, cfg, "abc.example.com", "wild"), "another Gateway's wildcard must not answer a host an exact listener owns")
+	assert.Equal(t, "wild", answeringRoute(t, cfg, "xyz.example.com", "wild"))
+	assert.Empty(t, answeringRoute(t, cfg, "xyz.example.com", "exact"))
+}
+
 // TestProxySyncer_ListenerIsolationIgnoresListenersAdmittingNoRoute pins that a
 // listener which is not Accepted, and so admits no route, owns no host: a
 // route on the wildcard keeps answering the hostname such a listener names.

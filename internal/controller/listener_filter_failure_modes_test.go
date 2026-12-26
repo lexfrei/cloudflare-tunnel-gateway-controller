@@ -436,6 +436,9 @@ func assertFailureModeCell(t *testing.T, cell failureModeCell, recorder *httptes
 	case plane == sameTunnel && servable:
 		assert.Equal(t, http.StatusInternalServerError, recorder.Code, "the sealed route holds its match")
 		assert.Zero(t, backendB.hits.Load(), "the other Gateway's route never gets the sealed request")
+	case cell.competitor.hostname == "*.example.com" && !cell.alone:
+		assert.Equal(t, http.StatusNotFound, recorder.Code, "the filtered listener's exact host belongs to it across Gateways")
+		assert.Zero(t, backendB.hits.Load(), "a less specific listener of another Gateway does not answer it")
 	default:
 		assert.Equal(t, http.StatusOK, recorder.Code, "the other Gateway serves its own listener's host")
 		assert.Equal(t, int32(1), backendB.hits.Load())
