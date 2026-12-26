@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/cockroachdb/errors"
 	"github.com/spf13/pflag"
 	"github.com/spf13/viper"
 	"github.com/stretchr/testify/assert"
@@ -68,6 +69,29 @@ func TestSetupTracing_Enabled(t *testing.T) {
 	case <-time.After(10 * time.Second):
 		t.Fatal("tracing shutdown did not return within 10s")
 	}
+}
+
+// A manager that stopped on an error may still have reconciles running,
+// and once its lease is lost another replica may already lead: the
+// process must exit at once rather than wait out the tracing flush.
+func TestRunThenFlush_SkipsTheFlushWhenTheRunFails(t *testing.T) {
+	t.Parallel()
+
+	flushed := false
+	err := runThenFlush(func() error { return errors.New("leader election lost") }, func() { flushed = true })
+
+	require.Error(t, err)
+	assert.False(t, flushed)
+}
+
+func TestRunThenFlush_FlushesAfterACleanRun(t *testing.T) {
+	t.Parallel()
+
+	flushed := false
+	err := runThenFlush(func() error { return nil }, func() { flushed = true })
+
+	require.NoError(t, err)
+	assert.True(t, flushed)
 }
 
 func TestSetVersion(t *testing.T) {
