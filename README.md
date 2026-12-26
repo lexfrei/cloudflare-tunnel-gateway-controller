@@ -126,7 +126,7 @@ The token is optional: the [no-API mode](https://cf.k8s.lex.la/latest/configurat
 
 ## Installation
 
-Helm is the only supported installation method. It handles CRD installation, RBAC setup, and provides a simple upgrade path.
+Helm is the only supported installation method. It installs the CRDs and RBAC on the first install; `helm upgrade` does not update the CRDs, so apply them by hand on each upgrade as described in [CRD upgrades](https://cf.k8s.lex.la/latest/upgrading/#crd-upgrades).
 
 ```bash
 helm install cloudflare-tunnel-gateway-controller \
