@@ -56,6 +56,9 @@ helm lint charts/cloudflare-tunnel-gateway-controller
 # After a chart release, add its values.yaml there as tests/fixtures/values-<tag>.yaml.
 ./hack/chart-reuse-values.sh
 
+# Render with each examples/ file as the only values file; each must be one YAML document.
+./hack/chart-examples.sh
+
 # Template locally (for debugging)
 helm template test charts/cloudflare-tunnel-gateway-controller \
   --values charts/cloudflare-tunnel-gateway-controller/examples/basic-values.yaml

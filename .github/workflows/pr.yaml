@@ -740,6 +740,9 @@ jobs:
       - name: Template Chart with released values (--reuse-values)
         run: ./hack/chart-reuse-values.sh
 
+      - name: Template Chart with each example values file
+        run: ./hack/chart-examples.sh
+
       - name: Validate helm-docs
         uses: ./.github/actions/validate-helm-docs
 
