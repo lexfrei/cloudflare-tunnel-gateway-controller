@@ -241,6 +241,8 @@ const (
 	PacketDropUnexpectedVersion PacketDropReason = "unexpected_version"
 	// PacketDropDuplicate is used when a duplicate packet is received
 	PacketDropDuplicate PacketDropReason = "duplicate"
+	// PacketDropRetryQueueFull is used when an Initial packet is dropped because the retry queue is full
+	PacketDropRetryQueueFull PacketDropReason = "retry_queue_full"
 )
 
 // trigger returns the packet_dropped trigger defined by the qlog draft.
@@ -255,7 +257,7 @@ func (r PacketDropReason) trigger() string {
 		return "invalid"
 	case PacketDropPayloadDecryptError:
 		return "decryption_failure"
-	case PacketDropDOSPrevention:
+	case PacketDropDOSPrevention, PacketDropRetryQueueFull:
 		return "rejected"
 	case PacketDropUnsupportedVersion:
 		return "unsupported"

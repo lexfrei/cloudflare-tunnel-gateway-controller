@@ -128,6 +128,12 @@ type Transport struct {
 	// implementation of this callback (negating its return value).
 	VerifySourceAddress func(net.Addr) bool
 
+	// RetryQueueCapacity is the maximum number of pending Retry responses per listener.
+	// Initial packets that require a Retry are dropped when the queue is full.
+	// Zero uses the default of 1024. Negative values are invalid.
+	// No queue is allocated when VerifySourceAddress is nil.
+	RetryQueueCapacity int
+
 	// ConnContext is called when the server accepts a new connection. To reject a connection return
 	// a non-nil error.
 	// The context is closed when the connection is closed, or when the handshake fails for any reason.
@@ -207,6 +213,9 @@ func (t *Transport) createServer(tlsConf *tls.Config, conf *Config, allow0RTT bo
 	if tlsConf == nil {
 		return nil, errors.New("quic: tls.Config not set")
 	}
+	if t.RetryQueueCapacity < 0 {
+		return nil, errors.New("quic: RetryQueueCapacity must not be negative")
+	}
 	if err := validateConfig(conf); err != nil {
 		return nil, err
 	}
@@ -241,6 +250,7 @@ func (t *Transport) createServer(tlsConf *tls.Config, conf *Config, allow0RTT bo
 		*t.TokenGeneratorKey,
 		maxTokenAge,
 		t.VerifySourceAddress,
+		t.RetryQueueCapacity,
 		t.DisableVersionNegotiationPackets,
 		allow0RTT,
 	)
@@ -293,9 +303,16 @@ func (t *Transport) doDial(
 	if err != nil {
 		return nil, err
 	}
-	destConnID, err := generateConnectionIDForInitial()
+	generateInitialDCID := config.GenerateInitialDestinationConnectionID
+	if generateInitialDCID == nil {
+		generateInitialDCID = protocol.GenerateConnectionIDForInitial
+	}
+	destConnID, err := generateInitialDCID()
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("generating initial destination connection ID: %w", err)
+	}
+	if destConnID.Len() < protocol.MinConnectionIDLenInitial {
+		return nil, fmt.Errorf("initial destination connection ID is %d bytes, want at least %d", destConnID.Len(), protocol.MinConnectionIDLenInitial)
 	}
 
 	t.mutex.Lock()
