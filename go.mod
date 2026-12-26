@@ -184,4 +184,4 @@ replace github.com/cloudflare/cloudflared => github.com/lexfrei/cloudflared v0.0
 // the require line above has no effect, and a bump of this replace target does
 // take effect and can silently undo a deliberate pin like the one this line
 // carries right now - read the PR by hand every time either one shows up.
-replace github.com/quic-go/quic-go => github.com/cloudflare/quic-go v0.0.0-20261201204347-3d60640f24e2
+replace github.com/quic-go/quic-go => github.com/cloudflare/quic-go v0.66.0-cf.4
