@@ -7,7 +7,17 @@ metadata:
     app.kubernetes.io/name: cloudflare-tunnel-gateway-controller
     app.kubernetes.io/component: controller
 spec:
+  # Without --leader-elect only the strategy keeps an old and a new
+  # controller apart during a rollout: no surge scales the old pod away
+  # before adding the new one, so the two overlap only while the old one
+  # shuts down. More than one replica means several controllers all the
+  # time. With --leader-elect=true the strategy can go and replicas can rise.
   replicas: 1
+  strategy:
+    type: RollingUpdate
+    rollingUpdate:
+      maxSurge: 0
+      maxUnavailable: 1
   selector:
     matchLabels:
       app.kubernetes.io/name: cloudflare-tunnel-gateway-controller
