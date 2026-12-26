@@ -669,73 +669,13 @@
           "default": false
         },
         "labelKey": {
-          "type": "string",
           "description": "Namespace label carrying the tenant's allowed hostname suffix.",
           "default": "cf.k8s.lex.la/hostname-suffix",
-          "pattern": "^([a-z0-9]([-a-z0-9]*[a-z0-9])?(\\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*/)?[a-zA-Z0-9]([-a-zA-Z0-9_.]*[a-zA-Z0-9])?$",
-          "maxLength": 317
+          "$ref": "#/$defs/labelKey"
         },
         "namespaceSelector": {
-          "type": "object",
           "description": "LabelSelector scoping which namespaces are policed (applied to both layers). Empty polices every namespace.",
-          "properties": {
-            "matchLabels": {
-              "type": "object",
-              "propertyNames": {
-                "pattern": "^([^/]{1,253}/)?[^/]+$"
-              },
-              "patternProperties": {
-                "^([a-z0-9]([-a-z0-9]*[a-z0-9])?(\\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*/)?[a-zA-Z0-9]([-a-zA-Z0-9_.]{0,61}[a-zA-Z0-9])?$": {
-                  "type": "string",
-                  "maxLength": 63,
-                  "pattern": "^(([A-Za-z0-9][-A-Za-z0-9_.]*)?[A-Za-z0-9])?$"
-                }
-              },
-              "additionalProperties": false
-            },
-            "matchExpressions": {
-              "type": "array",
-              "items": {
-                "type": "object",
-                "required": [
-                  "key",
-                  "operator"
-                ],
-                "properties": {
-                  "key": {
-                    "type": "string",
-                    "allOf": [
-                      {
-                        "pattern": "^([a-z0-9]([-a-z0-9]*[a-z0-9])?(\\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*/)?[a-zA-Z0-9]([-a-zA-Z0-9_.]{0,61}[a-zA-Z0-9])?$"
-                      },
-                      {
-                        "pattern": "^([^/]{1,253}/)?[^/]+$"
-                      }
-                    ]
-                  },
-                  "operator": {
-                    "type": "string",
-                    "enum": [
-                      "In",
-                      "NotIn",
-                      "Exists",
-                      "DoesNotExist"
-                    ]
-                  },
-                  "values": {
-                    "type": "array",
-                    "items": {
-                      "type": "string",
-                      "maxLength": 63,
-                      "pattern": "^(([A-Za-z0-9][-A-Za-z0-9_.]*)?[A-Za-z0-9])?$"
-                    }
-                  }
-                },
-                "additionalProperties": false
-              }
-            }
-          },
-          "additionalProperties": false
+          "$ref": "#/$defs/labelSelector"
         },
         "admissionPolicy": {
           "type": "boolean",
@@ -1111,66 +1051,8 @@
               }
             },
             "monitoringNamespaceSelector": {
-              "type": "object",
-              "properties": {
-                "matchLabels": {
-                  "type": "object",
-                  "propertyNames": {
-                    "pattern": "^([^/]{1,253}/)?[^/]+$"
-                  },
-                  "patternProperties": {
-                    "^([a-z0-9]([-a-z0-9]*[a-z0-9])?(\\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*/)?[a-zA-Z0-9]([-a-zA-Z0-9_.]{0,61}[a-zA-Z0-9])?$": {
-                      "type": "string",
-                      "maxLength": 63,
-                      "pattern": "^(([A-Za-z0-9][-A-Za-z0-9_.]*)?[A-Za-z0-9])?$"
-                    }
-                  },
-                  "additionalProperties": false
-                },
-                "matchExpressions": {
-                  "type": "array",
-                  "items": {
-                    "type": "object",
-                    "required": [
-                      "key",
-                      "operator"
-                    ],
-                    "properties": {
-                      "key": {
-                        "type": "string",
-                        "allOf": [
-                          {
-                            "pattern": "^([a-z0-9]([-a-z0-9]*[a-z0-9])?(\\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*/)?[a-zA-Z0-9]([-a-zA-Z0-9_.]{0,61}[a-zA-Z0-9])?$"
-                          },
-                          {
-                            "pattern": "^([^/]{1,253}/)?[^/]+$"
-                          }
-                        ]
-                      },
-                      "operator": {
-                        "type": "string",
-                        "enum": [
-                          "In",
-                          "NotIn",
-                          "Exists",
-                          "DoesNotExist"
-                        ]
-                      },
-                      "values": {
-                        "type": "array",
-                        "items": {
-                          "type": "string",
-                          "maxLength": 63,
-                          "pattern": "^(([A-Za-z0-9][-A-Za-z0-9_.]*)?[A-Za-z0-9])?$"
-                        }
-                      }
-                    },
-                    "additionalProperties": false
-                  }
-                }
-              },
-              "additionalProperties": false,
-              "description": "LabelSelector for namespaces additionally allowed to reach the per-Gateway config-API/metrics port. Empty = the controller pod only."
+              "description": "LabelSelector for namespaces additionally allowed to reach the per-Gateway config-API/metrics port. Empty = the controller pod only.",
+              "$ref": "#/$defs/labelSelector"
             }
           },
           "additionalProperties": false
@@ -1278,6 +1160,100 @@
           "additionalProperties": false
         }
       }
+    }
+  },
+  "$defs": {
+    "labelKey": {
+      "type": "string",
+      "allOf": [
+        {
+          "pattern": "^([a-z0-9]([-a-z0-9]*[a-z0-9])?(\\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*/)?[a-zA-Z0-9]([-a-zA-Z0-9_.]{0,61}[a-zA-Z0-9])?$"
+        },
+        {
+          "pattern": "^([^/]{1,253}/)?[^/]+$"
+        }
+      ]
+    },
+    "labelValue": {
+      "type": "string",
+      "maxLength": 63,
+      "pattern": "^(([A-Za-z0-9][-A-Za-z0-9_.]*)?[A-Za-z0-9])?$"
+    },
+    "labelSelector": {
+      "type": "object",
+      "properties": {
+        "matchLabels": {
+          "type": "object",
+          "propertyNames": {
+            "pattern": "^([^/]{1,253}/)?[^/]+$"
+          },
+          "patternProperties": {
+            "^([a-z0-9]([-a-z0-9]*[a-z0-9])?(\\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*/)?[a-zA-Z0-9]([-a-zA-Z0-9_.]{0,61}[a-zA-Z0-9])?$": {
+              "$ref": "#/$defs/labelValue"
+            }
+          },
+          "additionalProperties": false
+        },
+        "matchExpressions": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": [
+              "key",
+              "operator"
+            ],
+            "properties": {
+              "key": {
+                "$ref": "#/$defs/labelKey"
+              },
+              "operator": {
+                "type": "string",
+                "enum": [
+                  "In",
+                  "NotIn",
+                  "Exists",
+                  "DoesNotExist"
+                ]
+              },
+              "values": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/$defs/labelValue"
+                }
+              }
+            },
+            "additionalProperties": false,
+            "if": {
+              "properties": {
+                "operator": {
+                  "enum": [
+                    "In",
+                    "NotIn"
+                  ]
+                }
+              }
+            },
+            "then": {
+              "required": [
+                "values"
+              ],
+              "properties": {
+                "values": {
+                  "minItems": 1
+                }
+              }
+            },
+            "else": {
+              "properties": {
+                "values": {
+                  "maxItems": 0
+                }
+              }
+            }
+          }
+        }
+      },
+      "additionalProperties": false
     }
   }
 }

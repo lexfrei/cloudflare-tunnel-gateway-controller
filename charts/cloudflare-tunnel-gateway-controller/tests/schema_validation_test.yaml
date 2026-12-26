@@ -1233,6 +1233,293 @@ tests:
       - failedTemplate:
           errorPattern: namespaceSelector
 
+  # "key in ()" parses as "the label equals the empty string", so an
+  # In or NotIn expression without values would render a flag that means
+  # something else, and the helper drops the values of Exists and
+  # DoesNotExist.
+  - it: should reject a monitoringNamespaceSelector In expression with an empty values list
+    set:
+      proxy:
+        tunnelTokenSecretRef:
+          name: tunnel-token
+        networkPolicy:
+          monitoringNamespaceSelector:
+            matchExpressions:
+              - key: team
+                operator: In
+                values: []
+    asserts:
+      - failedTemplate:
+          errorPattern: "monitoringNamespaceSelector/matchExpressions/0/values': minItems: got 0, want 1"
+
+  - it: should reject a monitoringNamespaceSelector In expression without values
+    set:
+      proxy:
+        tunnelTokenSecretRef:
+          name: tunnel-token
+        networkPolicy:
+          monitoringNamespaceSelector:
+            matchExpressions:
+              - key: team
+                operator: In
+    asserts:
+      - failedTemplate:
+          errorPattern: "monitoringNamespaceSelector/matchExpressions/0': missing property 'values'"
+
+  - it: should reject a monitoringNamespaceSelector NotIn expression with an empty values list
+    set:
+      proxy:
+        tunnelTokenSecretRef:
+          name: tunnel-token
+        networkPolicy:
+          monitoringNamespaceSelector:
+            matchExpressions:
+              - key: team
+                operator: NotIn
+                values: []
+    asserts:
+      - failedTemplate:
+          errorPattern: "monitoringNamespaceSelector/matchExpressions/0/values': minItems: got 0, want 1"
+
+  - it: should reject a monitoringNamespaceSelector NotIn expression without values
+    set:
+      proxy:
+        tunnelTokenSecretRef:
+          name: tunnel-token
+        networkPolicy:
+          monitoringNamespaceSelector:
+            matchExpressions:
+              - key: team
+                operator: NotIn
+    asserts:
+      - failedTemplate:
+          errorPattern: "monitoringNamespaceSelector/matchExpressions/0': missing property 'values'"
+
+  - it: should reject a monitoringNamespaceSelector Exists expression with values
+    set:
+      proxy:
+        tunnelTokenSecretRef:
+          name: tunnel-token
+        networkPolicy:
+          monitoringNamespaceSelector:
+            matchExpressions:
+              - key: team
+                operator: Exists
+                values: ["a"]
+    asserts:
+      - failedTemplate:
+          errorPattern: "monitoringNamespaceSelector/matchExpressions/0/values': maxItems: got 1, want 0"
+
+  - it: should reject a monitoringNamespaceSelector DoesNotExist expression with values
+    set:
+      proxy:
+        tunnelTokenSecretRef:
+          name: tunnel-token
+        networkPolicy:
+          monitoringNamespaceSelector:
+            matchExpressions:
+              - key: team
+                operator: DoesNotExist
+                values: ["a"]
+    asserts:
+      - failedTemplate:
+          errorPattern: "monitoringNamespaceSelector/matchExpressions/0/values': maxItems: got 1, want 0"
+
+  - it: should accept every monitoringNamespaceSelector operator with the values it takes
+    set:
+      proxy:
+        tunnelTokenSecretRef:
+          name: tunnel-token
+        networkPolicy:
+          monitoringNamespaceSelector:
+            matchExpressions:
+              - key: team
+                operator: In
+                values: ["a"]
+              - key: team
+                operator: NotIn
+                values: ["a"]
+              - key: team
+                operator: Exists
+              - key: team
+                operator: Exists
+                values: []
+              - key: team
+                operator: DoesNotExist
+              - key: team
+                operator: DoesNotExist
+                values: []
+    asserts:
+      - notFailedTemplate: {}
+
+  - it: should reject a hostnameOwnershipPolicy namespaceSelector In expression with an empty values list
+    set:
+      proxy:
+        tunnelTokenSecretRef:
+          name: tunnel-token
+      hostnameOwnershipPolicy:
+        namespaceSelector:
+          matchExpressions:
+            - key: team
+              operator: In
+              values: []
+    asserts:
+      - failedTemplate:
+          errorPattern: "hostnameOwnershipPolicy/namespaceSelector/matchExpressions/0/values': minItems: got 0, want 1"
+
+  - it: should reject a hostnameOwnershipPolicy namespaceSelector In expression without values
+    set:
+      proxy:
+        tunnelTokenSecretRef:
+          name: tunnel-token
+      hostnameOwnershipPolicy:
+        namespaceSelector:
+          matchExpressions:
+            - key: team
+              operator: In
+    asserts:
+      - failedTemplate:
+          errorPattern: "hostnameOwnershipPolicy/namespaceSelector/matchExpressions/0': missing property 'values'"
+
+  - it: should reject a hostnameOwnershipPolicy namespaceSelector NotIn expression with an empty values list
+    set:
+      proxy:
+        tunnelTokenSecretRef:
+          name: tunnel-token
+      hostnameOwnershipPolicy:
+        namespaceSelector:
+          matchExpressions:
+            - key: team
+              operator: NotIn
+              values: []
+    asserts:
+      - failedTemplate:
+          errorPattern: "hostnameOwnershipPolicy/namespaceSelector/matchExpressions/0/values': minItems: got 0, want 1"
+
+  - it: should reject a hostnameOwnershipPolicy namespaceSelector NotIn expression without values
+    set:
+      proxy:
+        tunnelTokenSecretRef:
+          name: tunnel-token
+      hostnameOwnershipPolicy:
+        namespaceSelector:
+          matchExpressions:
+            - key: team
+              operator: NotIn
+    asserts:
+      - failedTemplate:
+          errorPattern: "hostnameOwnershipPolicy/namespaceSelector/matchExpressions/0': missing property 'values'"
+
+  - it: should reject a hostnameOwnershipPolicy namespaceSelector Exists expression with values
+    set:
+      proxy:
+        tunnelTokenSecretRef:
+          name: tunnel-token
+      hostnameOwnershipPolicy:
+        namespaceSelector:
+          matchExpressions:
+            - key: team
+              operator: Exists
+              values: ["a"]
+    asserts:
+      - failedTemplate:
+          errorPattern: "hostnameOwnershipPolicy/namespaceSelector/matchExpressions/0/values': maxItems: got 1, want 0"
+
+  - it: should reject a hostnameOwnershipPolicy namespaceSelector DoesNotExist expression with values
+    set:
+      proxy:
+        tunnelTokenSecretRef:
+          name: tunnel-token
+      hostnameOwnershipPolicy:
+        namespaceSelector:
+          matchExpressions:
+            - key: team
+              operator: DoesNotExist
+              values: ["a"]
+    asserts:
+      - failedTemplate:
+          errorPattern: "hostnameOwnershipPolicy/namespaceSelector/matchExpressions/0/values': maxItems: got 1, want 0"
+
+  - it: should accept every hostnameOwnershipPolicy namespaceSelector operator with the values it takes
+    set:
+      proxy:
+        tunnelTokenSecretRef:
+          name: tunnel-token
+      hostnameOwnershipPolicy:
+        namespaceSelector:
+          matchExpressions:
+            - key: team
+              operator: In
+              values: ["a"]
+            - key: team
+              operator: NotIn
+              values: ["a"]
+            - key: team
+              operator: Exists
+            - key: team
+              operator: Exists
+              values: []
+            - key: team
+              operator: DoesNotExist
+            - key: team
+              operator: DoesNotExist
+              values: []
+    asserts:
+      - notFailedTemplate: {}
+
+  - it: should accept a hostnameOwnershipPolicy labelKey with a name of 63 characters
+    set:
+      proxy:
+        tunnelTokenSecretRef:
+          name: tunnel-token
+      hostnameOwnershipPolicy:
+        labelKey: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+    asserts:
+      - notFailedTemplate: {}
+
+  - it: should accept a hostnameOwnershipPolicy labelKey with a prefix of 253 characters and a name of 63
+    set:
+      proxy:
+        tunnelTokenSecretRef:
+          name: tunnel-token
+      hostnameOwnershipPolicy:
+        labelKey: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+    asserts:
+      - notFailedTemplate: {}
+
+  - it: should reject a hostnameOwnershipPolicy labelKey with a name of 64 characters
+    set:
+      proxy:
+        tunnelTokenSecretRef:
+          name: tunnel-token
+      hostnameOwnershipPolicy:
+        labelKey: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+    asserts:
+      - failedTemplate:
+          errorPattern: "hostnameOwnershipPolicy/labelKey"
+
+  - it: should reject a hostnameOwnershipPolicy labelKey with a prefixed name of 64 characters
+    set:
+      proxy:
+        tunnelTokenSecretRef:
+          name: tunnel-token
+      hostnameOwnershipPolicy:
+        labelKey: "example.com/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+    asserts:
+      - failedTemplate:
+          errorPattern: "hostnameOwnershipPolicy/labelKey"
+
+  - it: should reject a hostnameOwnershipPolicy labelKey with a prefix of 254 characters
+    set:
+      proxy:
+        tunnelTokenSecretRef:
+          name: tunnel-token
+      hostnameOwnershipPolicy:
+        labelKey: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/x"
+    asserts:
+      - failedTemplate:
+          errorPattern: "hostnameOwnershipPolicy/labelKey"
+
   - it: should reject negative samplingRate
     set:
       proxy:
