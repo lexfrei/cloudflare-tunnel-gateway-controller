@@ -23,6 +23,7 @@ import (
 	gatewayv1 "sigs.k8s.io/gateway-api/apis/v1"
 
 	"github.com/lexfrei/cloudflare-tunnel-gateway-controller/internal/logging"
+	"github.com/lexfrei/cloudflare-tunnel-gateway-controller/internal/proxy"
 	"github.com/lexfrei/cloudflare-tunnel-gateway-controller/internal/render"
 )
 
@@ -63,7 +64,9 @@ type ProxyEndpointReconciler struct {
 
 	// TriggerRouteSync runs a full route sync, the one that builds and pushes
 	// every partition's config. It is used when the Service's slices list pods
-	// but the partition has no config cached to replay. nil disables it.
+	// but the partition has no config cached to replay, and when a replica
+	// holds a version newer than the cache that no replay can beat. nil
+	// disables it.
 	TriggerRouteSync func(context.Context) (ctrl.Result, error)
 
 	// targets is parsed from ProxyEndpoints at SetupWithManager time and
@@ -78,6 +81,14 @@ type ProxyEndpointReconciler struct {
 	// plane's slice is with its Service. Guarded by coldSyncFailuresMu.
 	coldSyncFailuresMu sync.Mutex
 	coldSyncFailures   map[types.NamespacedName]string
+
+	// behindSyncs maps a partition to the version of the cached config a
+	// replay lost to an uncached one with, when that ran a route sync that
+	// asked the route sync retrier for a retry. While the cache still holds
+	// that version, the retrier's retry is the one owed. Guarded by
+	// behindSyncsMu.
+	behindSyncsMu sync.Mutex
+	behindSyncs   map[string]int64
 }
 
 // Reconcile implements reconcile.Reconciler. It is invoked whenever an
@@ -140,7 +151,8 @@ func (r *ProxyEndpointReconciler) Reconcile(ctx context.Context, req ctrl.Reques
 // events and the route syncs keep pushing to it. A superseded replay still
 // requeues shortly, as replayResult does.
 func (r *ProxyEndpointReconciler) replayAll(ctx context.Context) ctrl.Result {
-	err := r.ProxySyncer.ResyncAllPartitions(ctx)
+	// Not retried on failure, so each event runs at most one route sync.
+	err := r.resyncPastUncachedVersion(ctx, "", func() error { return r.ProxySyncer.ResyncAllPartitions(ctx) })
 	if err == nil {
 		return ctrl.Result{}
 	}
@@ -168,7 +180,82 @@ func (r *ProxyEndpointReconciler) replay(
 		}
 	}
 
-	return replayResult(ctx, resync(), action)
+	err := r.resyncPastUncachedVersion(ctx, key, resync)
+
+	return replayResult(ctx, err, action)
+}
+
+// resyncPastUncachedVersion runs resync, and when a replica refused it as a
+// lost race that is not superseded, runs a route sync and resyncs again. Such
+// a replica holds a version this process issued but never cached, left by the
+// pusher's stale-version recovery or by another controller process, and every
+// replay of the cache would lose to it. The sync reserves a version above it,
+// and once a replica accepts the sync's push, that config is what replays.
+//
+// A sync that leaves a retry to the route sync retrier is not run again for
+// the same cached config of the partition keyed by key until a replay of the
+// partition lands; an empty key, for a replay that is not retried, skips that
+// bound.
+func (r *ProxyEndpointReconciler) resyncPastUncachedVersion(ctx context.Context, key string, resync func() error) error {
+	err := resync()
+	if err == nil {
+		// Every replica holds the cache, so whatever the claim waited on
+		// has landed.
+		r.releaseBehindSync(key)
+
+		return nil
+	}
+
+	if r.TriggerRouteSync == nil || !errors.Is(err, proxy.ErrLostConfigPushRace) || !r.claimBehindSync(key) {
+		return err
+	}
+
+	logger := logging.FromContext(ctx)
+	logger.Info("a proxy replica holds a config newer than the one cached for replay; running a route sync")
+
+	result, syncErr := r.TriggerRouteSync(ctx)
+	if syncErr != nil {
+		logger.Error("route sync for a replica ahead of the replay cache failed", "error", syncErr.Error())
+	} else if result.RequeueAfter == 0 {
+		r.releaseBehindSync(key)
+	}
+
+	return resync()
+}
+
+// claimBehindSync reports whether a replay of the partition keyed by key that
+// lost to an uncached config may run a route sync, and records the claim
+// against the partition's cached config.
+func (r *ProxyEndpointReconciler) claimBehindSync(key string) bool {
+	if key == "" {
+		return true
+	}
+
+	version := r.ProxySyncer.cachedReplayVersion(key)
+
+	r.behindSyncsMu.Lock()
+	defer r.behindSyncsMu.Unlock()
+
+	if ran, ok := r.behindSyncs[key]; ok && ran == version {
+		return false
+	}
+
+	if r.behindSyncs == nil {
+		r.behindSyncs = make(map[string]int64)
+	}
+
+	r.behindSyncs[key] = version
+
+	return true
+}
+
+// releaseBehindSync drops the partition's claim, so the next replay that loses
+// may run a sync.
+func (r *ProxyEndpointReconciler) releaseBehindSync(key string) {
+	r.behindSyncsMu.Lock()
+	defer r.behindSyncsMu.Unlock()
+
+	delete(r.behindSyncs, key)
 }
 
 // configureColdPartition gets a config to a partition no replica has accepted

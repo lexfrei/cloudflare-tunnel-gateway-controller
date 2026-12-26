@@ -1845,6 +1845,19 @@ func (s *ProxySyncer) replaySource(key string) (bool, bool) {
 	return target.lastBuiltCfg != nil, target.lastCfg != nil
 }
 
+// cachedReplayVersion returns the version of the partition's replay source, or
+// zero when it has none.
+func (s *ProxySyncer) cachedReplayVersion(key string) int64 {
+	s.syncMu.Lock()
+	defer s.syncMu.Unlock()
+
+	if target, ok := s.targets[key]; ok && target.lastCfg != nil {
+		return target.lastCfg.Version
+	}
+
+	return 0
+}
+
 // resyncFailures logs and returns the per-endpoint errors of a replay push.
 func resyncFailures(logger *slog.Logger, results []proxy.PushResult) []error {
 	var pushErrors []error
@@ -1867,8 +1880,9 @@ func resyncFailures(logger *slog.Logger, results []proxy.PushResult) []error {
 // push race while a newer document is cached for the partition or a sync's
 // push is still on the wire. Either way the next replay carries the newer
 // document: a cached one directly, an in-flight one once its sync records it.
-// When neither holds, the cache is behind a sync that failed and every replay
-// would lose the same race, so the caller keeps the error and its backoff.
+// When neither holds, the replica holds a version the cache never recorded and
+// every replay would lose the same race, so the caller keeps the error and the
+// endpoint reconciler runs a route sync to mint a newer one.
 func (s *ProxySyncer) replaySuperseded(key string, replayed *proxy.Config, pushErrors []error) bool {
 	for _, err := range pushErrors {
 		if !errors.Is(err, proxy.ErrLostConfigPushRace) {

@@ -1,0 +1,408 @@
+package controller
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"log/slog"
+	"net/http"
+	"net/http/httptest"
+	"sync/atomic"
+	"testing"
+
+	"github.com/cockroachdb/errors"
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+	discoveryv1 "k8s.io/api/discovery/v1"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/runtime"
+	"k8s.io/apimachinery/pkg/types"
+	ctrl "sigs.k8s.io/controller-runtime"
+	"sigs.k8s.io/controller-runtime/pkg/client/fake"
+	gatewayv1 "sigs.k8s.io/gateway-api/apis/v1"
+
+	"github.com/lexfrei/cloudflare-tunnel-gateway-controller/internal/proxy"
+	"github.com/lexfrei/cloudflare-tunnel-gateway-controller/internal/render"
+)
+
+// versionedReplica serves the real proxy config API, so it refuses a config
+// older than the one it holds exactly as a proxy pod does.
+type versionedReplica struct {
+	router atomic.Pointer[proxy.Router]
+	url    string
+}
+
+func newVersionedReplica(t *testing.T) *versionedReplica {
+	t.Helper()
+
+	replica := &versionedReplica{}
+	replica.replace()
+
+	server := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, req *http.Request) {
+		proxy.NewConfigAPI(replica.router.Load(), "").ServeHTTP(writer, req)
+	}))
+	t.Cleanup(server.Close)
+	replica.url = server.URL + "/config"
+
+	return replica
+}
+
+// replace swaps in a pod that holds no config, at the same address.
+func (r *versionedReplica) replace() { r.router.Store(proxy.NewRouter()) }
+
+func (r *versionedReplica) version() int64 { return r.router.Load().ConfigVersion() }
+
+// put delivers cfg at version straight to the replica, as a pusher whose
+// version the syncer never records would.
+func (r *versionedReplica) put(t *testing.T, cfg *proxy.Config, version int64) {
+	t.Helper()
+
+	sent := *cfg
+	sent.Version = version
+
+	body, err := json.Marshal(&sent)
+	require.NoError(t, err)
+
+	req, err := http.NewRequestWithContext(context.Background(), http.MethodPut, r.url, bytes.NewReader(body))
+	require.NoError(t, err)
+	req.Header.Set("Content-Type", "application/json")
+
+	resp, err := http.DefaultClient.Do(req)
+	require.NoError(t, err)
+	require.NoError(t, resp.Body.Close())
+	require.Equal(t, http.StatusOK, resp.StatusCode)
+}
+
+type behindPlane struct {
+	name     string
+	sliceKey types.NamespacedName
+	labels   map[string]string
+	key      string
+}
+
+func behindPlanes() []behindPlane {
+	return []behindPlane{
+		{name: "shared", sliceKey: types.NamespacedName{Name: "es", Namespace: "system"}, key: sharedPartitionKey},
+		{
+			name:     "per-gateway",
+			sliceKey: types.NamespacedName{Name: "es", Namespace: "team-a"},
+			labels:   map[string]string{render.GatewayLabel: render.GatewayLabelValue("gw")},
+			key:      replayRaceKey,
+		},
+	}
+}
+
+// behindReplay wires a reconciler whose route sync rebuilds the plane's
+// partition the way the route syncer does: a version reserved per sync.
+func behindReplay(t *testing.T, plane behindPlane, replica *versionedReplica) (*ProxyEndpointReconciler, *atomic.Int32) {
+	t.Helper()
+
+	scheme := runtime.NewScheme()
+	require.NoError(t, discoveryv1.AddToScheme(scheme))
+	require.NoError(t, gatewayv1.Install(scheme))
+
+	testClient := fake.NewClientBuilder().WithScheme(scheme).WithObjects(
+		&gatewayv1.Gateway{ObjectMeta: metav1.ObjectMeta{Name: "gw", Namespace: "team-a"}},
+		&discoveryv1.EndpointSlice{ObjectMeta: metav1.ObjectMeta{
+			Name: plane.sliceKey.Name, Namespace: plane.sliceKey.Namespace, Labels: plane.labels,
+		}},
+	).Build()
+	syncer := NewProxySyncer("cluster.local", "", "", testClient, slog.Default())
+
+	var syncs atomic.Int32
+
+	sync := func(ctx context.Context) (ctrl.Result, error) {
+		syncs.Add(1)
+
+		_, err := syncer.SyncPartition(ctx, proxy.NextConfigVersion(), plane.key, "", []string{replica.url},
+			[]*gatewayv1.HTTPRoute{pushFallbackRoute("r-a", "a.example.com")}, nil, nil, nil)
+
+		return ctrl.Result{}, err
+	}
+
+	_, err := sync(context.Background())
+	require.NoError(t, err)
+
+	return &ProxyEndpointReconciler{
+		Client: testClient, ProxySyncer: syncer, ProxyEndpoints: []string{replica.url}, TriggerRouteSync: sync,
+	}, &syncs
+}
+
+func cachedVersion(t *testing.T, syncer *ProxySyncer, key string) (*proxy.Config, int64) {
+	t.Helper()
+
+	syncer.syncMu.Lock()
+	defer syncer.syncMu.Unlock()
+
+	cfg := syncer.targets[key].lastCfg
+	require.NotNil(t, cfg)
+
+	return cfg, cfg.Version
+}
+
+// requireConverged reconciles the slice once more and checks that the replay
+// is clean and the replica holds the very document the syncer replays.
+func requireConverged(t *testing.T, reconciler *ProxyEndpointReconciler, plane behindPlane, replica *versionedReplica) {
+	t.Helper()
+
+	result, err := reconciler.Reconcile(context.Background(), ctrl.Request{NamespacedName: plane.sliceKey})
+	require.NoError(t, err)
+	assert.Zero(t, result.RequeueAfter)
+
+	_, version := cachedVersion(t, reconciler.ProxySyncer, plane.key)
+	assert.Equal(t, version, replica.version(), "the replica holds the cached document")
+}
+
+// TestProxyEndpointReconcile_ReplayBehindAnUncachedVersionConverges covers a
+// replica that holds a version this process issued but never cached: another
+// controller process's stale-version recovery or a push whose answer was lost
+// leaves one. The pusher calls every replay of the cache a lost race, and with
+// nothing newer cached and no sync in flight, no replay can ever win it. The
+// reconciler has to run a route sync, whose fresh version wins.
+func TestProxyEndpointReconcile_ReplayBehindAnUncachedVersionConverges(t *testing.T) {
+	t.Parallel()
+
+	for _, plane := range behindPlanes() {
+		t.Run(plane.name, func(t *testing.T) {
+			t.Parallel()
+
+			replica := newVersionedReplica(t)
+			reconciler, syncs := behindReplay(t, plane, replica)
+
+			cached, _ := cachedVersion(t, reconciler.ProxySyncer, plane.key)
+			replica.put(t, cached, proxy.NextConfigVersion())
+
+			_, err := reconciler.Reconcile(context.Background(), ctrl.Request{NamespacedName: plane.sliceKey})
+			require.NoError(t, err, "the replay recovers instead of failing")
+			assert.Equal(t, int32(2), syncs.Load(), "a route sync ran for the replica ahead of the cache")
+
+			requireConverged(t, reconciler, plane, replica)
+			assert.Equal(t, int32(2), syncs.Load(), "a converged plane runs no further sync")
+		})
+	}
+}
+
+// TestProxyEndpointReconcile_ReplayAfterItsOwnRecoveryConverges covers the
+// version the pusher's stale-version recovery mints: a replica ahead of the
+// process counter, as after a restart onto a clock that runs behind, makes the
+// replay bump the counter and re-push under a version the cache never learns.
+// The replay succeeds, and every later one would lose the race to it. The
+// planes run one after the other: a recovery bumps the process counter, so a
+// concurrent one could leave the other replica below it.
+func TestProxyEndpointReconcile_ReplayAfterItsOwnRecoveryConverges(t *testing.T) {
+	t.Parallel()
+
+	for _, plane := range behindPlanes() {
+		replica := newVersionedReplica(t)
+		reconciler, _ := behindReplay(t, plane, replica)
+
+		cached, version := cachedVersion(t, reconciler.ProxySyncer, plane.key)
+		replica.put(t, cached, proxy.NextConfigVersion()+1_000_000)
+
+		_, err := reconciler.Reconcile(context.Background(), ctrl.Request{NamespacedName: plane.sliceKey})
+		require.NoError(t, err, plane.name)
+		require.Greater(t, replica.version(), version,
+			"%s: the recovery left the replica on a version the cache does not hold", plane.name)
+
+		_, err = reconciler.Reconcile(context.Background(), ctrl.Request{NamespacedName: plane.sliceKey})
+		require.NoError(t, err, "%s: the next replay recovers instead of failing", plane.name)
+
+		requireConverged(t, reconciler, plane, replica)
+	}
+}
+
+var errBehindSync = errors.New("route sync failed")
+
+// TestProxyEndpointReconcile_OwedBehindSyncRunsOnce covers a route sync that
+// delivers nothing new and leaves the route sync retrier a retry, by failing
+// or by asking for a requeue as one whose partition stays undecided does: the
+// replay's retries must not each run another global sync. Once a replay of the
+// cache lands again, a later replica ahead of it earns a sync of its own.
+func TestProxyEndpointReconcile_OwedBehindSyncRunsOnce(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name   string
+		result ctrl.Result
+		err    error
+	}{
+		{name: "requeue", result: ctrl.Result{RequeueAfter: apiErrorRequeueDelay}},
+		{name: "error", err: errBehindSync},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			plane := behindPlanes()[0]
+			replica := newVersionedReplica(t)
+			reconciler, _ := behindReplay(t, plane, replica)
+
+			var owed atomic.Int32
+
+			reconciler.TriggerRouteSync = func(context.Context) (ctrl.Result, error) {
+				owed.Add(1)
+
+				return tt.result, tt.err
+			}
+
+			cached, _ := cachedVersion(t, reconciler.ProxySyncer, plane.key)
+			replica.put(t, cached, proxy.NextConfigVersion())
+
+			for range 3 {
+				_, err := reconciler.Reconcile(context.Background(), ctrl.Request{NamespacedName: plane.sliceKey})
+				require.ErrorIs(t, err, proxy.ErrLostConfigPushRace)
+			}
+
+			assert.Equal(t, int32(1), owed.Load(), "one sync for the cached config, not one per retry")
+
+			replica.replace()
+
+			_, err := reconciler.Reconcile(context.Background(), ctrl.Request{NamespacedName: plane.sliceKey})
+			require.NoError(t, err, "the replacement pod takes the cached config")
+
+			replica.put(t, cached, proxy.NextConfigVersion())
+
+			_, err = reconciler.Reconcile(context.Background(), ctrl.Request{NamespacedName: plane.sliceKey})
+			require.ErrorIs(t, err, proxy.ErrLostConfigPushRace)
+			assert.Equal(t, int32(2), owed.Load(), "a replica ahead of the cache again earns a sync")
+		})
+	}
+}
+
+// TestProxyEndpointReconcile_CleanUndeliveredBehindSyncRunsAgain covers a
+// route sync that comes back clean without any replica taking its push, as
+// when every pod of the plane timed out: no retry of it is owed anywhere, so
+// the next replay runs it again and converges once a pod answers.
+func TestProxyEndpointReconcile_CleanUndeliveredBehindSyncRunsAgain(t *testing.T) {
+	t.Parallel()
+
+	plane := behindPlanes()[0]
+	replica := newVersionedReplica(t)
+	reconciler, _ := behindReplay(t, plane, replica)
+	deliver := reconciler.TriggerRouteSync
+
+	var syncs atomic.Int32
+
+	reconciler.TriggerRouteSync = func(ctx context.Context) (ctrl.Result, error) {
+		if syncs.Add(1) == 1 {
+			return ctrl.Result{}, nil
+		}
+
+		return deliver(ctx)
+	}
+
+	cached, _ := cachedVersion(t, reconciler.ProxySyncer, plane.key)
+	replica.put(t, cached, proxy.NextConfigVersion())
+
+	_, err := reconciler.Reconcile(context.Background(), ctrl.Request{NamespacedName: plane.sliceKey})
+	require.ErrorIs(t, err, proxy.ErrLostConfigPushRace)
+
+	_, err = reconciler.Reconcile(context.Background(), ctrl.Request{NamespacedName: plane.sliceKey})
+	require.NoError(t, err)
+	assert.Equal(t, int32(2), syncs.Load())
+
+	requireConverged(t, reconciler, plane, replica)
+}
+
+// TestProxyEndpointReconcile_DeletedSliceReplayBehindAnUncachedVersionSyncs
+// covers the replay of every partition a deleted slice runs.
+func TestProxyEndpointReconcile_DeletedSliceReplayBehindAnUncachedVersionSyncs(t *testing.T) {
+	t.Parallel()
+
+	plane := behindPlanes()[0]
+	replica := newVersionedReplica(t)
+	reconciler, syncs := behindReplay(t, plane, replica)
+
+	cached, _ := cachedVersion(t, reconciler.ProxySyncer, plane.key)
+	replica.put(t, cached, proxy.NextConfigVersion())
+
+	_, err := reconciler.Reconcile(context.Background(), ctrl.Request{
+		NamespacedName: types.NamespacedName{Name: "gone", Namespace: "system"},
+	})
+	require.NoError(t, err)
+	assert.Equal(t, int32(2), syncs.Load())
+
+	requireConverged(t, reconciler, plane, replica)
+}
+
+// TestProxyEndpointReconcile_ReplayFailuresThatRunNoRouteSync pins the
+// failures a route sync cannot fix: a replay superseded by a newer cached
+// config, which the next replay carries, and a replica that refuses for any
+// other reason, which a newer version does not change.
+func TestProxyEndpointReconcile_ReplayFailuresThatRunNoRouteSync(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name  string
+		setup func(*raceReplica, *ProxySyncer, *proxy.Config)
+	}{
+		{name: "superseded", setup: func(replica *raceReplica, syncer *ProxySyncer, replayed *proxy.Config) {
+			newer := &proxy.Config{Version: replayed.Version + 1}
+
+			replica.conflict.Store(true)
+			replica.setOnPut(func() {
+				syncer.recordPush(nil, sharedPartitionKey, "", hashProxyConfig(newer), newer,
+					[]string{replica.endpoint()}, nil, true)
+			})
+		}},
+		{name: "plain failure", setup: func(replica *raceReplica, _ *ProxySyncer, _ *proxy.Config) {
+			replica.failing.Store(true)
+		}},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			replica := newRaceReplica(t)
+			scheme := runtime.NewScheme()
+			require.NoError(t, discoveryv1.AddToScheme(scheme))
+
+			testClient := fake.NewClientBuilder().WithScheme(scheme).WithObjects(&discoveryv1.EndpointSlice{
+				ObjectMeta: metav1.ObjectMeta{Name: "es", Namespace: "system"},
+			}).Build()
+			syncer := NewProxySyncer("cluster.local", "", "", testClient, slog.Default())
+
+			_, err := syncer.SyncRoutes(context.Background(), 0, []string{replica.endpoint()},
+				[]*gatewayv1.HTTPRoute{pushFallbackRoute("r-a", "a.example.com")}, nil, nil, nil)
+			require.NoError(t, err)
+
+			replayed, _ := cachedVersion(t, syncer, sharedPartitionKey)
+			tt.setup(replica, syncer, replayed)
+
+			var syncs atomic.Int32
+
+			reconciler := &ProxyEndpointReconciler{
+				Client: testClient, ProxySyncer: syncer, ProxyEndpoints: []string{replica.endpoint()},
+				TriggerRouteSync: func(context.Context) (ctrl.Result, error) {
+					syncs.Add(1)
+
+					return ctrl.Result{}, nil
+				},
+			}
+
+			_, _ = reconciler.Reconcile(context.Background(), ctrl.Request{
+				NamespacedName: types.NamespacedName{Name: "es", Namespace: "system"},
+			})
+			assert.Zero(t, syncs.Load())
+		})
+	}
+}
+
+// TestProxyEndpointReconcile_ReplayBehindWithoutARouteSyncKeepsTheError pins
+// that a reconciler wired without a route sync still reports the lost race.
+func TestProxyEndpointReconcile_ReplayBehindWithoutARouteSyncKeepsTheError(t *testing.T) {
+	t.Parallel()
+
+	plane := behindPlanes()[0]
+	replica := newVersionedReplica(t)
+	reconciler, _ := behindReplay(t, plane, replica)
+	reconciler.TriggerRouteSync = nil
+
+	cached, _ := cachedVersion(t, reconciler.ProxySyncer, plane.key)
+	replica.put(t, cached, proxy.NextConfigVersion())
+
+	_, err := reconciler.Reconcile(context.Background(), ctrl.Request{NamespacedName: plane.sliceKey})
+	require.ErrorIs(t, err, proxy.ErrLostConfigPushRace)
+}
