@@ -118,8 +118,9 @@ type RouteRule struct {
 	Hostnames []string `json:"hostnames,omitempty"`
 	// Listeners maps a Gateway ("namespace/name") to the listeners the rule's
 	// route is attached through. When set, the rule answers a request only if,
-	// on one of these Gateways, the most specific listener matching the
-	// request's host and port is one of them.
+	// on one of these Gateways, the listener owning the request's host, port
+	// and scheme is attached through and as specific by hostname as the most
+	// specific matching listener any Gateway in GatewayListeners owns.
 	Listeners map[string][]Listener `json:"attachedListeners,omitempty"`
 	Matches   []RouteMatch          `json:"matches,omitempty"`
 	Filters   []RouteFilter         `json:"filters,omitempty"`

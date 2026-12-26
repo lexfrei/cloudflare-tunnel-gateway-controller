@@ -88,6 +88,10 @@ type hostOwners struct {
 	port   int32
 	scheme string
 	memo   map[string]Listener
+	// mostSpecific caches the highest listenerSpecificity among the owning
+	// listeners of all Gateways, or -1 when none of them matches the request.
+	mostSpecific   int
+	specificitySet bool
 }
 
 // owner returns the listener of gateway that owns the request, and false
@@ -121,14 +125,44 @@ func (h *hostOwners) owner(gateway string) (Listener, bool) {
 	return owner, true
 }
 
-// isolationAllows reports whether a rule may answer the request: some Gateway
-// the rule's route is attached to gives the request to one of the listeners
-// it is attached through. A rule without listener data, or attached to a
-// Gateway the config carries no listeners for, is not isolated.
+// maxOwnerSpecificity returns the specificity of the most specific listener
+// any Gateway in owners gives the request, or -1 when no listener matches it.
+func (h *hostOwners) maxOwnerSpecificity() int {
+	if h.specificitySet {
+		return h.mostSpecific
+	}
+
+	h.mostSpecific = -1
+
+	for gateway := range h.owners {
+		owner, _ := h.owner(gateway)
+		if owner.Hostname == noListenerHostname {
+			continue
+		}
+
+		if specificity := listenerSpecificity(owner.Hostname); specificity > h.mostSpecific {
+			h.mostSpecific = specificity
+		}
+	}
+
+	h.specificitySet = true
+
+	return h.mostSpecific
+}
+
+// isolationAllows reports whether a rule may answer the request. The Gateways
+// a data plane serves are one merged set of listeners: a request belongs to
+// the most specific listener matching its host, port and scheme across all of
+// them, and a rule answers only when one of its Gateways gives the request to
+// a listener the rule is attached through that is that specific. A rule
+// without listener data, or attached to a Gateway the config carries no
+// listeners for, is not isolated.
 func (c *compiledRule) isolationAllows(hosts *hostOwners) bool {
 	if len(c.listeners) == 0 {
 		return true
 	}
+
+	mostSpecific := hosts.maxOwnerSpecificity()
 
 	for gateway, attached := range c.listeners {
 		owner, known := hosts.owner(gateway)
@@ -136,7 +170,15 @@ func (c *compiledRule) isolationAllows(hosts *hostOwners) bool {
 			return true
 		}
 
-		if _, ok := attached[owner]; ok {
+		if owner.Hostname == noListenerHostname {
+			continue
+		}
+
+		if _, ok := attached[owner]; !ok {
+			continue
+		}
+
+		if listenerSpecificity(owner.Hostname) == mostSpecific {
 			return true
 		}
 	}

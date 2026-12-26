@@ -346,18 +346,19 @@ func TestSyncPartition_DeclaredHostnamesReachADedicatedPlane(t *testing.T) {
 
 // TestProxySyncer_DeclaredHostnamePrecedenceAcrossGateways pins that routes
 // of two Gateways on one data plane that serve the same hostname are ranked
-// by their declared hostnames as well: listener isolation compares each rule
-// only with its own Gateway's listeners, so both land in one bucket.
+// by their declared hostnames as well: both Gateways' listeners for the host
+// have the same specificity, so both routes land in the exact bucket and
+// compete there.
 func TestProxySyncer_DeclaredHostnamePrecedenceAcrossGateways(t *testing.T) {
 	t.Parallel()
 
-	catchAll := allowingListenerSets(&gatewayv1.Gateway{
+	gw1 := allowingListenerSets(&gatewayv1.Gateway{
 		ObjectMeta: metav1.ObjectMeta{Name: "gw1", Namespace: "infra"},
 		Spec: gatewayv1.GatewaySpec{Listeners: []gatewayv1.Listener{
-			isolationListener("any", "", gatewayv1.HTTPProtocolType),
+			isolationListener("exact", "abc.example.com", gatewayv1.HTTPProtocolType),
 		}},
 	})
-	exact := allowingListenerSets(&gatewayv1.Gateway{
+	gw2 := allowingListenerSets(&gatewayv1.Gateway{
 		ObjectMeta: metav1.ObjectMeta{Name: "gw2", Namespace: "infra"},
 		Spec: gatewayv1.GatewaySpec{Listeners: []gatewayv1.Listener{
 			isolationListener("exact", "abc.example.com", gatewayv1.HTTPProtocolType),
@@ -369,7 +370,7 @@ func TestProxySyncer_DeclaredHostnamePrecedenceAcrossGateways(t *testing.T) {
 	newer := declaredRoute("path", 1, "", "abc.example.com")
 	newer.Spec.ParentRefs[0].Name = "gw1"
 
-	syncer := NewProxySyncer("cluster.local", "token", "", isolationClient(t, catchAll, exact), nil)
+	syncer := NewProxySyncer("cluster.local", "token", "", isolationClient(t, gw1, gw2), nil)
 	cfg := wireConfig(t, syncer.buildProxyConfig(context.Background(), []*gatewayv1.HTTPRoute{older, newer},
 		nil, nil, nil, clientCertParents{}))
 
