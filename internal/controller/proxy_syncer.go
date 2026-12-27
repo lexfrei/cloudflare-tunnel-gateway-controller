@@ -1792,7 +1792,7 @@ func (s *ProxySyncer) resyncTarget(
 	//
 	// A lost-race error here is expected rather than a symptom: a sync can push
 	// a newer document that lands first, and the proxy then refuses this older
-	// one. replaySuperseded tells whether the next replay carries the newer
+	// one. resyncError tells whether the next replay carries the newer
 	// document; the skip key is cleared below either way.
 	results := s.push(ctx, cfg, resolvedEndpoints, authToken)
 	s.recognizeRecoveries(key, cfg, results)
@@ -1810,13 +1810,26 @@ func (s *ProxySyncer) resyncTarget(
 		return nil
 	}
 
-	if s.replaySuperseded(key, cfg, pushErrors) {
-		return errors.Wrapf(errReplaySuperseded, "partition %s: %d/%d endpoints hold or are receiving a newer config",
-			key, len(pushErrors), len(resolved))
+	return s.resyncError(key, cfg, pushErrors, len(resolved))
+}
+
+// resyncError combines a replay's per-endpoint failures. A lost race is judged
+// per endpoint: while a newer document is pending it is superseded and left
+// out, so an endpoint that failed otherwise keeps its error without the lost
+// race that would send the endpoint reconciler to a route sync.
+func (s *ProxySyncer) resyncError(key string, cfg *proxy.Config, pushErrors []error, endpoints int) error {
+	if s.newerConfigPending(key, cfg) {
+		failed := withoutLostRaces(pushErrors)
+		if len(failed) == 0 {
+			return errors.Wrapf(errReplaySuperseded, "partition %s: %d/%d endpoints hold or are receiving a newer config",
+				key, len(pushErrors), endpoints)
+		}
+
+		pushErrors = failed
 	}
 
 	return fmt.Errorf("failed to resync config to %d/%d endpoints: %w",
-		len(pushErrors), len(resolved), errors.Join(pushErrors...))
+		len(pushErrors), endpoints, errors.Join(pushErrors...))
 }
 
 // pushBuiltConfig pushes the partition's last built config to its endpoints,
@@ -1943,20 +1956,32 @@ func resyncFailures(logger *slog.Logger, results []proxy.PushResult) []error {
 	return pushErrors
 }
 
-// replaySuperseded reports whether every endpoint a replay failed on lost the
-// push race while a newer document is cached for the partition or a sync's
-// push is still on the wire. Either way the next replay carries the newer
-// document: a cached one directly, an in-flight one once its sync records it.
-// When neither holds, the replica holds a version the cache never recorded and
-// every replay would lose the same race, so the caller keeps the error and the
-// endpoint reconciler runs a route sync to mint a newer one.
+// replaySuperseded reports whether every endpoint a built config's push failed
+// on lost the push race while a newer document is cached for the partition or
+// a sync's push is still on the wire. Either way the next replay carries the
+// newer document: a cached one directly, an in-flight one once its sync
+// records it. When neither holds, the caller keeps the error and the push is
+// retried as an undelivered config.
 func (s *ProxySyncer) replaySuperseded(key string, replayed *proxy.Config, pushErrors []error) bool {
+	return len(withoutLostRaces(pushErrors)) == 0 && s.newerConfigPending(key, replayed)
+}
+
+// withoutLostRaces returns the errors that are not a lost push race.
+func withoutLostRaces(pushErrors []error) []error {
+	var failed []error
+
 	for _, err := range pushErrors {
 		if !errors.Is(err, proxy.ErrLostConfigPushRace) {
-			return false
+			failed = append(failed, err)
 		}
 	}
 
+	return failed
+}
+
+// newerConfigPending reports whether a document newer than replayed is cached
+// for the partition or a sync's push is still on the wire.
+func (s *ProxySyncer) newerConfigPending(key string, replayed *proxy.Config) bool {
 	s.syncMu.Lock()
 	defer s.syncMu.Unlock()
 
