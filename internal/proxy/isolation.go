@@ -173,37 +173,40 @@ func (h *hostOwners) maxOwnerSpecificity() int {
 		return h.mostSpecific
 	}
 
-	h.mostSpecific = -1
-
-	if h.owners != nil {
-		if anyListenerMatches(h.owners.exact[h.host], h.port, h.scheme) {
-			h.mostSpecific = exactHostnameSpecificity
-		} else {
-			for rest := h.host; ; {
-				dot := strings.IndexByte(rest, '.')
-				if dot < 0 {
-					break
-				}
-
-				suffix := rest[dot:]
-				if anyListenerMatches(h.owners.wildcards[suffix], h.port, h.scheme) {
-					h.mostSpecific = 1 + strings.Count(suffix, ".")
-
-					break
-				}
-
-				rest = rest[dot+1:]
-			}
-
-			if h.mostSpecific < 0 && anyListenerMatches(h.owners.hostnameless, h.port, h.scheme) {
-				h.mostSpecific = 0
-			}
-		}
-	}
-
+	h.mostSpecific = h.owners.maxSpecificity(h.host, h.port, h.scheme)
 	h.specificitySet = true
 
 	return h.mostSpecific
+}
+
+func (o *listenerOwners) maxSpecificity(host string, port int32, scheme string) int {
+	if o == nil {
+		return -1
+	}
+
+	if anyListenerMatches(o.exact[host], port, scheme) {
+		return exactHostnameSpecificity
+	}
+
+	for rest := host; ; {
+		dot := strings.IndexByte(rest, '.')
+		if dot < 0 {
+			break
+		}
+
+		suffix := rest[dot:]
+		if anyListenerMatches(o.wildcards[suffix], port, scheme) {
+			return 1 + strings.Count(suffix, ".")
+		}
+
+		rest = rest[dot+1:]
+	}
+
+	if anyListenerMatches(o.hostnameless, port, scheme) {
+		return 0
+	}
+
+	return -1
 }
 
 // isolationAllows reports whether a rule may answer the request. The Gateways

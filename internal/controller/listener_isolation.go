@@ -86,14 +86,15 @@ func addManagedGatewayListeners(
 	}
 
 	for idx := range gwList.Items {
-		gw := &gwList.Items[idx]
-		key := gw.Namespace + "/" + gw.Name
+		gateway := &gwList.Items[idx]
+		key := gateway.Namespace + "/" + gateway.Name
+
 		if _, done := out[key]; done {
 			continue
 		}
 
 		var gc gatewayv1.GatewayClass
-		if err := cli.Get(ctx, client.ObjectKey{Name: string(gw.Spec.GatewayClassName)}, &gc); err != nil {
+		if err := cli.Get(ctx, client.ObjectKey{Name: string(gateway.Spec.GatewayClassName)}, &gc); err != nil {
 			continue
 		}
 
