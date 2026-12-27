@@ -1594,6 +1594,7 @@ func (s *ProxySyncer) buildProxyConfig(
 	// scheme, so it needs every attached Gateway's listeners next to the
 	// per-rule attachments.
 	cfg.GatewayListeners = gatewayListeners(ctx, s.k8sClient, views, s.HostnameOwnership, cfg.Rules)
+	cfg.GatewayListeners = addManagedGatewayListeners(ctx, s.k8sClient, views, s.HostnameOwnership, s.controllerName, cfg.GatewayListeners)
 
 	// Cross-route shadow detection (#474) runs LAST, over the exact rule
 	// stream the router will serve — after hostname-intersection narrowing and

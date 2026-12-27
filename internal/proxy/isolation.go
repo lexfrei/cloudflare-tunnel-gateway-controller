@@ -14,28 +14,48 @@ const noListenerHostname = "\x00"
 const exactHostnameSpecificity = 128
 
 // listenerOwners holds, per Gateway, its listeners ordered most specific
-// hostname first, so the first one matching a request is the listener that
-// owns it under Gateway API listener isolation.
-type listenerOwners map[string][]Listener
+// hostname first, plus precomputed exact/wildcard/hostnameless indexes across
+// all Gateways so maxOwnerSpecificity runs in O(labels) per request.
+type listenerOwners struct {
+	gateways     map[string][]Listener
+	exact        map[string][]Listener
+	wildcards    map[string][]Listener
+	hostnameless []Listener
+}
 
-func compileListenerOwners(gateways map[string][]Listener) listenerOwners {
+func compileListenerOwners(gateways map[string][]Listener) *listenerOwners {
 	if len(gateways) == 0 {
 		return nil
 	}
 
-	owners := make(listenerOwners, len(gateways))
+	owners := &listenerOwners{
+		gateways:  make(map[string][]Listener, len(gateways)),
+		exact:     make(map[string][]Listener),
+		wildcards: make(map[string][]Listener),
+	}
 
 	for gateway, listeners := range gateways {
 		ordered := make([]Listener, 0, len(listeners))
 		for _, listener := range listeners {
-			ordered = append(ordered, normalizeListener(listener))
+			norm := normalizeListener(listener)
+			ordered = append(ordered, norm)
+
+			switch {
+			case norm.Hostname == "":
+				owners.hostnameless = append(owners.hostnameless, norm)
+			case strings.HasPrefix(norm.Hostname, "*."):
+				suffix := norm.Hostname[1:]
+				owners.wildcards[suffix] = append(owners.wildcards[suffix], norm)
+			default:
+				owners.exact[norm.Hostname] = append(owners.exact[norm.Hostname], norm)
+			}
 		}
 
 		slices.SortStableFunc(ordered, func(a, b Listener) int {
 			return listenerSpecificity(b.Hostname) - listenerSpecificity(a.Hostname)
 		})
 
-		owners[gateway] = ordered
+		owners.gateways[gateway] = ordered
 	}
 
 	return owners
@@ -83,7 +103,7 @@ func listenerMatches(listener Listener, host string, port int32, scheme string) 
 // hostOwners resolves the owning listener of one request host, port and
 // scheme per Gateway, remembering each answer for the rest of the lookup.
 type hostOwners struct {
-	owners listenerOwners
+	owners *listenerOwners
 	host   string
 	port   int32
 	scheme string
@@ -101,7 +121,11 @@ func (h *hostOwners) owner(gateway string) (Listener, bool) {
 		return owner, true
 	}
 
-	listeners, ok := h.owners[gateway]
+	if h.owners == nil {
+		return Listener{}, false
+	}
+
+	listeners, ok := h.owners.gateways[gateway]
 	if !ok {
 		return Listener{}, false
 	}
@@ -117,12 +141,29 @@ func (h *hostOwners) owner(gateway string) (Listener, bool) {
 	}
 
 	if h.memo == nil {
-		h.memo = make(map[string]Listener, len(h.owners))
+		h.memo = make(map[string]Listener)
 	}
 
 	h.memo[gateway] = owner
 
 	return owner, true
+}
+
+// anyListenerMatches reports whether any listener in list matches (port, scheme).
+func anyListenerMatches(list []Listener, port int32, scheme string) bool {
+	for _, listener := range list {
+		if listener.Port != 0 && listener.Port != port {
+			continue
+		}
+
+		if listener.Scheme != "" && listener.Scheme != scheme {
+			continue
+		}
+
+		return true
+	}
+
+	return false
 }
 
 // maxOwnerSpecificity returns the specificity of the most specific listener
@@ -134,14 +175,29 @@ func (h *hostOwners) maxOwnerSpecificity() int {
 
 	h.mostSpecific = -1
 
-	for gateway := range h.owners {
-		owner, _ := h.owner(gateway)
-		if owner.Hostname == noListenerHostname {
-			continue
-		}
+	if h.owners != nil {
+		if anyListenerMatches(h.owners.exact[h.host], h.port, h.scheme) {
+			h.mostSpecific = exactHostnameSpecificity
+		} else {
+			for rest := h.host; ; {
+				dot := strings.IndexByte(rest, '.')
+				if dot < 0 {
+					break
+				}
 
-		if specificity := listenerSpecificity(owner.Hostname); specificity > h.mostSpecific {
-			h.mostSpecific = specificity
+				suffix := rest[dot:]
+				if anyListenerMatches(h.owners.wildcards[suffix], h.port, h.scheme) {
+					h.mostSpecific = 1 + strings.Count(suffix, ".")
+
+					break
+				}
+
+				rest = rest[dot+1:]
+			}
+
+			if h.mostSpecific < 0 && anyListenerMatches(h.owners.hostnameless, h.port, h.scheme) {
+				h.mostSpecific = 0
+			}
 		}
 	}
 
@@ -162,8 +218,6 @@ func (c *compiledRule) isolationAllows(hosts *hostOwners) bool {
 		return true
 	}
 
-	mostSpecific := hosts.maxOwnerSpecificity()
-
 	for gateway, attached := range c.listeners {
 		owner, known := hosts.owner(gateway)
 		if !known {
@@ -178,7 +232,8 @@ func (c *compiledRule) isolationAllows(hosts *hostOwners) bool {
 			continue
 		}
 
-		if listenerSpecificity(owner.Hostname) == mostSpecific {
+		spec := listenerSpecificity(owner.Hostname)
+		if spec == exactHostnameSpecificity || spec == hosts.maxOwnerSpecificity() {
 			return true
 		}
 	}

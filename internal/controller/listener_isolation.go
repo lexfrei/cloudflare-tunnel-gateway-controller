@@ -66,6 +66,56 @@ func gatewayListeners(
 	return out
 }
 
+// addManagedGatewayListeners ensures every Gateway managed by controllerName
+// contributes its programmed listeners to out, even when no route attaches to it.
+func addManagedGatewayListeners(
+	ctx context.Context,
+	cli client.Client,
+	views *listenerViewCache,
+	policy *hostnameownership.Policy,
+	controllerName string,
+	out map[string][]proxy.Listener,
+) map[string][]proxy.Listener {
+	if controllerName == "" {
+		return out
+	}
+
+	var gwList gatewayv1.GatewayList
+	if err := cli.List(ctx, &gwList); err != nil {
+		return out
+	}
+
+	for idx := range gwList.Items {
+		gw := &gwList.Items[idx]
+		key := gw.Namespace + "/" + gw.Name
+		if _, done := out[key]; done {
+			continue
+		}
+
+		var gc gatewayv1.GatewayClass
+		if err := cli.Get(ctx, client.ObjectKey{Name: string(gw.Spec.GatewayClassName)}, &gc); err != nil {
+			continue
+		}
+
+		if string(gc.Spec.ControllerName) != controllerName {
+			continue
+		}
+
+		listeners, ok := programmedListeners(ctx, cli, views, policy, key)
+		if !ok {
+			continue
+		}
+
+		if out == nil {
+			out = make(map[string][]proxy.Listener)
+		}
+
+		out[key] = listeners
+	}
+
+	return out
+}
+
 func programmedListeners(
 	ctx context.Context,
 	cli client.Client,
