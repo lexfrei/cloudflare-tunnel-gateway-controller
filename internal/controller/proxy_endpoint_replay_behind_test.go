@@ -546,6 +546,8 @@ func TestProxyEndpointReconcile_LostRaceIsJudgedPerEndpoint(t *testing.T) {
 			assert.Equal(t, tt.wantSyncs, syncs.Load(), "route syncs")
 			assert.Equal(t, tt.wantSyncs > 0, strings.Contains(logs.String(), "holds a config newer than the one cached"))
 			assert.Equal(t, tt.wantLostRace, errors.Is(err, proxy.ErrLostConfigPushRace), "lost race in %v", err)
+			assert.Equal(t, tt.racing && !tt.newerCached && !tt.syncInFlight,
+				errorLogged(logs.String(), racing.endpoint()), "a lost race is logged as an error only when not superseded")
 
 			if !tt.wantErr {
 				require.NoError(t, err)
@@ -562,4 +564,14 @@ func TestProxyEndpointReconcile_LostRaceIsJudgedPerEndpoint(t *testing.T) {
 			}
 		})
 	}
+}
+
+func errorLogged(logs, endpoint string) bool {
+	for line := range strings.Lines(logs) {
+		if strings.Contains(line, `"level":"ERROR"`) && strings.Contains(line, endpoint) {
+			return true
+		}
+	}
+
+	return false
 }
