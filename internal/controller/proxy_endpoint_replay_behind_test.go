@@ -7,6 +7,7 @@ import (
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -22,6 +23,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
 	gatewayv1 "sigs.k8s.io/gateway-api/apis/v1"
 
+	"github.com/lexfrei/cloudflare-tunnel-gateway-controller/internal/logging"
 	"github.com/lexfrei/cloudflare-tunnel-gateway-controller/internal/proxy"
 	"github.com/lexfrei/cloudflare-tunnel-gateway-controller/internal/render"
 )
@@ -458,4 +460,118 @@ func TestProxyEndpointReconcile_ReplayBehindWithoutARouteSyncKeepsTheError(t *te
 
 	_, err := reconciler.Reconcile(context.Background(), ctrl.Request{NamespacedName: plane.sliceKey})
 	require.ErrorIs(t, err, proxy.ErrLostConfigPushRace)
+}
+
+// TestProxyEndpointReconcile_LostRaceIsJudgedPerEndpoint pins how a replay's
+// lost race combines with the other endpoints' answers. A lost race to a
+// newer cached document is superseded whatever the other endpoints said, so
+// it runs no route sync, while a plain failure beside it keeps its error and
+// backoff. A lost race with nothing newer cached still runs the sync.
+func TestProxyEndpointReconcile_LostRaceIsJudgedPerEndpoint(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name         string
+		racing       bool
+		broken       bool
+		newerCached  bool
+		syncInFlight bool
+		wantSyncs    int32
+		wantErr      bool
+		wantLostRace bool
+	}{
+		{name: "lost race superseded", racing: true, newerCached: true},
+		{name: "lost race not superseded", racing: true, wantSyncs: 1, wantErr: true, wantLostRace: true},
+		{name: "lost race and failure superseded", racing: true, broken: true, newerCached: true, wantErr: true},
+		{name: "lost race and failure beside a sync in flight", racing: true, broken: true, syncInFlight: true, wantErr: true},
+		{
+			name: "lost race and failure not superseded", racing: true, broken: true,
+			wantSyncs: 1, wantErr: true, wantLostRace: true,
+		},
+		{name: "failure only", broken: true, wantErr: true},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			racing, broken := newRaceReplica(t), newRaceReplica(t)
+			endpoints := []string{racing.endpoint(), broken.endpoint()}
+
+			scheme := runtime.NewScheme()
+			require.NoError(t, discoveryv1.AddToScheme(scheme))
+
+			testClient := fake.NewClientBuilder().WithScheme(scheme).WithObjects(&discoveryv1.EndpointSlice{
+				ObjectMeta: metav1.ObjectMeta{Name: "es", Namespace: "system"},
+			}).Build()
+			syncer := NewProxySyncer("cluster.local", "", "", testClient, slog.Default())
+
+			_, err := syncer.SyncRoutes(context.Background(), 0, endpoints,
+				[]*gatewayv1.HTTPRoute{pushFallbackRoute("r-a", "a.example.com")}, nil, nil, nil)
+			require.NoError(t, err)
+
+			replayed, _ := cachedVersion(t, syncer, sharedPartitionKey)
+			racing.conflict.Store(tt.racing)
+			broken.failing.Store(tt.broken)
+
+			racing.setOnPut(func() {
+				if tt.newerCached {
+					newer := &proxy.Config{Version: replayed.Version + 1}
+					syncer.recordPush(nil, sharedPartitionKey, "", hashProxyConfig(newer), newer, endpoints, nil, true)
+				}
+
+				if tt.syncInFlight {
+					syncer.syncMu.Lock()
+					syncer.targets[sharedPartitionKey].syncsInFlight++
+					syncer.syncMu.Unlock()
+				}
+			})
+
+			var syncs atomic.Int32
+
+			reconciler := &ProxyEndpointReconciler{
+				Client: testClient, ProxySyncer: syncer, ProxyEndpoints: endpoints,
+				TriggerRouteSync: func(context.Context) (ctrl.Result, error) {
+					syncs.Add(1)
+
+					return ctrl.Result{}, nil
+				},
+			}
+
+			logger, logs := logging.TestLogger(t)
+			result, err := reconciler.Reconcile(logging.WithLogger(context.Background(), logger), ctrl.Request{
+				NamespacedName: types.NamespacedName{Name: "es", Namespace: "system"},
+			})
+
+			assert.Equal(t, tt.wantSyncs, syncs.Load(), "route syncs")
+			assert.Equal(t, tt.wantSyncs > 0, strings.Contains(logs.String(), "holds a config newer than the one cached"))
+			assert.Equal(t, tt.wantLostRace, errors.Is(err, proxy.ErrLostConfigPushRace), "lost race in %v", err)
+			assert.Equal(t, tt.racing && !tt.newerCached && !tt.syncInFlight,
+				errorLogged(logs.String(), racing.endpoint()), "a lost race is logged as an error only when not superseded")
+
+			if !tt.wantErr {
+				require.NoError(t, err)
+				assert.Equal(t, lostRacePushRequeueDelay, result.RequeueAfter)
+
+				return
+			}
+
+			require.Error(t, err)
+
+			if tt.broken {
+				assert.Contains(t, err.Error(), "500: unexpected status code", "the failed endpoint keeps its error")
+				assert.Contains(t, logs.String(), broken.endpoint(), "the failed endpoint is logged")
+			}
+		})
+	}
+}
+
+func errorLogged(logs, endpoint string) bool {
+	for line := range strings.Lines(logs) {
+		if strings.Contains(line, `"level":"ERROR"`) && strings.Contains(line, endpoint) {
+			return true
+		}
+	}
+
+	return false
 }
