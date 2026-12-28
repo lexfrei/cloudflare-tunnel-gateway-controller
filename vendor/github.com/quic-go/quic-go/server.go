@@ -264,6 +264,7 @@ func newServer(
 	tokenGeneratorKey TokenGeneratorKey,
 	maxTokenAge time.Duration,
 	verifySourceAddress func(net.Addr) bool,
+	retryQueueCapacity int,
 	disableVersionNegotiation bool,
 	acceptEarly bool,
 ) *baseServer {
@@ -286,13 +287,18 @@ func newServer(
 		versionNegotiationQueue:   make(chan receivedPacket, 4),
 		invalidTokenQueue:         make(chan rejectedPacket, 4),
 		connectionRefusedQueue:    make(chan rejectedPacket, 4),
-		retryQueue:                make(chan rejectedPacket, 8),
 		newConn:                   newConnection,
 		qlogger:                   qlogger,
 		logger:                    utils.DefaultLogger.WithPrefix("server"),
 		acceptEarlyConns:          acceptEarly,
 		disableVersionNegotiation: disableVersionNegotiation,
 		onClose:                   onClose,
+	}
+	if verifySourceAddress != nil {
+		if retryQueueCapacity == 0 {
+			retryQueueCapacity = protocol.MaxServerUnprocessedPackets
+		}
+		s.retryQueue = make(chan rejectedPacket, retryQueueCapacity)
 	}
 	if acceptEarly {
 		s.zeroRTTQueues = map[protocol.ConnectionID]*zeroRTTQueue{}
@@ -323,7 +329,20 @@ func (s *baseServer) run() {
 }
 
 func (s *baseServer) runSendQueue() {
+	defer func() {
+		// Every exit follows s.running closing, so no more Retries can be enqueued.
+		for range len(s.retryQueue) {
+			p := <-s.retryQueue
+			p.buffer.Release()
+		}
+	}()
 	for {
+		// Prefer shutdown over queued work when both are ready.
+		select {
+		case <-s.running:
+			return
+		default:
+		}
 		select {
 		case <-s.running:
 			return
@@ -766,6 +785,17 @@ func (s *baseServer) handleInitialImpl(p receivedPacket, hdr *wire.Header) error
 		case s.retryQueue <- rejectedPacket{receivedPacket: p, hdr: hdr}:
 		default:
 			// drop packet if we can't send out Retry packets fast enough
+			if s.qlogger != nil {
+				s.qlogger.RecordEvent(qlog.PacketDropped{
+					Header: qlog.PacketHeader{
+						PacketType:   qlog.PacketTypeInitial,
+						PacketNumber: protocol.InvalidPacketNumber,
+						Version:      hdr.Version,
+					},
+					Raw:     qlog.RawInfo{Length: int(p.Size()), PayloadLength: qlog.OmitLength},
+					Trigger: qlog.PacketDropRetryQueueFull,
+				})
+			}
 			p.buffer.Release()
 		}
 		return nil
@@ -923,6 +953,8 @@ func (s *baseServer) handleNewConn(conn *wrappedConn) {
 }
 
 func (s *baseServer) sendRetry(p rejectedPacket) {
+	defer p.buffer.Release()
+
 	if err := s.sendRetryPacket(p); err != nil {
 		s.logger.Debugf("Error sending Retry packet: %s", err)
 	}
