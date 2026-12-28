@@ -525,6 +525,100 @@ func TestResyncTarget_LostRaceBesideAPlainFailureIsAnError(t *testing.T) {
 	assert.NotErrorIs(t, err, errReplaySuperseded)
 }
 
+// TestPushBuiltConfig_JudgesALostRacePerEndpoint pins how a cold partition's
+// push classifies each endpoint that refused the built config. A lost race is
+// superseded while a newer config is pending and logs at debug whatever the
+// other endpoints answered; any other failure keeps its error line and keeps
+// the push from counting as superseded.
+func TestPushBuiltConfig_JudgesALostRacePerEndpoint(t *testing.T) {
+	t.Parallel()
+
+	const (
+		race = "race"
+		fail = "fail"
+	)
+
+	tests := []struct {
+		name           string
+		replicas       []string
+		superseded     bool
+		wantLevels     []string
+		wantSuperseded bool
+		wantLostRace   bool
+	}{
+		{
+			name: "lost races, superseded", replicas: []string{race, race}, superseded: true,
+			wantLevels: []string{"DEBUG", "DEBUG"}, wantSuperseded: true,
+		},
+		{
+			name: "lost races, nothing newer", replicas: []string{race, race},
+			wantLevels: []string{"ERROR", "ERROR"}, wantLostRace: true,
+		},
+		{
+			name: "lost race beside a plain failure, superseded", replicas: []string{race, fail}, superseded: true,
+			wantLevels: []string{"DEBUG", "ERROR"},
+		},
+		{
+			name: "lost race beside a plain failure, nothing newer", replicas: []string{race, fail},
+			wantLevels: []string{"ERROR", "ERROR"}, wantLostRace: true,
+		},
+		{
+			name: "plain failure only, superseded", replicas: []string{fail}, superseded: true,
+			wantLevels: []string{"ERROR"},
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			logger, logged := logging.TestLogger(t)
+			syncer := NewProxySyncer("cluster.local", "", "",
+				fake.NewClientBuilder().WithScheme(runtime.NewScheme()).Build(), logger)
+
+			endpoints := make([]string, len(tt.replicas))
+
+			for i, mode := range tt.replicas {
+				replica := newRaceReplica(t)
+				replica.conflict.Store(mode == race)
+				replica.failing.Store(mode == fail)
+				endpoints[i] = replica.endpoint()
+			}
+
+			syncer.syncMu.Lock()
+			target := syncer.targetLocked(replayRaceKey)
+			target.endpointURLs = endpoints
+			target.lastBuiltCfg = &proxy.Config{Version: proxy.NextConfigVersion()}
+
+			if tt.superseded {
+				target.syncsInFlight++
+			}
+			syncer.syncMu.Unlock()
+
+			built, err := syncer.pushBuiltConfig(context.Background(), replayRaceKey)
+			require.True(t, built)
+			require.Error(t, err)
+
+			assert.Equal(t, tt.wantSuperseded, onlyMarked(err, errReplaySuperseded), "superseded: %v", err)
+			assert.Equal(t, tt.wantLostRace, errors.Is(err, proxy.ErrLostConfigPushRace), "lost race: %v", err)
+
+			levels := map[string]string{}
+
+			for _, line := range takeLogLines(t, logged) {
+				if line.Endpoint != "" {
+					levels[line.Endpoint] = line.Level
+				}
+			}
+
+			assert.Len(t, levels, len(endpoints))
+
+			for i, endpoint := range endpoints {
+				assert.Equal(t, tt.wantLevels[i], levels[endpoint], "endpoint %d (%s)", i, tt.replicas[i])
+			}
+		})
+	}
+}
+
 var errPlainReplay = errors.New("replay failed")
 
 // TestReplayResult pins how a replay error reaches the endpoint reconciler: a
