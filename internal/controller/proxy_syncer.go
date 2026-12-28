@@ -1836,9 +1836,10 @@ func resyncError(key string, superseded bool, pushErrors []error, endpoints int)
 // pushBuiltConfig pushes the partition's last built config to its endpoints,
 // for a partition no replica has accepted a config from yet. It reports
 // whether there was such a config to push, and a nil error when a replica
-// accepted it; an accepted one becomes the replay source. A push every
-// refusing endpoint lost to a newer one returns errReplaySuperseded, as a
-// replay does, and is not logged as a failure.
+// accepted it; an accepted one becomes the replay source. A lost race is
+// judged per endpoint, as a replay's is: while a newer config is pending it is
+// superseded, logged at debug and left out of the error, and a push every
+// refusing endpoint lost that way returns errReplaySuperseded.
 func (s *ProxySyncer) pushBuiltConfig(ctx context.Context, key string) (bool, error) {
 	s.syncMu.Lock()
 	target, ok := s.targets[key]
@@ -1881,30 +1882,42 @@ func (s *ProxySyncer) pushBuiltConfig(ctx context.Context, key string) (bool, er
 
 	s.recordRecoveries(key, cfg, results)
 
-	superseded := len(pushErrors) > 0 && s.replaySuperseded(key, cfg, pushErrors)
-	if !superseded {
-		logBuiltPushFailures(ctx, s.logger, key, results)
+	superseded := len(pushErrors) > 0 && s.newerConfigPending(key, cfg)
+	logBuiltPushFailures(ctx, s.logger, key, results, superseded)
+
+	if len(pushErrors) < len(results) {
+		return true, nil
 	}
 
-	switch {
-	case len(pushErrors) < len(results):
-		return true, nil
-	case superseded:
-		return true, errors.Wrapf(errReplaySuperseded, "partition %s: every endpoint holds or is receiving a newer config", key)
-	default:
-		return true, errors.Join(pushErrors...)
+	if superseded {
+		failed := withoutLostRaces(pushErrors)
+		if len(failed) == 0 {
+			return true, errors.Wrapf(errReplaySuperseded, "partition %s: every endpoint holds or is receiving a newer config", key)
+		}
+
+		pushErrors = failed
 	}
+
+	return true, errors.Join(pushErrors...)
 }
 
-// logBuiltPushFailures logs each endpoint that refused a built config.
-func logBuiltPushFailures(ctx context.Context, fallback *slog.Logger, key string, results []proxy.PushResult) {
+// logBuiltPushFailures logs each endpoint that refused a built config. A lost
+// race to a pending newer config is not a failure and logs at debug.
+func logBuiltPushFailures(
+	ctx context.Context, fallback *slog.Logger, key string, results []proxy.PushResult, superseded bool,
+) {
 	logger := logging.FromContext(ctx)
 	if logger == slog.Default() {
 		logger = fallback
 	}
 
 	for _, result := range results {
-		if result.Err != nil {
+		switch {
+		case result.Err == nil:
+		case superseded && errors.Is(result.Err, proxy.ErrLostConfigPushRace):
+			logger.Debug("endpoint already holds a newer config; built config abandoned",
+				"partition", key, "endpoint", result.Endpoint, "error", result.Err.Error())
+		default:
 			logger.Error("failed to push config to endpoint",
 				"partition", key, "endpoint", result.Endpoint, "error", result.Err.Error())
 		}
@@ -1963,16 +1976,6 @@ func resyncFailures(logger *slog.Logger, results []proxy.PushResult, superseded 
 	}
 
 	return pushErrors
-}
-
-// replaySuperseded reports whether every endpoint a built config's push failed
-// on lost the push race while a newer document is cached for the partition or
-// a sync's push is still on the wire. Either way the next replay carries the
-// newer document: a cached one directly, an in-flight one once its sync
-// records it. When neither holds, the caller keeps the error and the push is
-// retried as an undelivered config.
-func (s *ProxySyncer) replaySuperseded(key string, replayed *proxy.Config, pushErrors []error) bool {
-	return len(withoutLostRaces(pushErrors)) == 0 && s.newerConfigPending(key, replayed)
 }
 
 // withoutLostRaces returns the errors that are not a lost push race.

@@ -93,9 +93,10 @@ func switchableReplica(t *testing.T, lose *atomic.Bool) string {
 }
 
 type logLine struct {
-	Level string `json:"level"`
-	Msg   string `json:"msg"`
-	Count int    `json:"consecutive"`
+	Level    string `json:"level"`
+	Msg      string `json:"msg"`
+	Count    int    `json:"consecutive"`
+	Endpoint string `json:"endpoint"`
 }
 
 func takeLogLines(t *testing.T, buf *bytes.Buffer) []logLine {
