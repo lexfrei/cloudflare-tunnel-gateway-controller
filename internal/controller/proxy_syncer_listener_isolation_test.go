@@ -340,6 +340,47 @@ func TestProxySyncer_ListenerIsolationAcrossGateways(t *testing.T) {
 	assert.Empty(t, answeringRoute(t, cfg, "xyz.example.com", "exact"))
 }
 
+// TestProxySyncer_ListenerIsolationAcrossGatewaysWithoutRoutes pins the case
+// the test above leaves out: a Gateway with an exact listener and no route at
+// all still owns its host, so another Gateway's wildcard route cannot answer
+// it. Nothing attaches to gw-exact, so only the managed-Gateway pass can put
+// its listeners into the config.
+func TestProxySyncer_ListenerIsolationAcrossGatewaysWithoutRoutes(t *testing.T) {
+	t.Parallel()
+
+	gateway := func(name string, hostname gatewayv1.Hostname) *gatewayv1.Gateway {
+		return allowingListenerSets(&gatewayv1.Gateway{
+			ObjectMeta: metav1.ObjectMeta{Name: name, Namespace: "infra"},
+			Spec: gatewayv1.GatewaySpec{
+				GatewayClassName: "cf",
+				Listeners: []gatewayv1.Listener{
+					isolationListener("http", hostname, gatewayv1.HTTPProtocolType),
+				},
+			},
+		})
+	}
+
+	route := isolationRoute("wild", "", "*.example.com")
+	route.Name = "r-wild"
+	route.Spec.ParentRefs[0].Name = "gw-wild"
+
+	syncer := NewProxySyncer("cluster.local", "token", skipTestControllerName,
+		isolationClient(t,
+			gatewayClassFor("cf", skipTestControllerName),
+			gateway("gw-wild", "*.example.com"),
+			gateway("gw-exact", "abc.example.com"),
+		), nil)
+
+	cfg := syncer.buildProxyConfig(context.Background(),
+		[]*gatewayv1.HTTPRoute{route}, nil, nil, nil, clientCertParents{})
+
+	assert.Equal(t, []proxy.Listener{{Hostname: "abc.example.com", Port: 80, Scheme: "http"}},
+		cfg.GatewayListeners["infra/gw-exact"], "a Gateway with no route still contributes its listeners")
+	assert.Empty(t, answeringRoute(t, cfg, "abc.example.com", "wild"),
+		"another Gateway's wildcard must not answer a host a route-less Gateway's exact listener owns")
+	assert.Equal(t, "wild", answeringRoute(t, cfg, "xyz.example.com", "wild"))
+}
+
 // TestProxySyncer_ListenerIsolationIgnoresListenersAdmittingNoRoute pins that a
 // listener which is not Accepted, and so admits no route, owns no host: a
 // route on the wildcard keeps answering the hostname such a listener names.
