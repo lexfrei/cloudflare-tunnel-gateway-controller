@@ -13,14 +13,23 @@ const noListenerHostname = "\x00"
 // 127 labels.
 const exactHostnameSpecificity = 128
 
+// listenerKey names one listener by the host it owns and the port and scheme
+// it is bound to: an exact hostname, a wildcard's suffix (".example.com"), or
+// "" for a listener that names no host. A listener with a zero port or an
+// empty scheme is stored under 0 or "" and found for every request.
+type listenerKey struct {
+	name   string
+	port   int32
+	scheme string
+}
+
 // listenerOwners holds, per Gateway, its listeners ordered most specific
-// hostname first, plus precomputed exact/wildcard/hostnameless indexes across
-// all Gateways so maxOwnerSpecificity runs in O(labels) per request.
+// hostname first, plus an index of every Gateway's listeners across all of
+// them, so maxOwnerSpecificity costs one lookup per label of the request host
+// whatever the number of Gateways.
 type listenerOwners struct {
-	gateways     map[string][]Listener
-	exact        map[string][]Listener
-	wildcards    map[string][]Listener
-	hostnameless []Listener
+	gateways map[string][]Listener
+	index    map[listenerKey]struct{}
 }
 
 func compileListenerOwners(gateways map[string][]Listener) *listenerOwners {
@@ -29,9 +38,8 @@ func compileListenerOwners(gateways map[string][]Listener) *listenerOwners {
 	}
 
 	owners := &listenerOwners{
-		gateways:  make(map[string][]Listener, len(gateways)),
-		exact:     make(map[string][]Listener),
-		wildcards: make(map[string][]Listener),
+		gateways: make(map[string][]Listener, len(gateways)),
+		index:    make(map[listenerKey]struct{}),
 	}
 
 	for gateway, listeners := range gateways {
@@ -42,12 +50,11 @@ func compileListenerOwners(gateways map[string][]Listener) *listenerOwners {
 
 			switch {
 			case norm.Hostname == "":
-				owners.hostnameless = append(owners.hostnameless, norm)
+				owners.index[listenerKey{port: norm.Port, scheme: norm.Scheme}] = struct{}{}
 			case strings.HasPrefix(norm.Hostname, "*."):
-				suffix := norm.Hostname[1:]
-				owners.wildcards[suffix] = append(owners.wildcards[suffix], norm)
+				owners.index[listenerKey{name: norm.Hostname[1:], port: norm.Port, scheme: norm.Scheme}] = struct{}{}
 			default:
-				owners.exact[norm.Hostname] = append(owners.exact[norm.Hostname], norm)
+				owners.index[listenerKey{name: norm.Hostname, port: norm.Port, scheme: norm.Scheme}] = struct{}{}
 			}
 		}
 
@@ -149,18 +156,16 @@ func (h *hostOwners) owner(gateway string) (Listener, bool) {
 	return owner, true
 }
 
-// anyListenerMatches reports whether any listener in list matches (port, scheme).
-func anyListenerMatches(list []Listener, port int32, scheme string) bool {
-	for _, listener := range list {
-		if listener.Port != 0 && listener.Port != port {
-			continue
+// anyListenerMatches reports whether a listener owning name matches the
+// request: one bound to its port and scheme, or to the port and scheme of no
+// particular request (0 and ""), which a listener takes to mean any.
+func (o *listenerOwners) anyListenerMatches(name string, port int32, scheme string) bool {
+	for _, boundPort := range [...]int32{port, 0} {
+		for _, boundScheme := range [...]string{scheme, ""} {
+			if _, ok := o.index[listenerKey{name: name, port: boundPort, scheme: boundScheme}]; ok {
+				return true
+			}
 		}
-
-		if listener.Scheme != "" && listener.Scheme != scheme {
-			continue
-		}
-
-		return true
 	}
 
 	return false
@@ -184,7 +189,7 @@ func (o *listenerOwners) maxSpecificity(host string, port int32, scheme string) 
 		return -1
 	}
 
-	if anyListenerMatches(o.exact[host], port, scheme) {
+	if o.anyListenerMatches(host, port, scheme) {
 		return exactHostnameSpecificity
 	}
 
@@ -195,14 +200,14 @@ func (o *listenerOwners) maxSpecificity(host string, port int32, scheme string) 
 		}
 
 		suffix := rest[dot:]
-		if anyListenerMatches(o.wildcards[suffix], port, scheme) {
+		if o.anyListenerMatches(suffix, port, scheme) {
 			return 1 + strings.Count(suffix, ".")
 		}
 
 		rest = rest[dot+1:]
 	}
 
-	if anyListenerMatches(o.hostnameless, port, scheme) {
+	if o.anyListenerMatches("", port, scheme) {
 		return 0
 	}
 
