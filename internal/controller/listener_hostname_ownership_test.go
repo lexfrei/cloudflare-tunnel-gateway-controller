@@ -83,7 +83,7 @@ func TestProxySyncer_ListenerIsolationSkipsEntryOutsideItsSuffix(t *testing.T) {
 
 			cfg := syncer.buildProxyConfig(context.Background(), []*gatewayv1.HTTPRoute{
 				isolationRoute("wild", "wildcard", tt.hostname),
-			}, nil, nil, nil, clientCertParents{})
+			}, nil, nil, nil, clientCertParents{}, nil)
 
 			want := ""
 			if tt.wildAnswer {
@@ -116,7 +116,7 @@ func TestProxySyncer_ListenerIsolationHostnamelessEntryYieldsToGatewayListeners(
 	cfg := syncer.buildProxyConfig(context.Background(), []*gatewayv1.HTTPRoute{
 		isolationRoute("wild", "wildcard"),
 		isolationRoute("exact", "abc-foo"),
-	}, nil, nil, nil, clientCertParents{})
+	}, nil, nil, nil, clientCertParents{}, nil)
 
 	assert.Equal(t, "wild", answeringRoute(t, cfg, "bar.example.com", "wild"))
 	assert.Equal(t, "exact", answeringRoute(t, cfg, "abc.foo.example.com", "exact"))
@@ -474,7 +474,7 @@ func TestProxySyncer_RouteAttachesOnlyThroughAllowedListeners(t *testing.T) {
 	syncer.HostnameOwnership = ownershipTestPolicy(t)
 
 	cfg := syncer.buildProxyConfig(context.Background(), []*gatewayv1.HTTPRoute{isolationRoute("all", "")},
-		nil, nil, nil, clientCertParents{})
+		nil, nil, nil, clientCertParents{}, nil)
 
 	require.Len(t, cfg.Rules, 1)
 	assert.Equal(t, []string{"*.foo.example.com"}, cfg.Rules[0].Hostnames)
@@ -764,7 +764,7 @@ func TestProxySyncer_DeclaredHostnamesWithListenerOwnership(t *testing.T) {
 	cfg := syncer.buildProxyConfig(context.Background(), []*gatewayv1.HTTPRoute{
 		isolationRoute("wild", "wildcard"),
 		isolationRoute("narrowed", "abc-foo", "*.example.com"),
-	}, nil, nil, nil, clientCertParents{})
+	}, nil, nil, nil, clientCertParents{}, nil)
 
 	assert.Equal(t, map[string]string{"abc.foo.example.com": "*.example.com"}, ruleOf(t, cfg, "narrowed").DeclaredHostnames)
 	assert.Equal(t, map[string]string{"*.example.com": ""}, ruleOf(t, cfg, "wild").DeclaredHostnames)

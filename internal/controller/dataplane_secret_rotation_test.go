@@ -80,7 +80,7 @@ func (w *rotationWorld) routeSync(t *testing.T) {
 		}
 
 		_, err := w.proxySyncer.syncPartition(ctx, result.ConfigVersion, partition.Key, partition.PerGateway.AuthToken,
-			[]string{w.plane.server.URL + "/config"}, httpRoutePtrs(partition.HTTPRoutes), nil, nil, nil, clientCertParents{})
+			[]string{w.plane.server.URL + "/config"}, httpRoutePtrs(partition.HTTPRoutes), nil, nil, nil, clientCertParents{}, nil)
 		require.NoError(t, err)
 
 		return

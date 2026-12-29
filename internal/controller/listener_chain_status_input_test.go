@@ -35,7 +35,7 @@ func buildFor(t *testing.T, gateway *gatewayv1.Gateway, plan *listenerFilterPlan
 
 	syncer := NewProxySyncer("cluster.local", "token", "", cli, nil)
 
-	return syncer.buildProxyConfig(ctx, routes, nil, nil, nil, clientCertParents{}), result
+	return syncer.buildProxyConfig(ctx, routes, nil, nil, nil, clientCertParents{}, nil), result
 }
 
 // TestListenerChain_ForgedAcceptedStatusServesNothing pins that status cannot

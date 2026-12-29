@@ -193,7 +193,7 @@ func TestProxySyncer_FilteredListenerKeepsItsHostname(t *testing.T) {
 				}
 
 				syncer := NewProxySyncer("cluster.local", "token", "", isolationClient(t, objs...), nil)
-				cfg := syncer.buildProxyConfig(context.Background(), routes, nil, nil, nil, clientCertParents{})
+				cfg := syncer.buildProxyConfig(context.Background(), routes, nil, nil, nil, clientCertParents{}, nil)
 
 				assert.Empty(t, answeringRoute(t, cfg, "foo.example.com", "wild"),
 					"the wildcard's route must not serve the guarded hostname")

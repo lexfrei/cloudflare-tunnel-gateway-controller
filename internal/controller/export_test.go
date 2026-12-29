@@ -22,7 +22,7 @@ func (s *ProxySyncer) SyncRoutes(
 	grpcFailedRefs []ingress.BackendRefError,
 ) ([]proxy.RouteDiagnostic, error) {
 	return s.syncPartition(ctx, configVersion, sharedPartitionKey, s.defaultAuthToken,
-		endpoints, routes, grpcRoutes, failedRefs, grpcFailedRefs, clientCertParents{})
+		endpoints, routes, grpcRoutes, failedRefs, grpcFailedRefs, clientCertParents{}, nil)
 }
 
 func (s *ProxySyncer) SyncPartition(
@@ -37,7 +37,7 @@ func (s *ProxySyncer) SyncPartition(
 	grpcFailedRefs []ingress.BackendRefError,
 ) ([]proxy.RouteDiagnostic, error) {
 	return s.syncPartition(ctx, configVersion, key, authToken,
-		endpoints, routes, grpcRoutes, failedRefs, grpcFailedRefs, clientCertParents{})
+		endpoints, routes, grpcRoutes, failedRefs, grpcFailedRefs, clientCertParents{}, nil)
 }
 
 // ResyncEndpointsForTest lets the controller_test package drive the shared

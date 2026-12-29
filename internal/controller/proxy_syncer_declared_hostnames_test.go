@@ -146,7 +146,7 @@ func TestProxySyncer_DeclaredHostnamePrecedence(t *testing.T) {
 			t.Parallel()
 
 			syncer := NewProxySyncer("cluster.local", "token", "", isolationClient(t, declaredGateway()), nil)
-			cfg := wireConfig(t, syncer.buildProxyConfig(context.Background(), tt.routes, nil, nil, nil, clientCertParents{}))
+			cfg := wireConfig(t, syncer.buildProxyConfig(context.Background(), tt.routes, nil, nil, nil, clientCertParents{}, nil))
 
 			assert.Equal(t, tt.want, answeringRoute(t, cfg, tt.host, tt.path))
 		})
@@ -164,7 +164,7 @@ func TestProxySyncer_DeclaredHostnamesOnlyWhereNarrowed(t *testing.T) {
 		declaredRoute("both", 0, "", "*.example.com"),
 		declaredRoute("exact", 1, "exact", "abc.example.com"),
 		declaredRoute("bare", 2, "exact"),
-	}, nil, nil, nil, clientCertParents{}))
+	}, nil, nil, nil, clientCertParents{}, nil))
 
 	assert.Equal(t, map[string]string{"abc.example.com": "*.example.com"}, ruleOf(t, cfg, "r-both").DeclaredHostnames)
 	assert.Nil(t, ruleOf(t, cfg, "r-exact").DeclaredHostnames)
@@ -191,7 +191,7 @@ func TestProxySyncer_DeclaredHostnamesThroughListenerSet(t *testing.T) {
 	cfg := wireConfig(t, syncer.buildProxyConfig(context.Background(), []*gatewayv1.HTTPRoute{
 		toEntry(declaredRoute("path/prefix", 0, "", "*.example.com")),
 		toEntry(declaredRoute("path", 1, "", "abc.example.com")),
-	}, nil, nil, nil, clientCertParents{}))
+	}, nil, nil, nil, clientCertParents{}, nil))
 
 	assert.Equal(t, map[string]string{"abc.example.com": "*.example.com"}, ruleOf(t, cfg, "r-path/prefix").DeclaredHostnames)
 	assert.Equal(t, "path", answeringRoute(t, cfg, "abc.example.com", "path/prefix/longer"))
@@ -242,7 +242,7 @@ func TestProxySyncer_DeclaredHostnamePrecedenceGRPC(t *testing.T) {
 			cfg := wireConfig(t, syncer.buildProxyConfig(context.Background(), nil, []*gatewayv1.GRPCRoute{
 				declaredGRPCRoute("older", 0, tt.section, tt.older),
 				declaredGRPCRoute("newer", 1, tt.section, tt.newer),
-			}, nil, nil, clientCertParents{}))
+			}, nil, nil, clientCertParents{}, nil))
 
 			router := proxy.NewRouter()
 			require.NoError(t, router.UpdateConfig(cfg))
@@ -327,7 +327,7 @@ func TestSyncPartition_DeclaredHostnamesReachADedicatedPlane(t *testing.T) {
 		}
 
 		_, err := syncer.syncPartition(context.Background(), 0, isolationGatewayKey, "tenant-token",
-			[]string{server.URL + "/config"}, routes, nil, nil, nil, parents)
+			[]string{server.URL + "/config"}, routes, nil, nil, nil, parents, nil)
 		require.NoError(t, err)
 	}
 
@@ -346,18 +346,19 @@ func TestSyncPartition_DeclaredHostnamesReachADedicatedPlane(t *testing.T) {
 
 // TestProxySyncer_DeclaredHostnamePrecedenceAcrossGateways pins that routes
 // of two Gateways on one data plane that serve the same hostname are ranked
-// by their declared hostnames as well: listener isolation compares each rule
-// only with its own Gateway's listeners, so both land in one bucket.
+// by their declared hostnames as well: both Gateways' listeners for the host
+// have the same specificity, so both routes land in the exact bucket and
+// compete there.
 func TestProxySyncer_DeclaredHostnamePrecedenceAcrossGateways(t *testing.T) {
 	t.Parallel()
 
-	catchAll := allowingListenerSets(&gatewayv1.Gateway{
+	gw1 := allowingListenerSets(&gatewayv1.Gateway{
 		ObjectMeta: metav1.ObjectMeta{Name: "gw1", Namespace: "infra"},
 		Spec: gatewayv1.GatewaySpec{Listeners: []gatewayv1.Listener{
-			isolationListener("any", "", gatewayv1.HTTPProtocolType),
+			isolationListener("exact", "abc.example.com", gatewayv1.HTTPProtocolType),
 		}},
 	})
-	exact := allowingListenerSets(&gatewayv1.Gateway{
+	gw2 := allowingListenerSets(&gatewayv1.Gateway{
 		ObjectMeta: metav1.ObjectMeta{Name: "gw2", Namespace: "infra"},
 		Spec: gatewayv1.GatewaySpec{Listeners: []gatewayv1.Listener{
 			isolationListener("exact", "abc.example.com", gatewayv1.HTTPProtocolType),
@@ -369,9 +370,9 @@ func TestProxySyncer_DeclaredHostnamePrecedenceAcrossGateways(t *testing.T) {
 	newer := declaredRoute("path", 1, "", "abc.example.com")
 	newer.Spec.ParentRefs[0].Name = "gw1"
 
-	syncer := NewProxySyncer("cluster.local", "token", "", isolationClient(t, catchAll, exact), nil)
+	syncer := NewProxySyncer("cluster.local", "token", "", isolationClient(t, gw1, gw2), nil)
 	cfg := wireConfig(t, syncer.buildProxyConfig(context.Background(), []*gatewayv1.HTTPRoute{older, newer},
-		nil, nil, nil, clientCertParents{}))
+		nil, nil, nil, clientCertParents{}, nil))
 
 	assert.Equal(t, "path", answeringRoute(t, cfg, "abc.example.com", "path/prefix/longer"))
 }

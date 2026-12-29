@@ -105,7 +105,7 @@ func TestProxySyncer_SealedRouteOutranksAnotherGatewaysCatchAll(t *testing.T) {
 	ctx := withListenerFilterPlan(context.Background(), &listenerFilterPlan{sealed: []sealedRoute{
 		{gateway: filteredGatewayKey, listeners: []gatewayv1.SectionName{"abc-foo"}, http: isolationRoute("guarded", "abc-foo")},
 	}})
-	cfg := syncer.buildProxyConfig(ctx, []*gatewayv1.HTTPRoute{catchAll}, nil, nil, nil, clientCertParents{})
+	cfg := syncer.buildProxyConfig(ctx, []*gatewayv1.HTTPRoute{catchAll}, nil, nil, nil, clientCertParents{}, nil)
 
 	assert.Contains(t, cfg.GatewayListeners[filteredGatewayKey], guardedProxyListener)
 
@@ -161,7 +161,7 @@ func TestProxySyncer_SealedRouteWithoutCommonHostnameAddsNothing(t *testing.T) {
 		gateway: filteredGatewayKey, listeners: []gatewayv1.SectionName{"abc-foo"},
 		http: isolationRoute("guarded", "abc-foo", "unrelated.example.org"),
 	}}})
-	cfg := syncer.buildProxyConfig(ctx, nil, nil, nil, nil, clientCertParents{})
+	cfg := syncer.buildProxyConfig(ctx, nil, nil, nil, nil, clientCertParents{}, nil)
 
 	assert.Empty(t, cfg.Rules)
 }
@@ -199,7 +199,7 @@ func TestProxySyncer_SealedRouteRanksByItsDeclaredHostname(t *testing.T) {
 			sealed.gateway, sealed.listeners = filteredGatewayKey, []gatewayv1.SectionName{"abc-foo"}
 
 			ctx := withListenerFilterPlan(context.Background(), &listenerFilterPlan{sealed: []sealedRoute{sealed}})
-			cfg := syncer.buildProxyConfig(ctx, nil, nil, nil, nil, clientCertParents{})
+			cfg := syncer.buildProxyConfig(ctx, nil, nil, nil, nil, clientCertParents{}, nil)
 
 			require.NotEmpty(t, cfg.Rules)
 

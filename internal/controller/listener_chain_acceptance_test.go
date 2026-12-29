@@ -168,7 +168,7 @@ func (f *flipFixture) program() (*proxy.Config, *gatewayv1.Gateway) {
 
 	syncer := NewProxySyncer("cluster.local", "token", "", f.client, nil)
 
-	return syncer.buildProxyConfig(withListenerFilterPlan(context.Background(), plan), routes, nil, nil, nil, clientCertParents{}), gateway
+	return syncer.buildProxyConfig(withListenerFilterPlan(context.Background(), plan), routes, nil, nil, nil, clientCertParents{}, nil), gateway
 }
 
 // TestListenerChain_LosingExclusivityRefusesAndAnswers500 pins what happens

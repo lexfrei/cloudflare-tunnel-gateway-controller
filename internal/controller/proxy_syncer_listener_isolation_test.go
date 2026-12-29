@@ -148,7 +148,7 @@ func TestProxySyncer_ListenerIsolation(t *testing.T) {
 		isolationRoute("wild", "wildcard"),
 		isolationRoute("foo", "wildcard-foo"),
 		isolationRoute("abc", "abc-foo"),
-	}, nil, nil, nil, clientCertParents{})
+	}, nil, nil, nil, clientCertParents{}, nil)
 
 	wire, err := json.Marshal(built)
 	require.NoError(t, err)
@@ -184,7 +184,7 @@ func TestProxySyncer_ListenerIsolationWithHostnameIntersection(t *testing.T) {
 		isolationRoute("wild", "wildcard", all...),
 		isolationRoute("foo", "wildcard-foo", all...),
 		isolationRoute("abc", "abc-foo", all...),
-	}, nil, nil, nil, clientCertParents{})
+	}, nil, nil, nil, clientCertParents{}, nil)
 
 	assertListenerOwnership(t, cfg, map[string]string{
 		"bar.com":             "empty",
@@ -203,7 +203,7 @@ func TestProxySyncer_ListenerIsolationRouteOnEveryListener(t *testing.T) {
 	syncer := NewProxySyncer("cluster.local", "token", "", isolationClient(t, isolationGateway()), nil)
 
 	cfg := syncer.buildProxyConfig(context.Background(),
-		[]*gatewayv1.HTTPRoute{isolationRoute("any", "")}, nil, nil, nil, clientCertParents{})
+		[]*gatewayv1.HTTPRoute{isolationRoute("any", "")}, nil, nil, nil, clientCertParents{}, nil)
 
 	for _, host := range []string{"bar.com", "bar.example.com", "bar.foo.example.com", "abc.foo.example.com"} {
 		assert.Equal(t, "any", answeringRoute(t, cfg, host, "any"), host)
@@ -228,7 +228,7 @@ func TestProxySyncer_ListenerIsolationCountsListenerSetEntries(t *testing.T) {
 	cfg := syncer.buildProxyConfig(context.Background(), []*gatewayv1.HTTPRoute{
 		isolationRoute("wild", "wildcard"),
 		lsRoute,
-	}, nil, nil, nil, clientCertParents{})
+	}, nil, nil, nil, clientCertParents{}, nil)
 
 	assert.Contains(t, cfg.GatewayListeners[isolationGatewayKey], proxy.Listener{Hostname: "bar.example.com", Port: 80, Scheme: "http"})
 	assert.Empty(t, answeringRoute(t, cfg, "bar.example.com", "wild"), "the entry owns its hostname")
@@ -260,7 +260,7 @@ func TestProxySyncer_ListenerIsolationGRPC(t *testing.T) {
 	}
 
 	syncer := NewProxySyncer("cluster.local", "token", "", isolationClient(t, isolationGateway()), nil)
-	cfg := syncer.buildProxyConfig(context.Background(), nil, []*gatewayv1.GRPCRoute{route}, nil, nil, clientCertParents{})
+	cfg := syncer.buildProxyConfig(context.Background(), nil, []*gatewayv1.GRPCRoute{route}, nil, nil, clientCertParents{}, nil)
 
 	require.Len(t, cfg.Rules, 1)
 	assert.Equal(t, map[string][]proxy.Listener{isolationGatewayKey: {{Hostname: "*.example.com", Port: 80, Scheme: "http"}}}, cfg.Rules[0].Listeners)
@@ -295,12 +295,90 @@ func TestProxySyncer_ListenerIsolationCountsOnlyThisPlanesGateways(t *testing.T)
 
 	syncer := NewProxySyncer("cluster.local", "token", "", isolationClient(t, isolationGateway(), other), nil)
 	cfg := syncer.buildProxyConfig(context.Background(), []*gatewayv1.HTTPRoute{route}, nil, nil, nil,
-		clientCertParents{http: addGatewayKeys(nil, "team/wild", isolationGatewayKey)})
+		clientCertParents{http: addGatewayKeys(nil, "team/wild", isolationGatewayKey)}, nil)
 
 	require.Len(t, cfg.Rules, 1)
 	assert.Equal(t, map[string][]proxy.Listener{isolationGatewayKey: {{Hostname: "*.example.com", Port: 80, Scheme: "http"}}}, cfg.Rules[0].Listeners)
 	assert.Empty(t, answeringRoute(t, cfg, "abc.foo.example.com", "wild"))
 	assert.Equal(t, "wild", answeringRoute(t, cfg, "bar.example.com", "wild"))
+}
+
+// TestProxySyncer_ListenerIsolationAcrossGateways pins that the Gateways one
+// data plane serves are one merged set of listeners: a request for a host an
+// exact listener of one Gateway owns is not answered by another Gateway's
+// wildcard route when no exact-bucket rule matches it.
+func TestProxySyncer_ListenerIsolationAcrossGateways(t *testing.T) {
+	t.Parallel()
+
+	gateway := func(name string, hostname gatewayv1.Hostname) *gatewayv1.Gateway {
+		return allowingListenerSets(&gatewayv1.Gateway{
+			ObjectMeta: metav1.ObjectMeta{Name: name, Namespace: "infra"},
+			Spec: gatewayv1.GatewaySpec{Listeners: []gatewayv1.Listener{
+				isolationListener("http", hostname, gatewayv1.HTTPProtocolType),
+			}},
+		})
+	}
+
+	route := func(path, gatewayName string) *gatewayv1.HTTPRoute {
+		r := isolationRoute(path, "", "*.example.com")
+		r.Name = "r-" + path
+		r.Spec.ParentRefs[0].Name = gatewayv1.ObjectName(gatewayName)
+
+		return r
+	}
+
+	syncer := NewProxySyncer("cluster.local", "token", "",
+		isolationClient(t, gateway("gw-wild", "*.example.com"), gateway("gw-exact", "abc.example.com")), nil)
+	cfg := syncer.buildProxyConfig(context.Background(), []*gatewayv1.HTTPRoute{
+		route("wild", "gw-wild"),
+		route("exact", "gw-exact"),
+	}, nil, nil, nil, clientCertParents{}, nil)
+
+	assert.Equal(t, "exact", answeringRoute(t, cfg, "abc.example.com", "exact"))
+	assert.Empty(t, answeringRoute(t, cfg, "abc.example.com", "wild"), "another Gateway's wildcard must not answer a host an exact listener owns")
+	assert.Equal(t, "wild", answeringRoute(t, cfg, "xyz.example.com", "wild"))
+	assert.Empty(t, answeringRoute(t, cfg, "xyz.example.com", "exact"))
+}
+
+// TestProxySyncer_ListenerIsolationAcrossGatewaysWithoutRoutes pins the case
+// the test above leaves out: a Gateway with an exact listener and no route at
+// all still owns its host, so another Gateway's wildcard route cannot answer
+// it. Nothing attaches to gw-exact, so only the managed-Gateway pass can put
+// its listeners into the config.
+func TestProxySyncer_ListenerIsolationAcrossGatewaysWithoutRoutes(t *testing.T) {
+	t.Parallel()
+
+	gateway := func(name string, hostname gatewayv1.Hostname) *gatewayv1.Gateway {
+		return allowingListenerSets(&gatewayv1.Gateway{
+			ObjectMeta: metav1.ObjectMeta{Name: name, Namespace: "infra"},
+			Spec: gatewayv1.GatewaySpec{
+				GatewayClassName: "cf",
+				Listeners: []gatewayv1.Listener{
+					isolationListener("http", hostname, gatewayv1.HTTPProtocolType),
+				},
+			},
+		})
+	}
+
+	route := isolationRoute("wild", "", "*.example.com")
+	route.Name = "r-wild"
+	route.Spec.ParentRefs[0].Name = "gw-wild"
+
+	syncer := NewProxySyncer("cluster.local", "token", skipTestControllerName,
+		isolationClient(t,
+			gatewayClassFor("cf", skipTestControllerName),
+			gateway("gw-wild", "*.example.com"),
+			gateway("gw-exact", "abc.example.com"),
+		), nil)
+
+	cfg := syncer.buildProxyConfig(context.Background(),
+		[]*gatewayv1.HTTPRoute{route}, nil, nil, nil, clientCertParents{}, nil)
+
+	assert.Equal(t, []proxy.Listener{{Hostname: "abc.example.com", Port: 80, Scheme: "http"}},
+		cfg.GatewayListeners["infra/gw-exact"], "a Gateway with no route still contributes its listeners")
+	assert.Empty(t, answeringRoute(t, cfg, "abc.example.com", "wild"),
+		"another Gateway's wildcard must not answer a host a route-less Gateway's exact listener owns")
+	assert.Equal(t, "wild", answeringRoute(t, cfg, "xyz.example.com", "wild"))
 }
 
 // TestProxySyncer_ListenerIsolationIgnoresListenersAdmittingNoRoute pins that a
@@ -336,7 +414,7 @@ func TestProxySyncer_ListenerIsolationIgnoresListenersAdmittingNoRoute(t *testin
 
 			syncer := NewProxySyncer("cluster.local", "token", "", isolationClient(t, gateway), nil)
 			cfg := syncer.buildProxyConfig(context.Background(),
-				[]*gatewayv1.HTTPRoute{isolationRoute("wild", "wildcard")}, nil, nil, nil, clientCertParents{})
+				[]*gatewayv1.HTTPRoute{isolationRoute("wild", "wildcard")}, nil, nil, nil, clientCertParents{}, nil)
 
 			assert.Equal(t, []proxy.Listener{{Hostname: "*.example.com", Port: 80, Scheme: "http"}}, cfg.GatewayListeners[isolationGatewayKey])
 			assert.Equal(t, "wild", answeringRoute(t, cfg, "foo.example.com", "wild"))
@@ -463,7 +541,7 @@ func buildForOnePlane(syncer *ProxySyncer, kind string) *proxy.Config {
 		route.Spec.ParentRefs = refs
 
 		return syncer.buildProxyConfig(context.Background(), []*gatewayv1.HTTPRoute{route}, nil, nil, nil,
-			clientCertParents{http: parents})
+			clientCertParents{http: parents}, nil)
 	}
 
 	route := &gatewayv1.GRPCRoute{
@@ -475,7 +553,7 @@ func buildForOnePlane(syncer *ProxySyncer, kind string) *proxy.Config {
 	}
 
 	return syncer.buildProxyConfig(context.Background(), nil, []*gatewayv1.GRPCRoute{route}, nil, nil,
-		clientCertParents{grpc: parents})
+		clientCertParents{grpc: parents}, nil)
 }
 
 func TestServedElsewhere(t *testing.T) {
@@ -553,7 +631,7 @@ func TestProxySyncer_ListenerPortMatching(t *testing.T) {
 		route("v1", 80, ""),
 		route("v2", 8080, ""),
 		route("v3", 8090, "listener-4"),
-	}, nil, nil, nil, clientCertParents{})
+	}, nil, nil, nil, clientCertParents{}, nil)
 
 	wire, err := json.Marshal(built)
 	require.NoError(t, err)

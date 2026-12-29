@@ -1006,6 +1006,7 @@ func (s *ProxySyncer) syncPartition(
 	failedRefs []ingress.BackendRefError,
 	grpcFailedRefs []ingress.BackendRefError,
 	certParents clientCertParents,
+	tunnelGateways []string,
 ) ([]proxy.RouteDiagnostic, error) {
 	// Resolve headless service DNS names before acquiring the lock
 	// to avoid blocking concurrent reconciles during slow DNS lookups.
@@ -1018,7 +1019,7 @@ func (s *ProxySyncer) syncPartition(
 	}
 
 	prep := s.preparePush(ctx, configVersion, key, authToken, endpoints, resolved, routes, grpcRoutes,
-		failedRefs, grpcFailedRefs, certParents)
+		failedRefs, grpcFailedRefs, certParents, tunnelGateways)
 	if prep.undecided != nil {
 		return prep.diagnostics, prep.undecided
 	}
@@ -1100,6 +1101,7 @@ func (s *ProxySyncer) preparePush(
 	grpcRoutes []*gatewayv1.GRPCRoute,
 	failedRefs, grpcFailedRefs []ingress.BackendRefError,
 	certParents clientCertParents,
+	tunnelGateways []string,
 ) preparedPush {
 	s.syncMu.Lock()
 	defer s.syncMu.Unlock()
@@ -1117,7 +1119,7 @@ func (s *ProxySyncer) preparePush(
 		"partition", key, "httpRoutes", len(routes), "grpcRoutes", len(grpcRoutes))
 
 	ctx, readErrs := withBuildReadErrors(ctx)
-	cfg := s.buildProxyConfig(ctx, routes, grpcRoutes, failedRefs, grpcFailedRefs, certParents)
+	cfg := s.buildProxyConfig(ctx, routes, grpcRoutes, failedRefs, grpcFailedRefs, certParents, tunnelGateways)
 
 	// Replace the converter's build-time version with the one the caller
 	// reserved when it listed these routes, so a replica orders two overlapping
@@ -1560,6 +1562,7 @@ func (s *ProxySyncer) buildProxyConfig(
 	failedRefs []ingress.BackendRefError,
 	grpcFailedRefs []ingress.BackendRefError,
 	certParents clientCertParents,
+	tunnelGateways []string,
 ) *proxy.Config {
 	// One merge-view cache for this whole proxy-config build: the hostname
 	// pass, for HTTP and gRPC routes alike, and the listener-isolation pass
@@ -1656,6 +1659,13 @@ func (s *ProxySyncer) buildProxyConfig(
 	// scheme, so it needs every attached Gateway's listeners next to the
 	// per-rule attachments.
 	cfg.GatewayListeners = gatewayListeners(ctx, s.k8sClient, views, s.HostnameOwnership, cfg.Rules)
+	cfg.GatewayListeners = addManagedGatewayListeners(ctx, s.k8sClient, views, s.HostnameOwnership, s.controllerName, cfg.GatewayListeners)
+	// A plane answers through the listeners of every Gateway on its tunnel,
+	// the same union the edge applies to that tunnel's routes: a Gateway
+	// alone on its tunnel keeps its own, and a plane sharing a tunnel sees the
+	// others'. Gateways on other tunnels are dropped, and a Gateway with no
+	// routes still contributes, since membership comes from the Gateways.
+	cfg.GatewayListeners = restrictListenerMembership(ctx, s.k8sClient, views, s.HostnameOwnership, tunnelGateways, cfg.GatewayListeners)
 
 	// Cross-route shadow detection (#474) runs LAST, over the exact rule
 	// stream the router will serve — after hostname-intersection narrowing and

@@ -149,9 +149,11 @@ func TestRouter_ListenerIsolationCatchAllWithNestedListener(t *testing.T) {
 	}, []string{"/any"})
 }
 
-// TestRouter_ListenerIsolationIsPerGateway pins that a rule is answered when
-// ANY of its Gateways gives the host to a listener the route is attached to.
-func TestRouter_ListenerIsolationIsPerGateway(t *testing.T) {
+// TestRouter_ListenerIsolationIsAcrossGateways pins that the Gateways one data
+// plane serves are one merged set of listeners: a request belongs to the most
+// specific matching listener across all of them, so a wildcard listener of
+// another Gateway does not lend its routes a host an exact listener owns.
+func TestRouter_ListenerIsolationIsAcrossGateways(t *testing.T) {
 	t.Parallel()
 
 	const other = "infra/other"
@@ -173,8 +175,67 @@ func TestRouter_ListenerIsolationIsPerGateway(t *testing.T) {
 	}))
 
 	assert.Nil(t, routeHost(router, "foo.example.com", "/one"))
-	assert.NotNil(t, routeHost(router, "foo.example.com", "/both"))
+	assert.Nil(t, routeHost(router, "foo.example.com", "/both"))
 	assert.NotNil(t, routeHost(router, "bar.example.com", "/one"))
+	assert.NotNil(t, routeHost(router, "bar.example.com", "/both"))
+}
+
+// TestRouter_ListenerIsolationExactListenerBlocksWildcardAcrossGateways pins
+// the gap where a request no exact-hostname rule matches used to fall through
+// to another Gateway's wildcard route: the exact listener still owns the host,
+// so the request gets a 404.
+func TestRouter_ListenerIsolationExactListenerBlocksWildcardAcrossGateways(t *testing.T) {
+	t.Parallel()
+
+	const (
+		wild  = "infra/gw-wild"
+		exact = "infra/gw-exact"
+	)
+
+	router := proxy.NewRouter()
+	require.NoError(t, router.UpdateConfig(&proxy.Config{
+		Version: 1,
+		GatewayListeners: map[string][]proxy.Listener{
+			wild:  hostListeners("*.example.com"),
+			exact: hostListeners("abc.example.com"),
+		},
+		Rules: []proxy.RouteRule{
+			isolationRule("/wild", []string{"*.example.com"}, map[string][]proxy.Listener{wild: hostListeners("*.example.com")}),
+			isolationRule("/exact", []string{"*.example.com"}, map[string][]proxy.Listener{exact: hostListeners("abc.example.com")}),
+		},
+	}))
+
+	assertOwnership(t, router, map[string]string{
+		"abc.example.com": "/exact",
+		"xyz.example.com": "/wild",
+	}, []string{"/wild", "/exact"})
+}
+
+// TestRouter_ListenerIsolationExactListenerWithoutRoutesAcrossGateways pins
+// that an exact listener owns its host even while no route is attached to it,
+// so another Gateway's wildcard route does not answer it.
+func TestRouter_ListenerIsolationExactListenerWithoutRoutesAcrossGateways(t *testing.T) {
+	t.Parallel()
+
+	const (
+		wild  = "infra/gw-wild"
+		exact = "infra/gw-exact"
+	)
+
+	router := proxy.NewRouter()
+	require.NoError(t, router.UpdateConfig(&proxy.Config{
+		Version: 1,
+		GatewayListeners: map[string][]proxy.Listener{
+			wild:  hostListeners("*.example.com"),
+			exact: hostListeners("abc.example.com"),
+		},
+		Rules: []proxy.RouteRule{
+			isolationRule("/wild", []string{"*.example.com"}, map[string][]proxy.Listener{wild: hostListeners("*.example.com")}),
+		},
+	}))
+
+	assert.Nil(t, routeHost(router, "abc.example.com", "/wild"))
+	assert.NotNil(t, routeHost(router, "xyz.example.com", "/wild"))
 }
 
 // TestRouter_RuleWithoutListenersIsNotIsolated pins the behaviour for a

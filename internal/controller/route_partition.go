@@ -42,6 +42,12 @@ type routePartition struct {
 	// Sealed are the routes this plane answers 500 for, of every Gateway on
 	// its tunnel; see sealedRoute.
 	Sealed []sealedRoute
+	// TunnelGateways names every Gateway on this plane's tunnel, sorted,
+	// including Gateways with no routes and so no partition of their own.
+	// Listener isolation follows the same grouping the edge applies to a
+	// tunnel's routes: a plane on a tunnel answers through that tunnel's
+	// Gateways' listeners, not only the opted-in Gateway's.
+	TunnelGateways []string
 
 	HTTPRoutes []gatewayv1.HTTPRoute
 	GRPCRoutes []gatewayv1.GRPCRoute
@@ -726,4 +732,46 @@ func emptyPartitions(infra *infraGateways) map[string]*routePartition {
 	}
 
 	return byKey
+}
+
+// tunnelGatewayKeys groups every opted-in Gateway by the tunnel it resolves
+// to. It is built from the Gateways rather than from the partitions so that
+// membership does not depend on a partition existing: emptyPartitions seeds
+// one per resolved Gateway today, but a Gateway with no routes has to count
+// on its tunnel whatever the partitioner does.
+func tunnelGatewayKeys(infra *infraGateways) map[string][]string {
+	out := make(map[string][]string)
+
+	if infra == nil {
+		return out
+	}
+
+	for key, gateway := range infra.resolved {
+		if gateway == nil || gateway.perGateway == nil {
+			continue
+		}
+
+		tunnel := gateway.perGateway.TunnelID
+		out[tunnel] = append(out[tunnel], key)
+	}
+
+	for tunnel := range out {
+		slices.Sort(out[tunnel])
+	}
+
+	return out
+}
+
+// tunnelIDOf is the tunnel a partition is served on: its own for a dedicated
+// plane, the shared tunnel for the shared one.
+func tunnelIDOf(partition *routePartition, shared *config.ResolvedConfig) string {
+	if partition.PerGateway != nil {
+		return partition.PerGateway.TunnelID
+	}
+
+	if shared == nil {
+		return ""
+	}
+
+	return shared.TunnelID
 }

@@ -320,7 +320,7 @@ func (cell failureModeCell) build(t *testing.T) *proxy.Config {
 	syncer := NewProxySyncer("cluster.local", "token", "", cli, nil)
 	ctx, readErrs := withBuildReadErrors(withListenerFilterPlan(context.Background(), plan))
 
-	cfg := syncer.buildProxyConfig(ctx, routes, nil, nil, nil, clientCertParents{})
+	cfg := syncer.buildProxyConfig(ctx, routes, nil, nil, nil, clientCertParents{}, nil)
 	if readErrs.err() != nil {
 		return nil
 	}
@@ -436,6 +436,9 @@ func assertFailureModeCell(t *testing.T, cell failureModeCell, recorder *httptes
 	case plane == sameTunnel && servable:
 		assert.Equal(t, http.StatusInternalServerError, recorder.Code, "the sealed route holds its match")
 		assert.Zero(t, backendB.hits.Load(), "the other Gateway's route never gets the sealed request")
+	case cell.competitor.hostname == "*.example.com" && !cell.alone:
+		assert.Equal(t, http.StatusNotFound, recorder.Code, "the filtered listener's exact host belongs to it across Gateways")
+		assert.Zero(t, backendB.hits.Load(), "a less specific listener of another Gateway does not answer it")
 	default:
 		assert.Equal(t, http.StatusOK, recorder.Code, "the other Gateway serves its own listener's host")
 		assert.Equal(t, int32(1), backendB.hits.Load())

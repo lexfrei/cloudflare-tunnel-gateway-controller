@@ -66,6 +66,64 @@ func gatewayListeners(
 	return out
 }
 
+// addManagedGatewayListeners ensures every Gateway managed by controllerName
+// contributes its programmed listeners to out, even when no route attaches to it.
+func addManagedGatewayListeners(
+	ctx context.Context,
+	cli client.Client,
+	views *listenerViewCache,
+	policy *hostnameownership.Policy,
+	controllerName string,
+	out map[string][]proxy.Listener,
+) map[string][]proxy.Listener {
+	if controllerName == "" {
+		return out
+	}
+
+	var gwList gatewayv1.GatewayList
+	if err := cli.List(ctx, &gwList); err != nil {
+		// A Gateway this cannot see is a Gateway whose listeners are missing from
+		// the config: the build is recorded as incomplete and not pushed, so the
+		// plane keeps the config it has until the read works again.
+		noteListenerReadError(ctx, err)
+
+		return out
+	}
+
+	for idx := range gwList.Items {
+		gateway := &gwList.Items[idx]
+		key := gateway.Namespace + "/" + gateway.Name
+
+		if _, done := out[key]; done {
+			continue
+		}
+
+		var gatewayClass gatewayv1.GatewayClass
+		if err := cli.Get(ctx, client.ObjectKey{Name: string(gateway.Spec.GatewayClassName)}, &gatewayClass); err != nil {
+			noteListenerReadError(ctx, err)
+
+			continue
+		}
+
+		if string(gatewayClass.Spec.ControllerName) != controllerName {
+			continue
+		}
+
+		listeners, ok := programmedListeners(ctx, cli, views, policy, key)
+		if !ok {
+			continue
+		}
+
+		if out == nil {
+			out = make(map[string][]proxy.Listener)
+		}
+
+		out[key] = listeners
+	}
+
+	return out
+}
+
 func programmedListeners(
 	ctx context.Context,
 	cli client.Client,
@@ -185,4 +243,41 @@ func declaringNamespace(listener *listenermerge.MergedListener, gateway *gateway
 	}
 
 	return gateway.Namespace
+}
+
+// restrictListenerMembership keeps the listeners of the Gateways on this
+// plane's tunnel and drops the rest. A Gateway on the tunnel the config does
+// not carry yet is read here, so a Gateway with no routes still contributes:
+// the edge spreads a tunnel's requests over all its connectors, so every
+// plane on that tunnel answers through all of them.
+func restrictListenerMembership(
+	ctx context.Context,
+	cli client.Client,
+	views *listenerViewCache,
+	policy *hostnameownership.Policy,
+	tunnelGateways []string,
+	listenersByGateway map[string][]proxy.Listener,
+) map[string][]proxy.Listener {
+	if len(tunnelGateways) == 0 {
+		return listenersByGateway
+	}
+
+	out := make(map[string][]proxy.Listener, len(tunnelGateways))
+
+	for _, key := range tunnelGateways {
+		if listeners, ok := listenersByGateway[key]; ok {
+			out[key] = listeners
+
+			continue
+		}
+
+		listeners, ok := programmedListeners(ctx, cli, views, policy, key)
+		if !ok {
+			continue
+		}
+
+		out[key] = listeners
+	}
+
+	return out
 }

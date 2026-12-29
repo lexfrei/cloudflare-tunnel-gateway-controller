@@ -48,7 +48,7 @@ type routingTable struct {
 	exactHosts    map[string][]matchEntry
 	wildcardHosts []wildcardEntry
 	defaultRules  []matchEntry
-	owners        listenerOwners
+	owners        *listenerOwners
 	version       int64
 	// chainGateway is the one Gateway whose listener chains run, "" when none
 	// do; chains holds them by owning listener.
