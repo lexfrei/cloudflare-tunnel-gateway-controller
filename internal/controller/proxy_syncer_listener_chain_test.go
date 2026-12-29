@@ -74,7 +74,7 @@ func TestProxySyncer_ListenerChainOnTheChainGateway(t *testing.T) {
 	ctx := withListenerFilterPlan(context.Background(), aloneOnItsTunnel(gateway))
 	cfg := syncer.buildProxyConfig(ctx, []*gatewayv1.HTTPRoute{
 		isolationRoute("guarded", "abc-foo"), isolationRoute("wild", "wildcard"),
-	}, nil, nil, nil, clientCertParents{})
+	}, nil, nil, nil, clientCertParents{}, nil)
 
 	require.Len(t, cfg.ListenerChains[filteredGatewayKey], 1)
 	chain := cfg.ListenerChains[filteredGatewayKey][0]
@@ -107,7 +107,7 @@ func TestProxySyncer_GuardedRuleWithoutChainGateway(t *testing.T) {
 
 	ctx := withListenerFilterPlan(context.Background(), &listenerFilterPlan{exclusive: map[string]bool{filteredGatewayKey: true}})
 	cfg := syncer.buildProxyConfig(ctx, []*gatewayv1.HTTPRoute{isolationRoute("guarded", "abc-foo")},
-		nil, nil, nil, clientCertParents{})
+		nil, nil, nil, clientCertParents{}, nil)
 
 	assert.Empty(t, cfg.ListenerChains)
 
@@ -126,7 +126,7 @@ func TestProxySyncer_ChainGatewayWithoutRoutesCarriesItsListeners(t *testing.T) 
 	syncer := NewProxySyncer("cluster.local", "token", "", isolationClient(t, gateway), nil)
 
 	ctx := withListenerFilterPlan(context.Background(), aloneOnItsTunnel(gateway))
-	cfg := syncer.buildProxyConfig(ctx, nil, nil, nil, nil, clientCertParents{})
+	cfg := syncer.buildProxyConfig(ctx, nil, nil, nil, nil, clientCertParents{}, nil)
 
 	assert.Contains(t, cfg.GatewayListeners[filteredGatewayKey], guardedProxyListener)
 	assert.Len(t, cfg.ListenerChains[filteredGatewayKey], 1)
@@ -142,7 +142,7 @@ func TestProxySyncer_ChainIgnoresTheListenerStatus(t *testing.T) {
 	syncer := NewProxySyncer("cluster.local", "token", "", isolationClient(t, gateway), nil)
 
 	ctx := withListenerFilterPlan(context.Background(), aloneOnItsTunnel(gateway))
-	cfg := syncer.buildProxyConfig(ctx, nil, nil, nil, nil, clientCertParents{})
+	cfg := syncer.buildProxyConfig(ctx, nil, nil, nil, nil, clientCertParents{}, nil)
 
 	assert.Len(t, cfg.ListenerChains[filteredGatewayKey], 1)
 }
@@ -164,7 +164,7 @@ func TestProxySyncer_ChainThatCannotBeBuiltAnswers500(t *testing.T) {
 	syncer := NewProxySyncer("cluster.local", "token", "", isolationClient(t, gateway), nil)
 
 	ctx := withListenerFilterPlan(context.Background(), aloneOnItsTunnel(gateway))
-	cfg := syncer.buildProxyConfig(ctx, nil, nil, nil, nil, clientCertParents{})
+	cfg := syncer.buildProxyConfig(ctx, nil, nil, nil, nil, clientCertParents{}, nil)
 
 	require.Len(t, cfg.ListenerChains[filteredGatewayKey], 1)
 	assert.Equal(t, http.StatusInternalServerError, cfg.ListenerChains[filteredGatewayKey][0].UnavailableStatus)

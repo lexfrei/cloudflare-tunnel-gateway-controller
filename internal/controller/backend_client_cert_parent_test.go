@@ -250,7 +250,7 @@ func TestBackendClientCert_ComesFromTheServingAcceptedParent(t *testing.T) {
 
 			cfg := syncer.buildProxyConfig(context.Background(),
 				[]*gatewayv1.HTTPRoute{certParentHTTPRoute()}, []*gatewayv1.GRPCRoute{certParentGRPCRoute()},
-				nil, nil, tt.parents)
+				nil, nil, tt.parents, nil)
 
 			require.Len(t, cfg.Rules, 2, "one HTTP rule and one gRPC rule")
 			assert.Equal(t, certs[tt.wantHTTP], backendClientCert(t, cfg.Rules[0]), "HTTPRoute backend")
@@ -354,7 +354,7 @@ func TestBackendClientCert_ListenerSetParentUsesItsGateway(t *testing.T) {
 			}
 
 			cfg := syncer.buildProxyConfig(context.Background(),
-				[]*gatewayv1.HTTPRoute{route}, nil, nil, nil, tt.parents)
+				[]*gatewayv1.HTTPRoute{route}, nil, nil, nil, tt.parents, nil)
 
 			if tt.want == "" {
 				assert.Empty(t, cfg.Rules, "a route no Gateway of this plane admits is left out")

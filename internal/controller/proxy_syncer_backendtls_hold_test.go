@@ -316,7 +316,7 @@ func TestBuildProxyConfig_MirrorToUncachedServiceKeepsSectionNamePolicy(t *testi
 		}},
 	}}
 
-	cfg := syncer.buildProxyConfig(context.Background(), []*gatewayv1.HTTPRoute{route}, nil, nil, nil, clientCertParents{})
+	cfg := syncer.buildProxyConfig(context.Background(), []*gatewayv1.HTTPRoute{route}, nil, nil, nil, clientCertParents{}, nil)
 
 	require.Len(t, cfg.Rules, 1)
 
@@ -617,7 +617,7 @@ func TestSyncPartition_UnreadableClientCertHoldsBackPush(t *testing.T) {
 
 			_, err := syncer.syncPartition(context.Background(), 0, sharedPartitionKey, "token", []string{endpoint},
 				[]*gatewayv1.HTTPRoute{certParentHTTPRoute()}, nil, nil, nil,
-				clientCertParents{http: certParentSet("b/r", certParentGatewayA)})
+				clientCertParents{http: certParentSet("b/r", certParentGatewayA)}, nil)
 			require.ErrorIs(t, err, errBackendRefsUndecided)
 			require.ErrorIs(t, err, tt.wantErr)
 			assert.Empty(t, recorder.pushed())

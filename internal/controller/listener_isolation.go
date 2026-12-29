@@ -244,3 +244,40 @@ func declaringNamespace(listener *listenermerge.MergedListener, gateway *gateway
 
 	return gateway.Namespace
 }
+
+// restrictListenerMembership keeps the listeners of the Gateways on this
+// plane's tunnel and drops the rest. A Gateway on the tunnel the config does
+// not carry yet is read here, so a Gateway with no routes still contributes:
+// the edge spreads a tunnel's requests over all its connectors, so every
+// plane on that tunnel answers through all of them.
+func restrictListenerMembership(
+	ctx context.Context,
+	cli client.Client,
+	views *listenerViewCache,
+	policy *hostnameownership.Policy,
+	tunnelGateways []string,
+	listenersByGateway map[string][]proxy.Listener,
+) map[string][]proxy.Listener {
+	if len(tunnelGateways) == 0 {
+		return listenersByGateway
+	}
+
+	out := make(map[string][]proxy.Listener, len(tunnelGateways))
+
+	for _, key := range tunnelGateways {
+		if listeners, ok := listenersByGateway[key]; ok {
+			out[key] = listeners
+
+			continue
+		}
+
+		listeners, ok := programmedListeners(ctx, cli, views, policy, key)
+		if !ok {
+			continue
+		}
+
+		out[key] = listeners
+	}
+
+	return out
+}

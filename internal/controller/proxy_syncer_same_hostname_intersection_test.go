@@ -227,7 +227,7 @@ func TestProxySyncer_SameHostnameIntersectionHTTP(t *testing.T) {
 
 			syncer := NewProxySyncer("cluster.local", "token", "", isolationClient(t, intersectionObjects(tt.listener)...), nil)
 			cfg := wireConfig(t, syncer.buildProxyConfig(context.Background(),
-				[]*gatewayv1.HTTPRoute{tt.older.build(0), tt.newer.build(1)}, nil, nil, nil, clientCertParents{}))
+				[]*gatewayv1.HTTPRoute{tt.older.build(0), tt.newer.build(1)}, nil, nil, nil, clientCertParents{}, nil))
 
 			for _, request := range tt.requests {
 				header := http.Header{}
@@ -288,7 +288,7 @@ func TestProxySyncer_SameHostnameIntersectionGRPC(t *testing.T) {
 
 			syncer := NewProxySyncer("cluster.local", "token", "", isolationClient(t, intersectionObjects(tt.listener)...), nil)
 			cfg := wireConfig(t, syncer.buildProxyConfig(context.Background(), nil,
-				[]*gatewayv1.GRPCRoute{tt.older, tt.newer}, nil, nil, clientCertParents{}))
+				[]*gatewayv1.GRPCRoute{tt.older, tt.newer}, nil, nil, clientCertParents{}, nil))
 
 			req := &http.Request{
 				Method: http.MethodPost, Host: "abc.example.com",
@@ -312,7 +312,7 @@ func TestProxySyncer_ExactHostnameBeatsEquallyLongWildcard(t *testing.T) {
 
 	syncer := NewProxySyncer("cluster.local", "token", "", isolationClient(t, intersectionObjects("a.example.com")...), nil)
 	cfg := wireConfig(t, syncer.buildProxyConfig(context.Background(),
-		[]*gatewayv1.HTTPRoute{older.build(0), newer.build(1)}, nil, nil, nil, clientCertParents{}))
+		[]*gatewayv1.HTTPRoute{older.build(0), newer.build(1)}, nil, nil, nil, clientCertParents{}, nil))
 
 	req := &http.Request{Method: http.MethodGet, Host: "a.example.com", URL: &url.URL{Path: "/"}, Header: http.Header{}}
 	assert.Equal(t, intersectionBackendV2, answeringBackend(t, cfg, req))

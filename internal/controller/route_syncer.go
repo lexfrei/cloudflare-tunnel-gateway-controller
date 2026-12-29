@@ -900,7 +900,7 @@ func pushPartitionsConcurrently(
 
 			results[i].diags, results[i].err = params.proxySyncer.syncPartition(partitionCtx, syncResult.ConfigVersion,
 				key, authToken, endpoints, httpRoutePtrs(partition.HTTPRoutes), grpcRoutePtrs(partition.GRPCRoutes),
-				syncResult.HTTPFailedRefs, syncResult.GRPCFailedRefs, partition.CertParents)
+				syncResult.HTTPFailedRefs, syncResult.GRPCFailedRefs, partition.CertParents, partition.TunnelGateways)
 
 			return nil
 		})
@@ -1257,8 +1257,11 @@ func (s *RouteSyncer) SyncAllRoutes(ctx context.Context) (ctrl.Result, *SyncResu
 	sealed := sealedRoutes(httpResult, grpcResult, infra, func(namespace string, hostnames []gatewayv1.Hostname) bool {
 		return s.HostnameOwnership == nil || s.evaluateHostnameOwnership(ctx, namespace, hostnames).Allowed
 	})
+	tunnelGateways := tunnelGatewayKeys(infra)
+
 	for idx := range partitions {
 		partitions[idx].Sealed = sealed[partitions[idx].Key]
+		partitions[idx].TunnelGateways = tunnelGateways[tunnelIDOf(&partitions[idx], resolvedConfig)]
 	}
 
 	groups := buildTunnelGroups(resolvedConfig, partitions)

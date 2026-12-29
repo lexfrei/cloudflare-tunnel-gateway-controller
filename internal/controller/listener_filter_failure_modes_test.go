@@ -320,7 +320,7 @@ func (cell failureModeCell) build(t *testing.T) *proxy.Config {
 	syncer := NewProxySyncer("cluster.local", "token", "", cli, nil)
 	ctx, readErrs := withBuildReadErrors(withListenerFilterPlan(context.Background(), plan))
 
-	cfg := syncer.buildProxyConfig(ctx, routes, nil, nil, nil, clientCertParents{})
+	cfg := syncer.buildProxyConfig(ctx, routes, nil, nil, nil, clientCertParents{}, nil)
 	if readErrs.err() != nil {
 		return nil
 	}

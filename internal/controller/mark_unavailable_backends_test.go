@@ -228,7 +228,7 @@ func TestBuildProxyConfig_RefusedRefLeavesGrantedRouteServing(t *testing.T) {
 
 	cfg := syncer.buildProxyConfig(context.Background(),
 		[]*gatewayv1.HTTPRoute{route("team-a", "a.example.com"), route("team-b", "b.example.com")}, nil,
-		failedRefs, nil, clientCertParents{})
+		failedRefs, nil, clientCertParents{}, nil)
 
 	var granted *proxy.RouteRule
 

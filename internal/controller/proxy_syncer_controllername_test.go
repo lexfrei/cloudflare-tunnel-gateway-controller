@@ -141,7 +141,7 @@ func TestProxySyncer_ControllerNameReachesEveryPass(t *testing.T) {
 	syncer := NewProxySyncer("cluster.local", "token", skipTestControllerName, wiringClient(t), nil)
 
 	cfg := syncer.buildProxyConfig(context.Background(),
-		[]*gatewayv1.HTTPRoute{wiringRoute()}, []*gatewayv1.GRPCRoute{wiringGRPCRoute()}, nil, nil, clientCertParents{})
+		[]*gatewayv1.HTTPRoute{wiringRoute()}, []*gatewayv1.GRPCRoute{wiringGRPCRoute()}, nil, nil, clientCertParents{}, nil)
 
 	require.NotNil(t, cfg)
 	require.Len(t, cfg.Rules, 2, "one HTTP rule and one gRPC rule")
@@ -165,7 +165,7 @@ func TestProxySyncer_EmptyControllerNameAcceptsAnyGateway(t *testing.T) {
 	syncer := NewProxySyncer("cluster.local", "token", "", wiringClient(t), nil)
 
 	cfg := syncer.buildProxyConfig(context.Background(),
-		[]*gatewayv1.HTTPRoute{wiringRoute()}, []*gatewayv1.GRPCRoute{wiringGRPCRoute()}, nil, nil, clientCertParents{})
+		[]*gatewayv1.HTTPRoute{wiringRoute()}, []*gatewayv1.GRPCRoute{wiringGRPCRoute()}, nil, nil, clientCertParents{}, nil)
 
 	require.NotNil(t, cfg)
 	require.Len(t, cfg.Rules, 2)
