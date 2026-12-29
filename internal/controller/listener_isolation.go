@@ -98,14 +98,14 @@ func addManagedGatewayListeners(
 			continue
 		}
 
-		var gc gatewayv1.GatewayClass
-		if err := cli.Get(ctx, client.ObjectKey{Name: string(gateway.Spec.GatewayClassName)}, &gc); err != nil {
+		var gatewayClass gatewayv1.GatewayClass
+		if err := cli.Get(ctx, client.ObjectKey{Name: string(gateway.Spec.GatewayClassName)}, &gatewayClass); err != nil {
 			noteListenerReadError(ctx, err)
 
 			continue
 		}
 
-		if string(gc.Spec.ControllerName) != controllerName {
+		if string(gatewayClass.Spec.ControllerName) != controllerName {
 			continue
 		}
 
