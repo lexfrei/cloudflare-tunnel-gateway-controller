@@ -44,6 +44,15 @@ func noteGrantReadError(ctx context.Context, fromNamespace string, err error) {
 	recordBuildReadError(ctx, func(collected *buildReadErrors) { collected.namespaces[fromNamespace] = true }, err)
 }
 
+// noteListenerReadError records that the Gateways or GatewayClasses whose
+// listeners this config isolates could not be listed or read. Without a
+// collector on ctx it does nothing.
+func noteListenerReadError(ctx context.Context, err error) {
+	// Nothing else in the collector keys on this read: the config simply must not
+	// be pushed while a Gateway's listeners may be missing from it.
+	recordBuildReadError(ctx, func(*buildReadErrors) {}, err)
+}
+
 // noteBackendReadError records that a backend's TLS, appProtocol or client
 // certificate settings could not be read. Without a collector on ctx it does
 // nothing.

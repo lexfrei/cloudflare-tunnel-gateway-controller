@@ -82,6 +82,11 @@ func addManagedGatewayListeners(
 
 	var gwList gatewayv1.GatewayList
 	if err := cli.List(ctx, &gwList); err != nil {
+		// A Gateway this cannot see is a Gateway whose listeners are missing from
+		// the config: the build is recorded as incomplete and not pushed, so the
+		// plane keeps the config it has until the read works again.
+		noteListenerReadError(ctx, err)
+
 		return out
 	}
 
@@ -95,6 +100,8 @@ func addManagedGatewayListeners(
 
 		var gc gatewayv1.GatewayClass
 		if err := cli.Get(ctx, client.ObjectKey{Name: string(gateway.Spec.GatewayClassName)}, &gc); err != nil {
+			noteListenerReadError(ctx, err)
+
 			continue
 		}
 
